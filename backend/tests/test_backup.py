@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import subprocess
 import zipfile
 from contextlib import closing
 from pathlib import Path
@@ -56,3 +58,14 @@ def test_backup_over_the_api(client):
     made = client.post("/api/backups").json()
     assert made["name"].endswith(".zip") and made["bytes"] > 0
     assert client.get("/api/backups").json()["files"] == [made]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are a Windows thing")
+def test_a_junction_is_not_followed(client, tmp_path):
+    folder = Path(client.post("/api/projects", json={"name": "Linked"}).json()["folder"])
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("x")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "link"), str(outside)], check=True, capture_output=True)
+    names = zipfile.ZipFile(backup.create()).namelist()
+    assert any(n.endswith("project.json") for n in names) and not any("private" in n for n in names)

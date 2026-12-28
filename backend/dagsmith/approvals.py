@@ -1,6 +1,6 @@
 """Your approval for one physical action: bound to exact files, port and board, short-lived, and usable once.
 
-Only `decide` can approve, and only the API calls it. No agent, model or voice command may import it.
+Only `decide` can approve, and only the API calls it. No agent or model may import this. A typed or spoken stop may only use `void_all`.
 Any doubt voids the approval; it never comes back.
 """
 import threading
@@ -12,7 +12,7 @@ from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from . import core
-from .db import Artifact, Base, Decision, Project, _in, new_id, now
+from .db import Artifact, Base, Decision, Project, ProjectStatus, _in, new_id, now
 from .safety import SafetyClass, audit
 
 LIFETIME = timedelta(minutes=10)
@@ -108,6 +108,8 @@ def _move(db: Session, a: PhysicalApproval, old: tuple[Outcome, ...], new: Outco
 
 def evidence(db: Session, project: Project, images: dict[str, str]) -> dict[str, str]:
     """What Dagsmith's own records allow to go on a board right now. Refuses unless everything fits."""
+    if project.status == ProjectStatus.ARCHIVED:
+        raise Refused("This project is archived. Set it active first")
     current = {t.id for t in core.latest_round(db, project.id)}
 
     def newest(kind: str, name: str) -> Artifact:
@@ -117,13 +119,16 @@ def evidence(db: Session, project: Project, images: dict[str, str]) -> dict[str,
         return a
 
     circuit, firmware, report = newest("CircuitDesign", "circuit"), newest("FirmwarePackage", "firmware"), newest("AuditReport", "audit report")
+    tests = newest("TestReport", "test report")
+    if tests.state != "logic_tested" or tests.created_at < firmware.created_at:
+        raise Refused("This firmware has not passed its logic tests")
     decision = db.get(Decision, circuit.id)
     if not decision or not decision.approved:
         raise Refused("The newest circuit is not approved")
     if report.state != "audited_on_paper":
         raise Refused("The auditor found problems. Fix them first")
-    if report.created_at < firmware.created_at:
-        raise Refused("The audit is older than the firmware")
+    if report.created_at < max(firmware.created_at, tests.created_at):
+        raise Refused("The audit is older than the firmware or its tests")
     if firmware.state != "compiled" or firmware.content["board"] != BOARD:
         raise Refused("This firmware was not compiled for the board Dagsmith knows")
     build = firmware.content["build"]
@@ -146,6 +151,14 @@ def void(db: Session, a: PhysicalApproval, why: str) -> None:
     if _move(db, a, LIVE, Outcome.VOID, note=why):
         _log(db, a, "void", "refused", why)
     db.commit()
+
+
+def void_all(db: Session, why: str) -> int:
+    """For a stop command. It can only take approvals back."""
+    rows = list(db.scalars(select(PhysicalApproval).where(PhysicalApproval.outcome.in_(LIVE), PhysicalApproval.expires_at > now())))
+    for a in rows:
+        void(db, a, why)
+    return len(rows)
 
 
 def request(db: Session, project: Project, kind: Kind, device: Device, images: dict[str, str], seconds: int = 0) -> PhysicalApproval:

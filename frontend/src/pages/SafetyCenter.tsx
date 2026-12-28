@@ -7,7 +7,7 @@ type Port = { port: string; description: string; chip: string; vid_pid: string; 
 type Approval = {
   id: string; project_id: string; project_name: string; kind: Kind; firmware_id: string; firmware_version: number; circuit_id: string; circuit_version: number
   binary_sha256: string; images: Record<string, string>; port: string; vid_pid: string; serial: string; hwid: string; seconds: number; checklist: string[]
-  created_at: string; expires_at: string; decided_at: string | null; used_at: string | null; outcome: string; note: string
+  created_at: string; expires_at: string; decided_at: string | null; used_at: string | null; outcome: string; note: string; concerns: string[]
 }
 type Approvals = { checklist: Record<string, string>; approvals: Approval[] }
 type BenchResult = { item: number; result: 'passed' | 'failed'; note: string; at: string; source: string }
@@ -63,6 +63,12 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
       {a.outcome === 'pending' || a.outcome === 'approved' ? <Bound a={a} /> : <details><summary className="cursor-pointer text-dim">Details, {when(a.created_at)}</summary><Bound a={a} /></details>}
       {a.outcome === 'pending' && (
         <div className="space-y-3 rounded border border-warn/60 bg-warn/10 p-4">
+          {a.concerns.length > 0 && (
+            <div>
+              <h4 className="font-semibold">The auditor warned about this</h4>
+              <ul className="list-disc pl-5">{a.concerns.map((c) => <li key={c}>{c}</li>)}</ul>
+            </div>
+          )}
           <fieldset className="space-y-2">
             <legend className="mb-1 font-semibold">Go to the bench and check each item yourself</legend>
             {Object.entries(checklist).map(([k, item]) => (

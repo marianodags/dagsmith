@@ -10,22 +10,42 @@ struct ControlConfig {
   int maxFailedRuns;      // runs in a row that did not make the soil wetter before the pump locks
 };
 
+// The wiring pulls a loose sensor wire to zero, and a short to 3.3 V reads as full scale. No real soil gives either.
+const int RAW_LOW = 50, RAW_HIGH = 4080;
+
 // Two readings taken by the user: sensor in dry soil and in wet soil.
 struct Calibration {
   int dryRaw = 0;
   int wetRaw = 0;
-  bool valid() const { return dryRaw - wetRaw >= 200; }  // this sensor reads lower when wetter
+  // This sensor reads lower when wetter. A smaller difference would let noise pass for wetter soil.
+  bool valid() const { return dryRaw - wetRaw >= 400 && wetRaw > RAW_LOW && dryRaw < RAW_HIGH; }
 };
 
 // Returns 0 to 100, or -1 when the reading cannot be trusted.
 inline int moisturePercent(int raw, const Calibration &cal) {
-  if (!cal.valid()) return -1;
+  if (!cal.valid() || raw <= RAW_LOW || raw >= RAW_HIGH) return -1;
   const int span = cal.dryRaw - cal.wetRaw;
   // Far outside the calibrated range means a loose wire, a short, or a sensor that fell out.
   if (raw > cal.dryRaw + span / 4 || raw < cal.wetRaw - span / 4) return -1;
   const int percent = (int)((long)(cal.dryRaw - raw) * 100 / span);
   return percent < 0 ? 0 : percent > 100 ? 100 : percent;
 }
+
+// Averages about 16 readings, so noise neither starts the pump nor makes a useless run look helpful.
+class SoilFilter {
+ public:
+  int percent(int raw, const Calibration &cal) {
+    if (moisturePercent(raw, cal) < 0) {  // a fault never waits for the average
+      sum = 0;
+      return -1;
+    }
+    sum = sum ? sum + raw - sum / 16 : raw * 16;
+    return moisturePercent(sum / 16, cal);
+  }
+
+ private:
+  int sum = 0;
+};
 
 // Percent the soil must gain for a run to count as helpful. Judged after the rest, when water had time to soak in.
 const int MIN_RISE = 2;
@@ -40,7 +60,7 @@ class PumpControl {
   bool update(uint32_t now, int percent) {
     if (state_ == PumpState::Stopped || state_ == PumpState::Locked) return false;
     if (percent < 0) {
-      if (state_ == PumpState::Watering) stoppedAt = now, hasRun = true;
+      if (state_ == PumpState::Watering) stoppedAt = now, hasRun = judge = true;  // a cut-off run counts too
       state_ = PumpState::SensorFault;
       return false;
     }
@@ -78,6 +98,11 @@ class PumpControl {
   }
 
   void stop() { state_ = PumpState::Stopped; }
+
+  // After any restart: rest first if it was watering by itself, else stay off until a person says RUN.
+  void boot(bool wasAutomatic, uint32_t now) { wasAutomatic ? resume(now) : stop(); }
+  // Kept in flash, so a restart cannot undo a stop or a lock.
+  bool automatic() const { return state_ != PumpState::Stopped && state_ != PumpState::Locked; }
 
   // Only a person clears a stop or a lock. The rest time still counts from this moment.
   void resume(uint32_t now) {

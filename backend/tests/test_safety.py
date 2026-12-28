@@ -39,6 +39,11 @@ def test_output_is_capped_without_hanging():
     assert r.ok and len(r.output) == OUTPUT_LIMIT
 
 
-@pytest.mark.parametrize("text", ["key sk-abcdefgh12345", "Authorization: Bearer abcdefgh123", 'api_key="hunter2222"', "password=hunter2222"])
+@pytest.mark.parametrize("text", ["key sk-abcdefgh12345", "Authorization: Bearer abcdefgh123", 'api_key="hunter2222"', "password=hunter2222", "my API key is hunter2222", "AIzaabcdefgh1234567890abcd", "gsk_abcdefgh1234", "ghp_abcdefgh1234", "xai-abcdefgh1234"])
 def test_secrets_are_redacted(text):
     assert "[redacted]" in redact(text) and "hunter" not in redact(text) and "abcdefgh" not in redact(text)
+
+
+@pytest.mark.parametrize("text", ["The token is invalid", "The password is required here", "the pump key is brass", "half_wave_rectifier"])
+def test_normal_words_are_not_redacted(text):
+    assert redact(text) == text

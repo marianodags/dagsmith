@@ -259,3 +259,27 @@ def test_your_own_edits_are_kept_in_history(client, model, project):
     settle(client, project)
     log = projects._git(Path(project["folder"]), "log", "-p", "--", "research/embedded_engineer.txt").output
     assert file.read_text() == "x\n" and "+mine" in log
+
+
+def test_a_stop_during_the_claim_is_never_lost(client, dbs, monkeypatch):
+    pid = client.post("/api/projects", json={"name": "Race"}).json()["id"]
+    monkeypatch.setattr(core, "_start", lambda _: None)
+    core.begin(dbs, dbs.get(db.Project, pid))
+    real, threads = core.latest_round, []
+
+    def stop():
+        with db.Session(db.engine) as s:
+            core.cancel(s, s.get(db.Project, pid))
+
+    def look(s, project_id):
+        rows = real(s, project_id)
+        if not threads:  # the user presses stop just after the tasks were read
+            threads.append(threading.Thread(target=stop))
+            threads[0].start()
+            threads[0].join(0.5)
+        return rows
+    monkeypatch.setattr(core, "latest_round", look)
+    core._claim(pid)
+    threads[0].join()
+    dbs.expire_all()
+    assert {t.status for t in real(dbs, pid)} == {"cancelled"}

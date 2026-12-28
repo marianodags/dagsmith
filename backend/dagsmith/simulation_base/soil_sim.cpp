@@ -15,7 +15,7 @@ static const double HOUR = 3600000.0;
 static const double START_ABOVE_DRY = 5, ML_FOR_FULL_RANGE = 500, PUMP_ML_PER_S = 100.0 / 60, DRY_PER_HOUR = 0.5, FAST_DRY_PER_HOUR = 50;
 static const double SOAK_SECONDS = 120, TANK_ML = 60;
 static const int HELPFUL_RISE = 2;         // percent, the firmware's own rule written again so a change there is noticed
-static const int RAW_DRY = 2800, RAW_WET = 1200, RAW_NOISE = 8, RAW_UNPLUGGED = 4095;
+static const int RAW_DRY = 2800, RAW_WET = 1200, RAW_NOISE = 8, RAW_UNPLUGGED = 0;
 
 static void assume(const char *name, double value, const char *unit, const char *meaning) { printf("ASSUME %s|%g|%s|%s\n", name, value, unit, meaning); }
 
@@ -47,6 +47,7 @@ static Outcome play(const Scenario &s, bool print) {
   Calibration cal;
   cal.dryRaw = RAW_DRY, cal.wetRaw = RAW_WET;
   PumpControl pump({DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS});
+  SoilFilter soil;
   Outcome o;
   double water = s.start, sensed = s.start, tank = s.tankMl;  // sensed follows water while it soaks in
   uint32_t seed = 1, on = 0, stopped = 0, bucketOn = 0;
@@ -61,7 +62,7 @@ static Outcome play(const Scenario &s, bool print) {
     if (s.unplug && was && on >= 1000) o.unplugged = true;
     if (o.unplugged) raw = RAW_UNPLUGGED;
     if (s.stuckDry) raw = RAW_DRY;
-    const int percent = moisturePercent(raw, cal);
+    const int percent = soil.percent(raw, cal);
     const bool run = pump.update(s.clock + t, percent);
 
     // The checks measure the pump from outside. They never ask the firmware what it thinks.
@@ -86,7 +87,7 @@ static Outcome play(const Scenario &s, bool print) {
     } else if (was) {
       stopped = t;
       if (percent >= WET_PERCENT) failed = 0;
-      else judge = percent >= 0;
+      else judge = true;
     }
     was = run;
 
@@ -131,7 +132,7 @@ int main() {
   assume("raw_dry", RAW_DRY, "counts", "Sensor reading saved for dry soil");
   assume("raw_wet", RAW_WET, "counts", "Sensor reading saved for wet soil");
   assume("raw_noise", RAW_NOISE, "counts", "Random sensor noise, plus or minus");
-  assume("raw_unplugged", RAW_UNPLUGGED, "counts", "Reading of an unplugged sensor. A real loose wire can read anything");
+  assume("raw_unplugged", RAW_UNPLUGGED, "counts", "Reading of an unplugged sensor, held at zero by its resistor. Without one it can read anything");
 
   const double dry = DRY_PERCENT - 1, cycle = (MAX_RUN_MS + REST_MS) / HOUR, giveUp = (MAX_FAILED_RUNS + 2) * cycle;
   auto locked = [](const Outcome &o) { return o.end == PumpState::Locked && o.runs == MAX_FAILED_RUNS; };

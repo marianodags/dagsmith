@@ -14,6 +14,8 @@ bool displayReady = false;
 Preferences store;
 Calibration cal;
 PumpControl pump({DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS});
+SoilFilter soil;
+bool savedAutomatic = false;
 char line[16];
 size_t lineLength = 0;
 
@@ -28,7 +30,14 @@ void setPump(bool on) { digitalWrite(PIN_PUMP, on ? HIGH : LOW); }
 void saveCalibration(const char *key, int &slot) {
   slot = readRaw();
   store.putInt(key, slot);
-  Serial.printf("%s saved: %d. %s\n", key, slot, cal.valid() ? "Calibration ready" : "Both DRY and WET are needed, and must differ clearly");
+  Serial.printf("%s saved: %d. %s\n", key, slot, cal.valid() ? "Calibration ready" : "Both DRY and WET are needed, and must differ by 400 or more");
+}
+
+// Remembers across restarts and power cuts whether the pump may work by itself.
+void saveMode() {
+  if (pump.automatic() == savedAutomatic) return;
+  savedAutomatic = pump.automatic();
+  if (!store.putBool("AUTO", savedAutomatic)) Serial.println("This could not be saved. After a restart it is forgotten");
 }
 
 void runCommand(const char *cmd) {
@@ -98,6 +107,9 @@ void setup() {
   }
   if (!displayReady) Serial.println("Display not found, continuing without it");
 #endif
+  savedAutomatic = store.getBool("AUTO", false);
+  pump.boot(savedAutomatic, millis());
+  Serial.println(savedAutomatic ? "Restarted. Watering goes on after the rest time" : "Pump stopped until RUN");
   enableLoopWDT();  // restarts the board, with the pump off, if the program hangs
 }
 
@@ -109,9 +121,10 @@ void loop() {
   if (now - lastRead >= 200) {
     lastRead = now;
     raw = readRaw();
-    percent = moisturePercent(raw, cal);
+    percent = soil.percent(raw, cal);
     setPump(pump.update(now, percent));
   }
+  saveMode();
   if (now - lastReport >= 1000) {
     lastReport = now;
     report(raw, percent);

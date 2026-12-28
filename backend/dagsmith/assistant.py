@@ -12,7 +12,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from . import core, projects, providers
+from . import approvals, core, hardware, projects, providers
 from .base import HONESTY, AgentError, Context
 from .db import Artifact, Base, Decision, ModelConfiguration, Project, ProjectStatus, TaskStatus, new_id, now, session
 from .providers import ProviderError
@@ -254,6 +254,12 @@ def _plan(db: Session, p: Project) -> Reply:
     return Reply(text=f"I started planning {p.name}. The project page shows each step.", link=page(p))
 
 
+def _seen(db: Session, p: Project) -> list:
+    """What a new plan would replace. If this changes before the click, the click was about something else."""
+    rows = core.latest_round(db, p.id)
+    return [rows[0].round if rows else 0, sorted(a.id for a in _waiting(db, p))]
+
+
 def _stop(db: Session, chat: Conversation, p: Project | None) -> Reply:
     global _stops
     _stops += 1
@@ -271,9 +277,14 @@ def _stop(db: Session, chat: Conversation, p: Project | None) -> Reply:
             stopped.append(each.name)
         except core.Conflict:
             pass  # it finished a moment ago
-    text = f"I stopped the work on {', '.join(stopped)}." if stopped else f"Nothing is running in {p.name}." if p else "Nothing is running."
+    taken_back = approvals.void_all(db, "You said stop")  # whatever project was named: nothing physical may start after a stop
+    text = f"I stopped the work on {', '.join(stopped)}. A step that had already started may still finish, but its result is thrown away." if stopped else f"Nothing is running in {p.name}." if p else "Nothing is running."
     if busy:
         text += f" Still running: {', '.join(busy)}. Say stop {busy[0]} to stop it."
+    if taken_back:
+        text += " I also took back the open approval for the board."
+    if hardware._busy.locked():
+        text = f"A hardware job is running and I cannot stop it. Use the pump's hand switch or pull the plug now. {text}"
     return Reply(text=text, link=page(p) if p else "")
 
 
@@ -315,10 +326,12 @@ def _respond(db: Session, chat: Conversation, text: str, selected: Project | Non
             return _refuse("approval", p)
         if not p:
             return _which(db)
-        if not spoken:
+        seen = _seen(db, p)
+        if not spoken and not seen[0]:
             return _plan(db, p)
-        return Reply(text=f"I heard: plan the project {p.name}. This starts a new plan and replaces the current one. Nothing starts before you click Confirm.",
-                     link=page(p), action={"kind": "plan", "project_id": p.id})
+        lost = "".join(f" The {words(a.type)} version {a.version} still waits for your decision. A new plan drops it." for a in _waiting(db, p))
+        return Reply(text=f"I understood: plan the project {p.name}. " + ("This starts a new plan and replaces the current one." if seen[0] else "This starts its first plan.")
+                     + f"{lost} Nothing starts before you click Confirm.", link=page(p), action={"kind": "plan", "project_id": p.id, "seen": seen})
 
     if choice.intent in ("status", "waiting"):
         if not named and re.search(r"\b(all|projects)\b", said):
@@ -448,4 +461,7 @@ def confirm(message_id: int, db: DB) -> AskOut:
     chat, action = db.get(Conversation, m.conversation_id), m.action
     if action["kind"] == "create":
         return _say(db, chat, _create(db, action["name"], action["description"]))
-    return _say(db, chat, _plan(db, db.get(Project, action["project_id"])))
+    p = db.get(Project, action["project_id"])
+    if _seen(db, p) != action.get("seen"):
+        return _say(db, chat, Reply(text=f"{p.name} changed since I asked, so I did not start a new plan. Look at it, then ask again.", link=page(p)))
+    return _say(db, chat, _plan(db, p))

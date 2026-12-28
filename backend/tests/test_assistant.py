@@ -147,8 +147,8 @@ def test_stop_works_without_a_model(lab):
     for pid in (arm, pump):
         core.begin(lab.db, lab.db.get(db.Project, pid))
     lab.script[:] = []  # any model call would fail this test
-    assert lab.say("Dagsmith, stop!", spoken=True, project_id=arm)["text"] == "I stopped the work on Arm. Still running: Pump. Say stop Pump to stop it."
-    assert lab.say("stop pump")["text"] == "I stopped the work on Pump."  # a project name, not the device
+    assert lab.say("Dagsmith, stop!", spoken=True, project_id=arm)["text"] == "I stopped the work on Arm. A step that had already started may still finish, but its result is thrown away. Still running: Pump. Say stop Pump to stop it."
+    assert lab.say("stop pump")["text"].startswith("I stopped the work on Pump.")  # a project name, not the device
     assert lab.say("stop everything", project_id=arm)["text"] == "Nothing is running."
     core.begin(lab.db, lab.db.get(db.Project, pump))
     assert "Pump" in lab.say("please stop all work now", project_id=arm)["text"]
@@ -209,3 +209,21 @@ def test_conversations_are_kept_and_secrets_are_not(lab):
     assert lab.web.post("/assistant", json={"text": "hi", "project_id": "nope"}).status_code == 404
     assert lab.web.post("/assistant", json={"text": "hi", "conversation_id": "nope"}).status_code == 404
     assert lab.web.get("/assistant/conversations/nope/messages").status_code == 404
+
+
+def test_a_new_plan_never_silently_drops_a_waiting_decision(lab):
+    pid = lab.make("Waterer")
+    lab.script[:] = [{"intent": "plan_project"}] * 2
+    early = lab.say("plan it", spoken=True, project_id=pid)["reply"]["id"]
+    design(lab, pid)  # a circuit arrives before the click
+    assert "changed since" in lab.web.post(f"/assistant/messages/{early}/confirm").json()["reply"]["text"]
+    asked = lab.say("the circuit looks good, go on with the plan", project_id=pid)["reply"]  # typed, not spoken
+    assert "circuit design version 1 still waits for your decision" in asked["text"] and lab.started == []
+    assert "started planning" in lab.web.post(f"/assistant/messages/{asked['id']}/confirm").json()["reply"]["text"]
+
+
+def test_stop_never_ignores_hardware_work(lab, monkeypatch):
+    monkeypatch.setattr(assistant.approvals, "void_all", lambda s, why: 1)
+    with assistant.hardware._busy:
+        text = lab.say("stop everything")["text"]
+    assert text.startswith("A hardware job is running and I cannot stop it. Use the pump's hand switch") and "took back" in text

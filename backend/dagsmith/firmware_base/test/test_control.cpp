@@ -58,6 +58,24 @@ int main() {
   }
   {
     PumpControl p(CFG);
+    uint32_t t = 0;
+    for (int i = 0; i < MAX_FAILED_RUNS; i++) {
+      p.update(t, 0);
+      p.update(t += STEP, -1);
+      t += REST_MS;
+    }
+    check("runs cut off by a sensor fault count as failed", !p.update(t, 0) && p.state() == PumpState::Locked);
+    check("a lock is remembered over a restart", !p.automatic());
+  }
+  {
+    PumpControl on(CFG), off(CFG);
+    on.boot(true, 0);
+    off.boot(false, 0);
+    check("rests first after a restart", !on.update(0, 0) && !on.update(REST_MS - 1, 0) && on.update(REST_MS, 0) && on.automatic());
+    check("a stopped pump stays off after a restart", !off.update(0, 0) && !off.update(2 * REST_MS, 0) && !off.automatic());
+  }
+  {
+    PumpControl p(CFG);
     p.update(0, 0);
     p.stop();
     check("stop stays stopped", !p.update(STEP, 0) && !p.update(STEP + REST_MS * 2, 0));
@@ -75,6 +93,20 @@ int main() {
     check("no watering without calibration", moisturePercent(2000, none) == -1 && moisturePercent(2000, swapped) == -1);
     check("percent follows the calibration", moisturePercent(2800, good) == 0 && moisturePercent(1200, good) == 100 && moisturePercent(2000, good) == 50);
     check("loose or shorted sensor is a fault", moisturePercent(4095, good) == -1 && moisturePercent(0, good) == -1);
+    Calibration close, loose, wide;
+    close.dryRaw = 2000, close.wetRaw = 1700;
+    loose.dryRaw = 2800, loose.wetRaw = 0;
+    wide.dryRaw = 3900, wide.wetRaw = 100;
+    check("useless calibration is refused", !close.valid() && !loose.valid());
+    check("a loose wire is a fault with any calibration", moisturePercent(0, wide) == -1 && moisturePercent(4095, wide) == -1);
+    SoilFilter f;
+    int low = 100, high = 0;
+    for (int i = 0; i < 400; i++) {
+      const int percent = f.percent(2000 + (i % 2 ? 160 : -160), good);  // 10 percent up and down
+      if (i >= 100) low = percent < low ? percent : low, high = percent > high ? percent : high;
+    }
+    check("noise is averaged away", low >= 49 && high <= 51);
+    check("the average never hides a fault", f.percent(0, good) == -1);
   }
   {
     // Made-up soil: gains water while the pump runs, dries slowly. Checks the loop, not real soil.

@@ -3,6 +3,7 @@ import threading
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dagsmith import approvals, db, safety
@@ -47,6 +48,7 @@ def s(engine):
         s.commit()
         add(s, "CircuitDesign", "static_checked", approved=True)
         add(s, "FirmwarePackage", "compiled", firmware())
+        add(s, "TestReport", "logic_tested")
         add(s, "AuditReport", "audited_on_paper")
         yield s
 
@@ -282,3 +284,25 @@ def test_outcomes_are_the_known_ones(s):
     with pytest.raises(Exception, match="ck_physical_approvals_outcome"):
         s.commit()
     assert Outcome.VOID not in approvals.LIVE
+
+
+@pytest.mark.parametrize("damage", [lambda s, t: s.delete(t), lambda s, t: setattr(t, "state", "failed"), lambda s, t: setattr(t, "created_at", t.created_at - timedelta(hours=1))])
+def test_untested_firmware_is_refused(s, damage):
+    damage(s, s.scalar(select(Artifact).where(Artifact.type == "TestReport")))
+    s.commit()
+    with pytest.raises(Refused, match="test"):
+        ask(s)
+
+
+def test_an_archived_project_is_refused(s):
+    s.get(Project, "p").status = "ARCHIVED"
+    s.commit()
+    with pytest.raises(Refused, match="archived"):
+        ask(s)
+
+
+def test_stop_takes_back_an_approval(s):
+    a = approved(s)
+    assert approvals.void_all(s, "You said stop") == 1 and a.outcome == "void"
+    with pytest.raises(Refused, match="void"):
+        approvals.consume(s, a, BOARD, IMAGES, COMMAND)

@@ -113,3 +113,19 @@ def test_the_browser_never_keeps_old_screens(tmp_path):
     page = FastAPI()
     page.mount("/", Frontend(directory=tmp_path, html=True))
     assert TestClient(page).get("/").headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("settings", ['[core]\n\tfsmonitor = "echo x > ran.txt; false"\n', '[core] fsmonitor = x\n', '[filter "x"]\n\tclean = x\n', '[include]\n\tpath = x\n', '[Core]\n\tWorktree = /x\n'])
+def test_git_settings_in_a_project_never_run_a_program(client, monkeypatch, settings):
+    folder = Path(client.post("/api/projects", json={"name": "Odd"}).json()["folder"])
+    with (folder / ".git/config").open("a") as f:
+        f.write(settings)
+    monkeypatch.setattr(projects, "run_tool", lambda *a, **k: pytest.fail("git was started"))
+    assert "unusual Git setting" in projects.save(db.Project(slug=folder.name, id="x", name="Odd", description="", status="IDEA", disciplines=[]), "m")
+
+
+def test_a_normal_remote_is_fine(client):
+    folder = Path(client.post("/api/projects", json={"name": "Plain"}).json()["folder"])
+    with (folder / ".git/config").open("a") as f:
+        f.write('[remote "origin"]\n\turl = https://example.com/x.git\n[branch "main"]\n\tremote = origin\n')
+    assert projects._odd_setting(folder) == ""

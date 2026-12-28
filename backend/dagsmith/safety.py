@@ -33,7 +33,8 @@ OUTPUT_LIMIT = 200_000
 # Child programs get only what they need to start. API keys never reach them.
 SAFE_ENV = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE",
             "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "LANG"}
-_SECRET = re.compile(r"(?i)(sk-[\w-]{8,}|bearer\s+[\w.~+/=-]{8,}|(?:api[_-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
+_SECRET = re.compile(r"(?i)(\b(?:AIza[\w-]{20,}|(?:gsk|hf|gh[pousr]|github_pat)_\w{8,}|(?:xai|freellmapi)-[\w-]{8,}|AKIA[A-Z0-9]{12,})"
+                     r"|(?:api[ _-]?key|token|password|secret)\s+is\s+[\"']?(?=[^\s\"']*\d)[^\s\"']{6,}|sk-[\w-]{8,}|bearer\s+[\w.~+/=-]{8,}|(?:api[ _-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
 
 
 class NotAuthorized(Exception):

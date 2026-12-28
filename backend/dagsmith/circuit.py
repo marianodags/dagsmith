@@ -14,7 +14,9 @@ INPUT_ONLY, STRAPPING, FLASH, SERIAL, ADC1 = {34, 35, 36, 39}, {0, 2, 5, 12, 15}
 PIN_LIMIT_MA = 20  # our own limit, half of what the pin can source
 STARTUP_FACTOR = 3  # assumption: a motor draws about three times its running current while it starts
 SUPPLY_MA = 3000
-FUSE_MA = 2000
+FUSE_MA = 1000
+# Usual limits of slow-blow fuses (IEC 60127-2): hold 1.5 times their rating for an hour, open at 2.1 times within two minutes.
+FUSE_HOLDS, FUSE_OPENS = 1.5, 2.1
 
 
 def build(research: dict) -> dict:
@@ -29,6 +31,7 @@ def build(research: dict) -> dict:
     if "soil_sensor" in parts:
         pins["GPIO34"] = "SOIL"
         c.append({"ref": "U2", "kind": "sensor", "part": "soil_sensor", "name": parts["soil_sensor"]["name"], "pins": {"VCC": "+3V3", "GND": "GND", "AOUT": "SOIL"}})
+        resistor("R5", 1_000_000, "SOIL", "GND")  # a loose sensor wire then reads zero, which the firmware treats as a fault
     if "oled" in parts:
         pins |= {"GPIO21": "SDA", "GPIO22": "SCL"}
         c.append({"ref": "DS1", "kind": "display", "part": "oled", "name": parts["oled"]["name"], "pins": {"VIN": "+3V3", "GND": "GND", "DATA": "SDA", "CLK": "SCL"}})
@@ -37,7 +40,7 @@ def build(research: dict) -> dict:
     if "pump" in parts:
         pins["GPIO26"] = "PUMP_CTRL"
         c += [{"ref": "M1", "kind": "motor", "part": "pump", "name": parts["pump"]["name"], "pins": {"+": "PUMP_5V", "-": "PUMP_LOW"}},
-              {"ref": "F1", "kind": "fuse", "part": "", "name": "Fuse 2 A slow-blow, with holder", "ma": FUSE_MA, "pins": {"1": "+5V", "2": "PUMP_FUSED"}},
+              {"ref": "F1", "kind": "fuse", "part": "", "name": "Fuse 1 A slow-blow, with holder", "ma": FUSE_MA, "pins": {"1": "+5V", "2": "PUMP_FUSED"}},
               {"ref": "S1", "kind": "switch", "part": "", "name": "Hand switch for the pump, 3 A or more", "pins": {"1": "PUMP_FUSED", "2": "PUMP_5V"}},
               {"ref": "Q1", "kind": "mosfet", "part": "mosfet", "name": parts["mosfet"]["name"], "pins": {"G": "GATE", "D": "PUMP_LOW", "S": "GND"}},
               {"ref": "D1", "kind": "diode", "part": "diode", "name": parts["diode"]["name"], "pins": {"K": "PUMP_5V", "A": "PUMP_LOW"}},
@@ -80,6 +83,11 @@ def check(circuit: dict, research: dict) -> list[dict]:
     ungrounded = [c["ref"] for c in parts if c["pins"].get("GND", c["pins"].get("-" if c["kind"] == "supply" else "GND", "GND")) != "GND"]
     rule("All parts share one ground", not ungrounded and bool(kind("supply")), f"Not grounded: {', '.join(ungrounded)}" if ungrounded else "Everything returns to GND")
 
+    fixed = {"supply": {"+": "+5V", "-": "GND"}, "controller": {"5V": "+5V", "GND": "GND"}, "capacitor": {"+": "+5V", "-": "GND"}, "display": {"DATA": "SDA", "CLK": "SCL"}}
+    wrong = [f"{c['ref']} {pin}" for c in parts for pin, net in fixed.get(c["kind"], {}).items() if c["pins"].get(pin) != net]
+    wrong += [f"{c['ref']} 3V3" for c in kind("controller") if c["pins"].get("3V3", "+3V3") != "+3V3"]
+    rule("Power and display wires are the right way round", not wrong, f"Wrong: {', '.join(wrong)}" if wrong else "Supply, controller, capacitor and display")
+
     for c in parts:
         if c["part"] and c["kind"] in ("sensor", "display", "motor"):
             net = c["pins"].get("VCC") or c["pins"].get("VIN") or c["pins"].get("+")
@@ -100,7 +108,11 @@ def check(circuit: dict, research: dict) -> list[dict]:
                 rule(f"GPIO {n} can read the sensor", n in ADC1, "It is an ADC1 pin" if n in ADC1 else "It is not an ADC1 pin")
             if c["kind"] == "resistor":
                 seen += [VOLTS.get(other, 0) for other in c["pins"].values()]
-        drives = [c for c, _ in nets[net] if c["kind"] in ("resistor", "mosfet", "display")]
+        reads = any(c["kind"] == "sensor" for c, _ in nets[net])
+        if reads:
+            pull = next((c for c in kind("resistor") if set(c["pins"].values()) == {net, "GND"}), None)
+            rule("A loose sensor wire is noticed", pull is not None and 470_000 <= pull["ohm"] <= 2_200_000, f"{pull['ref']} pulls it to zero, {pull['ohm']} ohm" if pull else "No resistor from the sensor signal to GND")
+        drives = [] if reads else [c for c, _ in nets[net] if c["kind"] in ("resistor", "mosfet", "display")]
         if drives:
             rule(f"GPIO {n} can be an output", n not in INPUT_ONLY, "It can" if n not in INPUT_ONLY else "It is input-only")
         rule(f"GPIO {n} never sees too much voltage", max(seen) <= limit and net not in ("+5V",), f"At most {max(seen)} V, limit {limit} V")
@@ -123,16 +135,18 @@ def check(circuit: dict, research: dict) -> list[dict]:
             rule(f"{q['ref']} gate current is limited", ma <= PIN_LIMIT_MA, f"{ma:.0f} mA at most, our limit is {PIN_LIMIT_MA} mA" if r else "No resistor between pin and gate")
             quiet = {gate, *(r["pins"].values() if r else ())}
             pull = next((p for p in kind("resistor") if "GND" in p["pins"].values() and quiet & set(p["pins"].values())), None)
-            rule(f"{m['ref']} stays off while the controller starts", pull is not None, f"{pull['ref']} holds the gate low" if pull else "Nothing holds the gate low")
+            firm = pull is not None and r is not None and 10 * r["ohm"] <= pull["ohm"] <= 100_000  # weak enough to switch on, strong enough to hold
+            rule(f"{m['ref']} stays off while the controller starts", firm, f"{pull['ref']} holds the gate low, {pull['ohm']} ohm" if pull else "Nothing holds the gate low")
         s = next((s for s in kind("switch") if plus in s["pins"].values()), None)
         f = next((f for f in kind("fuse") if s and set(f["pins"].values()) & set(s["pins"].values()) and "+5V" in f["pins"].values()), None)
         rule(f"A person can cut the power of {m['ref']}", s is not None and f is not None and plus != "+5V", f"{s['ref']} cuts it, whatever the firmware does" if s else "No hand switch")
-        rule(f"{m['ref']} has a fuse", f is not None and start < f["ma"] < SUPPLY_MA, f"{f['ma']} mA: above the {start} mA assumed at start, below the supply's {SUPPLY_MA} mA" if f else "No fuse")
+        rule(f"{m['ref']} has a fuse", f is not None and running < f["ma"] and start <= FUSE_HOLDS * f["ma"] and FUSE_OPENS * f["ma"] < SUPPLY_MA,
+             f"{f['ma']} mA slow-blow: holds the {start} mA assumed at start, and a short from this {SUPPLY_MA} mA supply opens it. Usual fuse limits, so check the datasheet of your fuse" if f else "No fuse")
         d = next((d for d in kind("diode") if d["pins"]["K"] == plus and d["pins"]["A"] == minus), None)
         rule(f"{m['ref']} has a flyback diode, right way round", d is not None and value(d["part"], "ma") >= running and value(d["part"], "max_v") >= 2 * volts,
              f"{d['ref']}: cathode to {plus}, rated {value(d['part'], 'ma')} mA and {value(d['part'], 'max_v')} V" if d else "Missing or reversed")
     for d in kind("display"):
-        missing = [n for n in (d["pins"]["DATA"], d["pins"]["CLK"]) if not any(set(r["pins"].values()) == {n, "+3V3"} for r in kind("resistor"))]
+        missing = [n for n in (d["pins"]["DATA"], d["pins"]["CLK"]) if not any(set(r["pins"].values()) == {n, "+3V3"} and 1000 <= r["ohm"] <= 10_000 for r in kind("resistor"))]
         rule("Display wires have pull-up resistors to 3.3 V", not missing, f"Missing on {', '.join(missing)}" if missing else "Both have one")
 
     need = current_ma(parts, value)
@@ -172,6 +186,7 @@ def design(ctx: Context) -> Result:
     circuit |= {
         "wiring": wiring(parts), "checks": checks, "supply": {"needs_ma": current_ma(parts, value), "gives_ma": SUPPLY_MA},
         "warnings": ["Never connect USB and the 5 V supply at the same time. Unplug the 5 V supply before you load firmware over USB.",
+                     *(["On USB, keep the pump's hand switch off. The board passes USB power to the pump, and a computer port may not carry it."] if any(c["kind"] == "motor" for c in parts) else []),
                      "Keep water away from the electronics, and put the board higher than the water.",
                      "This was checked by rules on paper. No simulator ran and nothing was built.",
                      *(["The first start needs the display jumpers set to I2C."] if has_oled else [])],

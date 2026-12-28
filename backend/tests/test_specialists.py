@@ -106,9 +106,13 @@ def move(old, new):
     (swap("M1", **{"-": "GND"}), "switched by a transistor"), (swap("U2", VCC="GND"), "right voltage"), (swap("M1", **{"+": "+3V3"}), "right voltage"),
     (swap("U2", GND="LOOSE"), "one ground"), (swap("U2", AOUT="LOOSE"), "ends at two parts"), (swap("R3", **{"2": "+5V"}), "too much voltage"),
     (drop("R4"), "pull-up"), (drop("S1"), "cut the power"), (drop("F1"), "has a fuse"), (swap("M1", **{"+": "+5V"}), "cut the power"),
-    (lambda c: part(c, "F1").update(ma=1000), "has a fuse"), (drop("R2"), "stays off"), (lambda c: part(c, "R1").update(ohm=47), "gate current"), (drop("R1"), "gate current"),
+    (lambda c: part(c, "F1").update(ma=2000), "has a fuse"), (lambda c: part(c, "F1").update(ma=500), "has a fuse"), (drop("R2"), "stays off"), (lambda c: part(c, "R1").update(ohm=47), "gate current"), (drop("R1"), "gate current"),
     (move("GPIO34", "GPIO25"), "read the sensor"), (move("GPIO26", "GPIO35"), "can be an output"), (move("GPIO26", "GPIO12"), "boot, flash"),
-    (swap("U1", GPIO22="SDA"), "fight each other")])
+    (swap("U1", GPIO22="SDA"), "fight each other"),
+    (drop("R5"), "loose sensor wire"), (lambda c: part(c, "R5").update(ohm=10_000), "loose sensor wire"), (swap("C1", **{"+": "GND", "-": "+5V"}), "right way round"),
+    (swap("PS1", **{"+": "GND"}), "right way round"), (swap("U1", **{"5V": "+3V3"}), "right way round"), (swap("U1", **{"3V3": "+5V"}), "right way round"),
+    (swap("DS1", DATA="SCL", CLK="SDA"), "right way round"), (lambda c: part(c, "R2").update(ohm=1), "stays off"), (lambda c: part(c, "R2").update(ohm=10_000_000), "stays off"),
+    (lambda c: part(c, "R1").update(ohm=100_000), "stays off"), (lambda c: part(c, "R3").update(ohm=1), "pull-up")])
 def test_damaged_circuits_are_caught(damage, rule):
     c = circuit.build(report())
     damage(c)
@@ -182,6 +186,22 @@ def test_a_failed_build_is_a_failure_and_leaves_no_old_binary(built):
     assert not (built.folder / "firmware/.pio/build/esp32dev/firmware.bin").exists()
 
 
+def test_a_planted_file_is_never_run_or_compiled(built):
+    (built.folder / "firmware/platformio.py").write_text("raise SystemExit('planted')")
+    (built.folder / "firmware/src/extra.cpp").write_text("int planted;")
+    built.answers[:] = [LIMITS]
+    seen = {}
+
+    def tool(what, exe, args, safety_class, timeout, cwd, env):
+        seen.update(args=args, files={f.name for f in cwd.rglob("*") if f.is_file()}, inside=cwd.is_relative_to(built.folder))
+        return ToolResult(exit_code=1, output="error: stop here")
+    built.tool = tool
+    with pytest.raises(AgentError):
+        firmware.write_firmware(built)
+    assert seen == {"args": ["-I", "-m", "platformio", "run"], "inside": False,
+                    "files": {"control.h", "main.cpp", "test_control.cpp", "config.h", "platformio.ini", ".gitignore"}}
+
+
 def test_firmware_needs_a_pump(ctx):
     ctx.artifacts["CircuitDesign"] = circuit.build(report(("controller", "soil_sensor")))
     with pytest.raises(AgentError, match="both the soil sensor and the pump"):
@@ -191,7 +211,7 @@ def test_firmware_needs_a_pump(ctx):
 @needs_tools
 def test_logic_tests_really_run_then_the_audit_agrees(built, monkeypatch):
     done = quality.run_tests(built)
-    assert done.state == "logic_tested" and len(done.content["logic_tests"]) == 18 and all(t["passed"] for t in done.content["logic_tests"])
+    assert done.state == "logic_tested" and len(done.content["logic_tests"]) == 26 and all(t["passed"] for t in done.content["logic_tests"])
     assert {b["result"] for b in done.content["bench_tests"]} == {"not done"}
     built.artifacts["TestReport"] = done.content
     built.answers[:] = [{"requirements": [{"id": "R1", "verdict": "needs_physical_test", "reason": "r"}, {"id": "R9", "verdict": "covered", "reason": "made up"}], "concerns": []}]

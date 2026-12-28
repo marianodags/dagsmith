@@ -4,6 +4,7 @@ The model chooses watering limits only, inside hard bounds. It writes no code. N
 """
 import hashlib
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -70,18 +71,31 @@ def write_firmware(ctx: Context) -> Result:
               "firmware/.gitignore": ".pio/\n"}
     with _building:
         ctx.save("Write firmware", files)
-        folder = ctx.folder / "firmware"
+        kept = ctx.folder / "firmware/.pio/build/esp32dev"
+        for old in kept.glob("*.bin"):  # an old file must never pass for this build
+            old.unlink()
+        # Compile only Dagsmith's own files, in its own folder: a file someone put in the project is neither run nor built in.
+        folder = config.DATA / "build"
+        if folder.exists():
+            shutil.rmtree(folder)
+        for name, body in files.items():
+            target = folder / Path(name).relative_to("firmware")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, "utf-8", newline="\n")
         binary = folder / ".pio/build/esp32dev/firmware.bin"
-        binary.unlink(missing_ok=True)  # an old file must never pass for this build
         started = time.monotonic()
-        built = ctx.tool("PlatformIO build", TOOLS_PY, ["-m", "platformio", "run"], SafetyClass.BUILD_OPERATION, 1800, cwd=folder,
+        built = ctx.tool("PlatformIO build", TOOLS_PY, ["-I", "-m", "platformio", "run"], SafetyClass.BUILD_OPERATION, 1800, cwd=folder,
                          env={"PLATFORMIO_BUILD_CACHE_DIR": str(config.DATA / "pio-cache"), "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"})
         seconds = round(time.monotonic() - started)
         if not built.ok or not binary.exists():
             errors = re.findall(r"(?im)^.*\berror\b.*$", built.output)
             raise AgentError("The firmware did not compile. " + ("It took over 30 minutes" if built.timed_out else " | ".join(errors[:4])[:800] or built.output[-500:]))
         image = binary.read_bytes()
-        images = {f.name: sha256(f.read_bytes()) for f in sorted(binary.parent.glob("*.bin"))}
+        kept.mkdir(parents=True, exist_ok=True)
+        images = {}
+        for f in sorted(binary.parent.glob("*.bin")):
+            images[f.name] = sha256(f.read_bytes())
+            shutil.copyfile(f, kept / f.name)
     size = {k: [int(x) for x in m.groups()] if (m := re.search(rf"{k}:.*used (\d+) bytes from (\d+)", built.output)) else None for k in ("RAM", "Flash")}
     return Result({
         "board": "esp32dev", "platform": PLATFORM, "libraries": LIBRARIES if pins["PIN_SDA"] is not None else [],
@@ -89,6 +103,7 @@ def write_firmware(ctx: Context) -> Result:
         "files": {k: sha256(v.encode()) for k, v in files.items()},
         "build": {"tool": "PlatformIO", "exit_code": built.exit_code, "seconds": seconds, "ram": size["RAM"], "flash": size["Flash"],
                   "binary": "firmware/.pio/build/esp32dev/firmware.bin", "binary_bytes": len(image), "binary_sha256": sha256(image), "images": images},
-        "notes": ["The pump stays off until you calibrate: send DRY with the sensor in dry soil, WET in wet soil, then RUN.",
+        "notes": ["The pump stays off until you calibrate and start it: send DRY with the sensor in dry soil, WET in wet soil, then RUN.",
+                  "After RUN it also goes on by itself after a restart or a power cut, always with the rest time first. STOP and LOCKED are remembered.",
                   "Compiled only. It has never run on a board."],
     }, "compiled")

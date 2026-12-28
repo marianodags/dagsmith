@@ -66,7 +66,8 @@ def web(pc, engine):  # noqa: F811
         s.commit()
         add(s, "CircuitDesign", "static_checked", approved=True)
         add(s, "FirmwarePackage", "compiled", firmware(sha256(b"firmware")))
-        add(s, "AuditReport", "audited_on_paper")
+        add(s, "TestReport", "logic_tested")
+        add(s, "AuditReport", "audited_on_paper", {"concerns": ["It can flood"], "requirements": [{"text": "Rain", "verdict": "not_covered"}]})
     app = FastAPI()
     app.include_router(hardware.router)
     app.add_exception_handler(core.Conflict, lambda _, e: JSONResponse({"detail": str(e)}, 409))
@@ -286,7 +287,7 @@ def test_the_reader_is_valid_and_never_sends():
 
 def test_bench_results_are_yours_and_stay_on_record(web):
     with Session(web.engine) as s:
-        report = add(s, "TestReport", "logic_tested", {"bench_tests": [{"do": "Measure 3V3", "expect": "3.3 V", "result": "not done"}]}).id
+        report = add(s, "TestReport", "logic_tested", {"bench_tests": [{"do": "Measure 3V3", "expect": "3.3 V", "result": "not done"}]}, version=2).id
         circuit = s.query(db.Artifact).filter_by(type="CircuitDesign").one().id
     url = f"/artifacts/{report}/bench-results"
     assert web.post(url, json={"item": 0, "result": "failed", "note": " 2.1 V "}).json()["source"] == "reported by you"

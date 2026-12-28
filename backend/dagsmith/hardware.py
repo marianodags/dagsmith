@@ -224,11 +224,15 @@ class ApprovalOut(BaseModel):
     used_at: str | None
     outcome: str  # an Outcome, or "expired"
     note: str
+    concerns: list[str]  # what the auditor did not like, so nobody approves without having seen it
 
 
 def approval_out(db: Session, a: PhysicalApproval) -> ApprovalOut:
     times = {k: _iso(getattr(a, k)) for k in ("created_at", "expires_at", "decided_at", "used_at")}
-    special = {"project_name": db.get(Project, a.project_id).name, "firmware_version": db.get(Artifact, a.firmware_id).version,
+    report = db.scalar(select(Artifact).where(Artifact.project_id == a.project_id, Artifact.type == "AuditReport").order_by(Artifact.version.desc()).limit(1))
+    audited = report.content if report else {}
+    concerns = [*audited.get("concerns", []), *(f"Not covered: {r['text']}" for r in audited.get("requirements", []) if r["verdict"] == "not_covered")]
+    special = {"concerns": concerns, "project_name": db.get(Project, a.project_id).name, "firmware_version": db.get(Artifact, a.firmware_id).version,
                "circuit_version": db.get(Artifact, a.circuit_id).version, "outcome": "expired" if a.outcome in approvals.LIVE and approvals.expired(a) else a.outcome}
     return ApprovalOut(**times, **special, **{f: getattr(a, f) for f in ApprovalOut.model_fields if f not in times and f not in special})
 

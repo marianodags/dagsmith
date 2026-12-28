@@ -38,17 +38,19 @@ def run_tests(ctx: Context) -> Result:
     if not ran.ok or failed or not tests or "RESULT OK" not in ran.output:
         raise AgentError(f"Logic tests failed: {', '.join(failed) or ran.output[-300:] or 'no result'}")
     limits, pins = firmware["limits"], firmware["pins"]
+    run, rest, pump = limits["max_run_seconds"], limits["rest_minutes"], f"GPIO {pins['PIN_PUMP']}"
     bench = [
-        ("Before power: measure resistance between 5 V and GND", "Not a short circuit"),
-        ("Pump unplugged, 5 V supply on: measure the 3V3 pin", "3.0 to 3.6 V"),
-        (f"Pump unplugged: measure GPIO {pins['PIN_PUMP']} during reset and before calibration", "Stays near 0 V"),
+        ("No power at all: measure resistance between 5 V and GND", "Not a short circuit"),
+        ("USB only for the next steps: 5 V supply unplugged, pump's hand switch OFF. Load the firmware, then measure the 3V3 pin", "3.0 to 3.6 V"),
+        (f"Press reset and measure {pump}", "Stays near 0 V, and it says the pump is stopped until RUN"),
         ("Send DRY in dry soil and WET in wet soil", "Both saved, and it says calibration is ready"),
-        ("Pull the sensor wire off while it waters", "Pump stops within a second and shows CHECK SENSOR"),
-        ("Pump in a cup of water, sensor kept dry, send RUN", f"After the rest time it pumps for at most {limits['max_run_seconds']} s, then rests {limits['rest_minutes']} min"),
-        ("Send STOP while it pumps", "Pump stops at once and stays off"),
-        ("Turn the pump's hand switch off while it pumps", "Pump stops, the screen stays on"),
-        ("Let it pump, then feel the transistor and the supply", "Neither is hot"),
-        ("Watch the first full day", "No leaks, no flooding, soil reaches the wet limit"),
+        ("Send RUN, then pull the sensor's signal wire off", "Shows CHECK SENSOR within a second. Put the wire back"),
+        (f"Keep the sensor dry and wait. The rest time comes first: {rest} min", f"{pump} goes to about 3.3 V for at most {run} s"),
+        (f"Send RUN again, wait {rest} min, and send STOP while {pump} is high", "It drops to 0 V at once. Press reset: still STOPPED"),
+        ("Send RUN. Unplug USB, connect the 5 V supply, put the pump in a cup of water and turn its hand switch on", f"After {rest} min it pumps for at most {run} s"),
+        ("In the next run, turn the hand switch off while it pumps", "Pump stops, the screen stays on. Turn it on again"),
+        ("In the next run, feel the transistor and the supply", "Neither is hot. After three runs that do not wet the soil it shows LOCKED: go back to USB, hand switch off, and send RUN"),
+        ("Watch the first full day in a real pot", "No leaks, no flooding, soil reaches the wet limit"),
     ]
     return Result({"logic_tests": tests, "files": {k: v for k, v in firmware["files"].items() if k.endswith((".h", "test_control.cpp"))},
                    "not_tested": ["main.cpp was compiled but not run: reading the sensor, driving the pin, the display and the watchdog need a real board",
@@ -140,7 +142,7 @@ def review(ctx: Context) -> Result:
         "datasheet_facts": [f"{p['name']}: {f['meaning']}" + ("" if f["confirmed"] else " (NOT CONFIRMED)") for p in made.get("ResearchReport", {}).get("parts", []) for f in p["facts"].values()],
         "auditor_rule_checks": [f"{c['result']}: {c['name']}. {c['detail']}" for c in checks], "circuit_warnings": circuit.get("warnings", []),
         "not_covered_by_parts": made.get("ResearchReport", {}).get("not_covered", []), "firmware_limits": firmware.get("limits"),
-        "firmware_behaviour": ["Waters below dry_percent until wet_percent", "Stops after max_run_seconds, then rests", "Locks after 3 runs that do not help",
+        "firmware_behaviour": ["Waters below dry_percent until wet_percent", "Stops after max_run_seconds, then rests", "Locks after 3 runs that do not help", "After a restart or power cut it rests first. STOP and LOCKED are remembered",
                                "Stops on a sensor fault or the serial command STOP", "Serial commands DRY and WET calibrate the sensor",
                                "Shows moisture and state on serial, and on the display if present", "The pump pin is set low before it becomes an output", "No Wi-Fi, no app, no data logging on the board, no tank level sensing"] if firmware else [],
         "pc_program": made.get("SoftwarePackage", {}).get("purpose", "none"), "simulation_with_invented_soil": made.get("SimulationReport", {}).get("findings", "not run"),

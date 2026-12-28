@@ -54,8 +54,8 @@ CAUSES = {
     "reset_loop": ("The board restarts again and again", "Read the word after rst: in the log, then unplug the pump and watch for two minutes",
                    "Stops without the pump: supply or motor noise. Goes on: a firmware fault or a bad USB cable"),
     "not_calibrated": ("The sensor was never calibrated, so the pump stays off on purpose", "Send DRY with the sensor in dry soil and WET in wet soil, and note both raw values",
-                       "They differ by 200 or more: it was only the calibration. Nearly the same: the sensor or its wire"),
-    "sensor_high": ("The sensor signal sits at the top of the range: shorted to 3.3 V, or a loose wire", "Power off. Measure resistance from the signal wire to 3V3, then from the sensor's AOUT to the controller pin",
+                       "They differ by 400 or more: it was only the calibration. Nearly the same: the sensor or its wire"),
+    "sensor_high": ("The sensor signal sits at the top of the range: shorted to 3.3 V, or a missing sensor resistor (R5)", "Power off. Measure resistance from the signal wire to 3V3, then from the sensor's AOUT to the controller pin",
                     "Near 0 ohm to 3V3: a short. No connection from AOUT to the pin: a loose wire. Both fine: the sensor itself"),
     "sensor_low": ("The sensor signal sits at zero: no power at the sensor, a short to ground, or a loose wire", "Measure the voltage between VCC and GND at the sensor itself",
                    "No 3.3 V: its power wire. 3.3 V: power off, then check the signal wire for a short to ground"),
@@ -64,10 +64,10 @@ CAUSES = {
     "stuck": ("The reading never changes at all, which a working sensor rarely does", "Lift the sensor out of the soil and watch raw for ten seconds",
               "It changes: the soil around the sensor is simply steady. It does not: the sensor or the analog pin"),
     "rapid_cycling": ("The pump starts again before its rest time could have passed", "Watch the serial output from one pump start to the next, and look for rst: lines between them",
-                      "rst: lines: the board restarts and forgets its rest. None: the board runs other firmware than this project's, or the log has gaps"),
+                      "rst: lines: older firmware forgot its rest at a restart, so load the newest. None: the board runs other firmware than this project's, or the log has gaps"),
     "locked": ("The pump locked after three runs that did not make the soil wet", "Put the pump outlet in a cup, send RUN, wait for the rest time, and measure the voltage across the pump while the state is WATERING",
                "About 5 V and no water: empty tank, blocked tube or a broken pump. No voltage: hand switch, fuse or transistor. Water flows: the sensor is too far from the water, or the run is too short"),
-    "stopped": ("Someone sent STOP, DRY or WET, and the pump stays off until RUN", "Send RUN, wait for the rest time and watch the state",
+    "stopped": ("Someone sent STOP, DRY or WET, or it was never started. The pump stays off until RUN, also after a restart", "Send RUN, wait for the rest time and watch the state",
                 "It waters again: nothing was broken. It does not: look at the new state"),
     "pump_dead": ("The pump gets no power, or it is blocked", "Put the pump outlet in a cup and measure the voltage across the pump while the state is WATERING",
                   "About 5 V: the pump or its tube. No voltage: hand switch, fuse, transistor, or the controller never asked for water"),
@@ -132,10 +132,10 @@ def read_evidence(lines: list[str]) -> tuple[dict[str, list[str]], dict]:
 
     stretch("not_calibrated", 3, lambda r: r[3] == "NOT CALIBRATED", "say NOT CALIBRATED")
     stretch("sensor_high", 5, lambda r: r[1] >= 4080, "at 4080 or more, of 4095 possible")
-    stretch("sensor_low", 5, lambda r: r[1] <= 10, "at 10 or less")
-    stretch("sensor_range", 5, lambda r: r[3] == "CHECK SENSOR" and 10 < r[1] < 4080, "with a sensor fault, but not at either end of the range")
+    stretch("sensor_low", 5, lambda r: r[1] <= 50, "at 50 or less")
+    stretch("sensor_range", 5, lambda r: r[3] == "CHECK SENSOR" and 50 < r[1] < 4080, "with a sensor fault, but not at either end of the range")
     raws = [r[1] for r in readings]
-    same = _longest([i > 0 and raws[i] == raws[i - 1] and 10 < raws[i] < 4080 for i in range(len(raws))])
+    same = _longest([i > 0 and raws[i] == raws[i - 1] and 50 < raws[i] < 4080 for i in range(len(raws))])
     if same[0] >= 59:
         found["stuck"] = [f"raw stayed at exactly {raws[same[1]]} for {same[0] + 1} readings in a row"]
     stretch("locked", 1, lambda r: r[3] == "LOCKED", "say LOCKED")

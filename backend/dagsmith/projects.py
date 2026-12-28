@@ -10,11 +10,13 @@ from sqlalchemy.orm import Session
 
 from . import config
 from .db import Project, new_id
-from .safety import SafetyClass, audit, run_tool
+from .safety import SafetyClass, ToolResult, audit, run_tool
 
 FOLDERS = ["requirements", "research", "architecture", "electronics", "mechanical", "firmware", "software",
            "simulation", "tests", "documentation", "logs", "exports"]
 
+SECTIONS = {"", "core", "user", "remote", "branch"}
+CORE_KEYS = {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase", "precomposeunicode"}
 
 _saving = threading.Lock()  # one Git commit at a time
 
@@ -23,11 +25,26 @@ def workspace(project: Project) -> Path:
     return config.PROJECTS / project.slug
 
 
+def _odd_setting(folder: Path) -> str:
+    """Git settings in a project can name programs to run, such as filters. Only plain ones are accepted."""
+    file, section = folder / ".git/config", ""
+    if (folder / ".git").is_file():
+        return "its .git is a link to another place"
+    for line in file.read_text("utf-8", "replace").splitlines() if file.is_file() else []:
+        header, key = re.match(r"\s*(?:\[\s*([^\]\s]*)[^\]]*\])?\s*([\w-]*)", line).groups()
+        section = header.lower() if header is not None else section
+        if section not in SECTIONS or (section == "core" and key and key.lower() not in CORE_KEYS):
+            return f"{section}.{key}" if key else section
+    return ""
+
+
 def _git(folder: Path, *args: str):
     if not (exe := shutil.which("git")):
         return None
+    if odd := _odd_setting(folder):
+        return ToolResult(exit_code=1, output=f"Git was not started: this project has the unusual Git setting {odd}")
     # Hooks are off: a project folder must never be able to run code just because Dagsmith commits.
-    fixed = ["-c", "user.name=Dagsmith", "-c", "user.email=dagsmith@localhost", "-c", "core.hooksPath=/dev/null",
+    fixed = ["-c", "user.name=Dagsmith", "-c", "user.email=dagsmith@localhost", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
              "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
     return run_tool(exe, [*fixed, *args], safety_class=SafetyClass.FILE_MODIFICATION, cwd=folder)
 

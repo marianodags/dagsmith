@@ -76,7 +76,7 @@ def test_links_must_exist_and_missing_ones_are_gaps(lab):
     assert "R2 is linked to nothing: Alarm" in c["gaps"] and "Possibly missing, in the AI model's opinion: Battery" in c["gaps"] and "This round has no SoftwarePackage" in c["gaps"]
     assert "circuit/U2" in lab.asked[0]
     soil = next(w for w in c["interfaces"] if w["net"] == "SOIL")
-    assert soil == {"net": "SOIL", "kind": "controller signal", "volts": None, "ends": ["U1 GPIO34", "U2 AOUT"], "firmware_pin": "PIN_SOIL"}
+    assert soil == {"net": "SOIL", "kind": "controller signal", "volts": None, "ends": ["U1 GPIO34", "U2 AOUT", "R5 1"], "firmware_pin": "PIN_SOIL"}
     assert c["power"]["total_ma"] == 500 + 5 + 20 + 3 * 500 and c["power"]["spare_ma"] == 975
     assert not any("mA" in g or "GPIO" in g for g in c["gaps"])
 

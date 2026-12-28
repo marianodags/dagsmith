@@ -7,7 +7,7 @@ const checklist = { power_isolated: 'The supply is unplugged', hands_clear: 'My 
 const base = {
   id: 'a1', project_id: 'p1', project_name: 'Waterer', kind: 'upload', firmware_id: 'fw9', firmware_version: 3, circuit_id: 'ci8', circuit_version: 2, binary_sha256: 'f1'.repeat(32),
   images: { 'firmware.bin': 'f1'.repeat(32), 'bootloader.bin': 'b2'.repeat(32) }, port: 'COM7', vid_pid: '10C4:EA60', serial: '', hwid: 'USB LOCATION=1-4', seconds: 0,
-  checklist: [], created_at: at, expires_at: at, decided_at: null, used_at: null, outcome: 'pending', note: '',
+  checklist: [], created_at: at, expires_at: at, decided_at: null, used_at: null, outcome: 'pending', note: '', concerns: ['It can flood'],
 }
 let approval: typeof base
 let answers: Record<string, unknown>

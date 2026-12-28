@@ -141,6 +141,8 @@ def _start(project_id: str) -> None:
 def _claim(project_id: str) -> list[tuple[str, int]]:
     """Mark every ready task as running, and block tasks whose needs can no longer be met."""
     with Session(database.engine) as db:
+        # Changes nothing, but takes the write lock first: a stop then comes before this look or after it, never in between.
+        db.execute(update(Project).where(Project.id == project_id).values(updated_at=Project.updated_at))
         rows = latest_round(db, project_id)
         needs, by_id, ready, decided = _needs(db, rows), {t.id: t for t in rows}, [], _approved(db, rows)
         changed = True

@@ -48,7 +48,7 @@ CATALOGUE = {
         "out_max_v": ("Its signal stays below 3.0 V", 3.0, "soil", 1, r"Output Voltage 0 ~ 3\.0 ?VDC"),
         "ma": ("Uses 5 mA", 5, "soil", 1, r"Operating Current 5 ?mA"),
     }),
-    "oled": ("Adafruit 326 OLED display, 0.96 inch, 128x64", "oled_display", "Set its jumpers to I2C if the board has them", {
+    "oled": ("Adafruit 326 OLED display, 0.96 inch, 128x64", "oled_display", "Buy the version with STEMMA QT connectors. Older ones need jumpers set to I2C and a reset wire, which this design does not have", {
         "min_v": ("Works with 3 V logic", 3.0, "oled", 1, r"3V or 5V microcontroller"),
         "max_v": ("Works with 5 V logic", 5.0, "oled", 1, r"3V or 5V microcontroller"),
         "ma": ("Uses about 20 mA", 20, "oled", 1, r"~20mA"),
