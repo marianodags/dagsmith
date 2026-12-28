@@ -1,6 +1,6 @@
 # Tool integrations
 
-JARVIS drives Git, PlatformIO and Zig. It only detects the others.
+Dagsmith drives Git, PlatformIO and Zig. It only detects the others.
 
 | Tool | On this computer | Plan |
 |---|---|---|

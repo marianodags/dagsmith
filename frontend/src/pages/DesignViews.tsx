@@ -81,7 +81,7 @@ export const SystemsView = ({ c }: { c: Systems }) => (
       <Table caption="Connections between parts" head={['Net', 'Kind', 'Joins', 'Firmware name']} rows={c.interfaces.map((n) => [
         n.net, n.volts === null ? n.kind : `${n.kind}, ${n.volts} V`, n.ends.join(', '), n.firmware_pin ?? ''])} />
     )}
-    <List title="Links JARVIS threw away because they point to nothing" items={c.rejected_links} />
+    <List title="Links Dagsmith threw away because they point to nothing" items={c.rejected_links} />
   </div>
 )
 

@@ -13,7 +13,7 @@ const BriefView = ({ b }: { b: Brief }) => (
     <p>{b.goal}</p>
     <List title="Safety points to respect" tone="text-warn" items={b.safety} />
     <List title="Questions for you" items={b.open_questions} />
-    <List title="What JARVIS assumed" items={b.assumptions} />
+    <List title="What Dagsmith assumed" items={b.assumptions} />
     <List title="Limits you gave" items={b.constraints} />
   </div>
 )
@@ -24,7 +24,7 @@ const PlanView = ({ p }: { p: Plan }) => (
     <p className="text-dim">Complexity: {p.complexity}. Parts of the system: {p.subsystems.join(', ')}.</p>
     <List title="Requirements" items={p.requirements.map((r) => <><b>{r.id}</b> {r.text} <span className="text-dim">Check: {r.acceptance}</span></>)} />
     <List title="Risks" items={p.risks.map((r) => <>{r.risk} <span className="text-dim">Plan: {r.mitigation}</span></>)} />
-    <List title="Nobody at JARVIS does this yet" tone="text-warn" items={p.not_covered ?? []} />
+    <List title="Nobody at Dagsmith does this yet" tone="text-warn" items={p.not_covered ?? []} />
   </div>
 )
 
@@ -76,14 +76,14 @@ export function PlanSection({ id, changed }: { id: string; changed: () => void }
         ? <button className="btn" disabled={busy} onClick={() => act(`/projects/${id}/cancel`)}>Stop</button>
         : <button className="btn-main" disabled={busy || !tasks.data} onClick={() => act(`/projects/${id}/plan`)}>{plan ? 'Plan again' : 'Plan this project'}</button>}>
         <Problem>{error ?? tasks.error ?? artifacts.error}</Problem>
-        {!tasks.data?.length && <p className="text-dim">JARVIS reads your description and writes requirements, tasks and risks. To answer its questions later, add the answers to the description and plan again.</p>}
+        {!tasks.data?.length && <p className="text-dim">Dagsmith reads your description and writes requirements, tasks and risks. To answer its questions later, add the answers to the description and plan again.</p>}
         <ul className="divide-y divide-line" aria-live="polite">
           {tasks.data?.map((t) => <TaskRow key={t.id} t={t} agent={agents.data?.find((a) => a.id === t.agent)} busy={busy} retry={() => act(`/tasks/${t.id}/retry`)} />)}
         </ul>
       </Panel>
       {(brief || plan) && (
         <div className="grid items-start gap-6 lg:grid-cols-2">
-          {brief && <Panel title="What JARVIS understood"><div className="space-y-4"><BriefView b={brief.content} /><Source a={brief} /></div></Panel>}
+          {brief && <Panel title="What Dagsmith understood"><div className="space-y-4"><BriefView b={brief.content} /><Source a={brief} /></div></Panel>}
           {plan && <Panel title="Requirements and risks"><div className="space-y-4"><PlanView p={plan.content} /><Source a={plan} /></div></Panel>}
         </div>
       )}

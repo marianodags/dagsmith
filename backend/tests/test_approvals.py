@@ -5,10 +5,10 @@ from datetime import timedelta
 import pytest
 from sqlalchemy.orm import Session
 
-from jarvis import approvals, db, safety
-from jarvis.approvals import CHECKLIST, Device, Kind, Outcome, Permit, PhysicalApproval, Refused
-from jarvis.db import Artifact, AuditLog, Decision, EngineeringTask, Project, now
-from jarvis.safety import SafetyClass
+from dagsmith import approvals, db, safety
+from dagsmith.approvals import CHECKLIST, Device, Kind, Outcome, Permit, PhysicalApproval, Refused
+from dagsmith.db import Artifact, AuditLog, Decision, EngineeringTask, Project, now
+from dagsmith.safety import SafetyClass
 
 IMAGES = {"bootloader.bin": "b" * 64, "partitions.bin": "c" * 64, "boot_app0.bin": "d" * 64, "firmware.bin": "a" * 64}
 BOARD = Device(port="COM7", vid_pid="10C4:EA60", serial="0001", hwid="USB VID:PID=10C4:EA60 SER=0001 LOCATION=1-4")

@@ -26,8 +26,8 @@ def workspace(project: Project) -> Path:
 def _git(folder: Path, *args: str):
     if not (exe := shutil.which("git")):
         return None
-    # Hooks are off: a project folder must never be able to run code just because JARVIS commits.
-    fixed = ["-c", "user.name=JARVIS", "-c", "user.email=jarvis@localhost", "-c", "core.hooksPath=/dev/null",
+    # Hooks are off: a project folder must never be able to run code just because Dagsmith commits.
+    fixed = ["-c", "user.name=Dagsmith", "-c", "user.email=dagsmith@localhost", "-c", "core.hooksPath=/dev/null",
              "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
     return run_tool(exe, [*fixed, *args], safety_class=SafetyClass.FILE_MODIFICATION, cwd=folder)
 

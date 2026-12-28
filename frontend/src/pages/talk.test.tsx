@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Talk, toWav } from './Talk'
 
-const said = (id: number, text: string, more = {}) => ({ id, at: '2026-01-01T00:00:00Z', who: 'jarvis', spoken: false, text, source: 'fixed rules, no AI model', link: '', proposal: null, ...more })
+const said = (id: number, text: string, more = {}) => ({ id, at: '2026-01-01T00:00:00Z', who: 'dagsmith', spoken: false, text, source: 'fixed rules, no AI model', link: '', proposal: null, ...more })
 let status = { ready: true, help: '', max_seconds: 60 }
 let thread: unknown[] = []
 let heard = 'plan the watter'

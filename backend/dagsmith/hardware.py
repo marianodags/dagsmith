@@ -23,7 +23,7 @@ from .db import Artifact, Base, Project, now, session
 from .firmware import sha256
 from .safety import SafetyClass, audit
 
-log = logging.getLogger("jarvis.hardware")
+log = logging.getLogger("dagsmith.hardware")
 router = APIRouter()
 DB = Annotated[Session, Depends(session)]
 _busy = threading.Lock()  # one physical job at a time
@@ -68,7 +68,7 @@ class BenchResult(Base):
 class Port(Device):
     description: str
     chip: str
-    problem: str  # why JARVIS will not use it, empty when it can
+    problem: str  # why Dagsmith will not use it, empty when it can
 
 
 class _Row(BaseModel):
@@ -92,9 +92,9 @@ def list_ports() -> list[Port]:
     for row in rows:
         ids = re.search(r"VID:PID=([0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})(?: SER=(.*?))?(?: LOCATION=|$)", row.hwid)
         vid_pid, serial = (ids[1].upper(), ids[2] or "") if ids else ("", "")
-        problem = ("JARVIS does not accept this port name" if not PORT.fullmatch(row.port) else
+        problem = ("Dagsmith does not accept this port name" if not PORT.fullmatch(row.port) else
                    "Not a USB device" if not ids else
-                   "Not a USB chip JARVIS knows from ESP32 development boards" if vid_pid not in CHIPS else "")
+                   "Not a USB chip Dagsmith knows from ESP32 development boards" if vid_pid not in CHIPS else "")
         out.append(Port(port=row.port, description=clean(row.description), hwid=row.hwid, vid_pid=vid_pid, serial=serial, chip=CHIPS.get(vid_pid, ""), problem=problem))
     for p in out:
         if not p.problem and sum((q.vid_pid, q.serial) == (p.vid_pid, p.serial) for q in out) > 1:
@@ -143,7 +143,7 @@ def execute(db: Session, a: PhysicalApproval) -> str:
     if not _busy.acquire(blocking=False):
         raise Refused("Another hardware job is running. Wait until it ends")
     try:
-        with tempfile.TemporaryDirectory(prefix="jarvis-flash-") as temp:
+        with tempfile.TemporaryDirectory(prefix="dagsmith-flash-") as temp:
             return _execute(db, a, Path(temp))
     finally:
         _busy.release()
@@ -184,11 +184,11 @@ def _execute(db: Session, a: PhysicalApproval, temp: Path) -> str:
                     note += ". The board may hold incomplete firmware. Keep the pump unplugged"
     except Exception as e:
         log.exception("Hardware job %s failed", a.id)
-        note = f"It could not start or finish: {type(e).__name__}. The JARVIS window has the details"
+        note = f"It could not start or finish: {type(e).__name__}. The Dagsmith window has the details"
     approvals.finish(db, a, permit, ok, note)
     if a.kind == Kind.MONITOR and text:
         try:
-            projects.save(project, "Serial log", {"logs/serial.log": f"Text from the board on {a.port}, {now().isoformat()}. Not checked by JARVIS.\n\n{text}"})
+            projects.save(project, "Serial log", {"logs/serial.log": f"Text from the board on {a.port}, {now().isoformat()}. Not checked by Dagsmith.\n\n{text}"})
         except OSError:
             log.exception("The serial log was not saved")
             text = "(This text could not be saved in the project folder.)\n" + text

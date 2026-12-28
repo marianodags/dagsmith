@@ -5,10 +5,10 @@ import random
 
 import pytest
 
-from jarvis import calculators as calc
-from jarvis import disciplines, providers
-from jarvis.base import AgentError, Context
-from jarvis.disciplines import CATALOGUE, SIZES, calculate, find_stated, judge, sensitivity
+from dagsmith import calculators as calc
+from dagsmith import disciplines, providers
+from dagsmith.base import AgentError, Context
+from dagsmith.disciplines import CATALOGUE, SIZES, calculate, find_stated, judge, sensitivity
 
 ALL = [(agent, name) for agent, cs in CATALOGUE.items() for name in cs]
 
@@ -188,7 +188,7 @@ def test_refused_when_only_the_answer_shows_it(ctx):
 def test_material_compatibility_is_only_a_question(ctx):
     ctx.agent, ctx.description = "chemical_engineer", "Salt water for a fish tank"
     ctx.answers = [answer(pick("molarity"), compatibility=[{"material": "Brass", "substance": "salt water"}])]
-    assert calculate(ctx).content["open_questions"] == ["Does Brass resist salt water? JARVIS does not answer this. Ask the maker of the material"]
+    assert calculate(ctx).content["open_questions"] == ["Does Brass resist salt water? Dagsmith does not answer this. Ask the maker of the material"]
 
 
 @pytest.mark.parametrize("agent", CATALOGUE)

@@ -1,7 +1,7 @@
 """Backup and restore. A backup holds the database, projects and library. It never holds keys or the access token.
 
-python -m jarvis.backup                         makes one
-python -m jarvis.backup restore FILE FOLDER     unpacks one into a new, empty folder. Nothing is ever overwritten
+python -m dagsmith.backup                         makes one
+python -m dagsmith.backup restore FILE FOLDER     unpacks one into a new, empty folder. Nothing is ever overwritten
 """
 import os
 import sqlite3
@@ -31,16 +31,16 @@ def _files(root: Path):
 
 def create() -> Path:
     FOLDER.mkdir(parents=True, exist_ok=True)
-    target = FOLDER / f"jarvis-{datetime.now():%Y%m%d-%H%M%S-%f}.zip"
+    target = FOLDER / f"dagsmith-{datetime.now():%Y%m%d-%H%M%S-%f}.zip"
     part = target.with_suffix(".part")
     try:
         with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-            copy = Path(temp) / "jarvis.db"
-            with closing(sqlite3.connect(config.DATA / "jarvis.db")) as live, closing(sqlite3.connect(copy)) as out:
-                live.backup(out)  # safe while JARVIS works
+            copy = Path(temp) / "dagsmith.db"
+            with closing(sqlite3.connect(config.DATA / "dagsmith.db")) as live, closing(sqlite3.connect(copy)) as out:
+                live.backup(out)  # safe while Dagsmith works
             if not _healthy(copy):
                 raise RuntimeError("The database is damaged, so no backup was made")
-            z.write(copy, "data/jarvis.db")
+            z.write(copy, "data/dagsmith.db")
             for name, root in (("projects", config.PROJECTS), ("data/library", config.DATA / "library")):
                 for f in _files(root):
                     z.write(f, f"{name}/{f.relative_to(root).as_posix()}")
@@ -57,21 +57,21 @@ def restore(file: Path, home: Path) -> None:
     if home.exists() and any(home.iterdir()):
         raise ValueError("Choose a new or empty folder. A restore never writes over anything")
     with zipfile.ZipFile(file) as z:
-        if "data/jarvis.db" not in z.namelist() or any(not n.startswith(("data/", "projects/")) or ".." in n.split("/") for n in z.namelist()):
-            raise ValueError("This is not a JARVIS backup")
+        if "data/dagsmith.db" not in z.namelist() or any(not n.startswith(("data/", "projects/")) or ".." in n.split("/") for n in z.namelist()):
+            raise ValueError("This is not a Dagsmith backup")
         z.extractall(home)  # checks every file's checksum
-    if not _healthy(home / "data/jarvis.db"):
+    if not _healthy(home / "data/dagsmith.db"):
         raise ValueError("The database in this backup is damaged")
 
 
 def existing() -> list[Path]:
-    return sorted(FOLDER.glob("jarvis-*.zip"), reverse=True)
+    return sorted(FOLDER.glob("dagsmith-*.zip"), reverse=True)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["restore"] and len(sys.argv) == 4:
         restore(Path(sys.argv[2]), Path(sys.argv[3]))
-        print(f'Restored. To use it: set "JARVIS_HOME={Path(sys.argv[3]).resolve()}" and run start.cmd. Type your API keys again if this is another computer.')
+        print(f'Restored. To use it: set "DAGSMITH_HOME={Path(sys.argv[3]).resolve()}" and run start.cmd. Type your API keys again if this is another computer.')
     elif len(sys.argv) == 1:
         print(create())
     else:

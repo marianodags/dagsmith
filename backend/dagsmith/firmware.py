@@ -48,7 +48,7 @@ def config_h(pins: dict[str, int | None], limits: Limits) -> str:
     oled = pins["PIN_SDA"] is not None
     rows = {**{k: v for k, v in pins.items() if v is not None}, "HAS_OLED": int(oled), "DRY_PERCENT": limits.dry_percent, "WET_PERCENT": limits.wet_percent,
             "MAX_RUN_MS": f"{limits.max_run_seconds * 1000}UL", "REST_MS": f"{limits.rest_minutes * 60_000}UL", "MAX_FAILED_RUNS": 3}
-    return "// Made by JARVIS from the approved circuit.\n#pragma once\n" + "".join(f"#define {k} {v}\n" for k, v in rows.items())
+    return "// Made by Dagsmith from the approved circuit.\n#pragma once\n" + "".join(f"#define {k} {v}\n" for k, v in rows.items())
 
 
 def platformio_ini(oled: bool) -> str:
@@ -60,7 +60,7 @@ def write_firmware(ctx: Context) -> Result:
     circuit = ctx.artifacts["CircuitDesign"]
     pins = {"PIN_SOIL": pin_of(circuit, "SOIL"), "PIN_PUMP": pin_of(circuit, "PUMP_CTRL"), "PIN_SDA": pin_of(circuit, "SDA"), "PIN_SCL": pin_of(circuit, "SCL")}
     if pins["PIN_SOIL"] is None or pins["PIN_PUMP"] is None:
-        raise AgentError("JARVIS only has tested firmware for watering: it needs both the soil sensor and the pump")
+        raise AgentError("Dagsmith only has tested firmware for watering: it needs both the soil sensor and the pump")
     if not TOOLS_PY.exists():
         raise AgentError("PlatformIO is not installed. The README shows how to add the tool environment")
     limits = ctx.ask(Limits, f"{HONESTY} Choose safe starting limits for an automatic plant waterer. Follow any limit the requirements give. "

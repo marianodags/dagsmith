@@ -92,10 +92,10 @@ test('only a usable port can be requested', async () => {
   await waitFor(() => expect(posts()).toEqual([['/api/projects/p1/hardware/approvals', { kind: 'upload', port: 'COM7', seconds: 10 }]]))
 })
 
-test('bench results are yours, never verified by JARVIS', async () => {
+test('bench results are yours, never verified by Dagsmith', async () => {
   const { container } = render(<SafetyCenter />)
   expect(await screen.findByText(/Passed, reported by you/)).toBeTruthy()
-  expect(container.textContent).not.toMatch(/verified by JARVIS/i)
+  expect(container.textContent).not.toMatch(/verified by Dagsmith/i)
   fireEvent.change(screen.getByLabelText('What you saw'), { target: { value: '2.1 V' } })
   fireEvent.click(button('It failed'))
   await waitFor(() => expect(posts()).toEqual([['/api/artifacts/t1/bench-results', { item: 0, result: 'failed', note: '2.1 V' }]]))

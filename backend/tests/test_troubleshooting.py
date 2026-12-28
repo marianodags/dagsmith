@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from jarvis import circuit, providers, troubleshooting
-from jarvis.base import AgentError, Context
-from jarvis.troubleshooting import UNKNOWN, diagnose, list_parts, read_evidence, read_log
+from dagsmith import circuit, providers, troubleshooting
+from dagsmith.base import AgentError, Context
+from dagsmith.troubleshooting import UNKNOWN, diagnose, list_parts, read_evidence, read_log
 
 from test_specialists import report
 
@@ -126,7 +126,7 @@ def test_works_without_a_model(tmp_path, ask):
 def test_healthy_log_is_not_called_a_fault(tmp_path, ask):
     write_log(tmp_path, "\n".join(steady(30)).encode())
     c = diagnose(bench(tmp_path)).content
-    assert c["causes"] == [] and any("no fault that JARVIS knows" in w for w in c["warnings"])
+    assert c["causes"] == [] and any("no fault that Dagsmith knows" in w for w in c["warnings"])
 
 
 def test_log_reading_is_bounded(tmp_path):

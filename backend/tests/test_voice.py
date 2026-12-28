@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from jarvis import config, voice
+from dagsmith import config, voice
 
 
 def wav(seconds=1.0, channels=1, width=2, rate=16000):

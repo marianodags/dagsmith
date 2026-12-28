@@ -5,10 +5,10 @@ import pytest
 from test_eda import cap
 from test_specialists import built, ctx, needs_tools, part, report  # noqa: F401 (fixtures)
 
-from jarvis import capabilities, circuit, eda, simulation
-from jarvis.base import AgentError
-from jarvis.firmware import BASE, Limits, config_h, sha256
-from jarvis.safety import ToolResult
+from dagsmith import capabilities, circuit, eda, simulation
+from dagsmith.base import AgentError
+from dagsmith.firmware import BASE, Limits, config_h, sha256
+from dagsmith.safety import ToolResult
 
 PINS = {"PIN_SOIL": 34, "PIN_PUMP": 26, "PIN_SDA": 21, "PIN_SCL": 22}
 CONTROL = (BASE / "include/control.h").read_text("utf-8")
@@ -79,7 +79,7 @@ def test_edited_firmware_is_never_run(built):  # noqa: F811
     with pytest.raises(AgentError, match="changed after the build"):
         simulation.run(built)
     built.artifacts["FirmwarePackage"]["files"]["firmware/include/control.h"] = sha256(file.read_bytes())
-    with pytest.raises(AgentError, match="not JARVIS's own version"):
+    with pytest.raises(AgentError, match="not Dagsmith's own version"):
         simulation.run(built)
     del built.artifacts["FirmwarePackage"]["files"]["firmware/include/config.h"]
     with pytest.raises(AgentError, match="not the ones that were built"):

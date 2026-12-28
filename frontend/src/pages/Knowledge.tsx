@@ -22,9 +22,9 @@ async function upload(file: File, projectId: string) {
   body.append('file', file)
   const r = await fetch(`/api/knowledge/documents${projectId && `?project_id=${encodeURIComponent(projectId)}`}`, {
     method: 'POST', body, headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}` },
-  }).catch(() => { throw new Error('The upload was cut off. Check that JARVIS is running, then try again.') })
+  }).catch(() => { throw new Error('The upload was cut off. Check that Dagsmith is running, then try again.') })
   const data = await r.json().catch(() => undefined)
-  if (!r.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : `JARVIS answered with error ${r.status}`)
+  if (!r.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : `Dagsmith answered with error ${r.status}`)
   return data as Doc
 }
 
@@ -109,7 +109,7 @@ function Ask() {
       <div role="status" className="space-y-3">
         {result && !result.found && <p className="text-warn">{result.answer}</p>}
         {result?.sources.map((s, i) => <div key={i} className="space-y-2"><p className="break-words font-medium">{s.statement}</p><Quote {...s} /></div>)}
-        {result?.found && <p className="text-dim">Written by {result.model}. JARVIS checked that each quote is in the document, not that the statement is right.</p>}
+        {result?.found && <p className="text-dim">Written by {result.model}. Dagsmith checked that each quote is in the document, not that the statement is right.</p>}
         {!!result?.dropped && <p className="text-dim">{result.dropped} {result.dropped === 1 ? 'statement was' : 'statements were'} left out: no matching quote.</p>}
       </div>
     </div>

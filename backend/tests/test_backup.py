@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from jarvis import backup, config
+from dagsmith import backup, config
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +25,7 @@ def test_a_backup_can_really_be_restored(client, tmp_path):
     assert not any("api_token" in n or ".pio" in n for n in names) and backup.existing() == [made]
     home = tmp_path / "new"
     backup.restore(made, home)
-    with closing(sqlite3.connect(home / "data/jarvis.db")) as db:
+    with closing(sqlite3.connect(home / "data/dagsmith.db")) as db:
         assert db.execute("SELECT name FROM projects").fetchall() == [("Keep me",)]
     assert (home / "projects" / folder.name / "project.json").read_bytes() == (folder / "project.json").read_bytes()
     assert (home / "projects" / folder.name / ".git/HEAD").exists()
@@ -37,9 +37,9 @@ def test_a_backup_can_really_be_restored(client, tmp_path):
 def test_a_strange_archive_is_refused(tmp_path, name):
     bad = tmp_path / "bad.zip"
     with zipfile.ZipFile(bad, "w") as z:
-        z.writestr("data/jarvis.db", "x")
+        z.writestr("data/dagsmith.db", "x")
         z.writestr(name, "x")
-    with pytest.raises(ValueError, match="not a JARVIS backup"):
+    with pytest.raises(ValueError, match="not a Dagsmith backup"):
         backup.restore(bad, tmp_path / "home")
     assert not (tmp_path / "home").exists()
 

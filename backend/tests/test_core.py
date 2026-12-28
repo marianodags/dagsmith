@@ -8,9 +8,9 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import update
 
-from jarvis import agents, core, db, projects, providers
-from jarvis.agents import AGENTS, EngineeringPlan, safety_topics
-from jarvis.base import Result
+from dagsmith import agents, core, db, projects, providers
+from dagsmith.agents import AGENTS, EngineeringPlan, safety_topics
+from dagsmith.base import Result
 
 BRIEF = {"goal": "Water plants", "kind": "invention", "disciplines": ["Embedded", "Electronics"], "constraints": [], "assumptions": ["Indoor use"], "open_questions": ["How many plants?"]}
 

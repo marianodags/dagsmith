@@ -9,7 +9,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from jarvis import capabilities, config, db, knowledge, projects
+from dagsmith import capabilities, config, db, knowledge, projects
 
 
 def test_migrations_match_models_and_run_twice(client):
@@ -108,7 +108,7 @@ def test_real_capability_scan(client):
 def test_the_browser_never_keeps_old_screens(tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from jarvis.main import Frontend
+    from dagsmith.main import Frontend
     (tmp_path / "index.html").write_text("new")
     page = FastAPI()
     page.mount("/", Frontend(directory=tmp_path, html=True))

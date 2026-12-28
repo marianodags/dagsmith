@@ -13,4 +13,4 @@
 - A mocked provider proves our request format and error handling. It does not prove the vendor accepts it.
 - Core tests use a scripted model, so they check our logic, not how good a real model's plan is.
 - Fixed engineering cases have known answers: 21 damaged circuits, such as a pump wired straight to a GPIO pin, must each be rejected.
-- `python -m jarvis.research` in `backend` shows which datasheet lines can still be found.
+- `python -m dagsmith.research` in `backend` shows which datasheet lines can still be found.

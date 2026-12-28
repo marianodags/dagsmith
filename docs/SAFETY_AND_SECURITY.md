@@ -11,8 +11,8 @@
 | A key goes to the wrong server | Changing a provider address deletes its key; environment keys go only to the official host; HTTPS is required off this computer |
 | A project folder runs code through Git | Git hooks are turned off |
 | Firmware is made for a circuit nobody checked | The orchestrator starts nothing that builds on a circuit until you approve that exact version. Models have no way to approve |
-| Model text runs as code | Models choose blocks and limits only. The PC runs logic tests only when their code matches JARVIS's own copy |
-| A document from the internet misleads JARVIS | Only fixed addresses are read. Their text is searched for known lines, never given to a model |
+| Model text runs as code | Models choose blocks and limits only. The PC runs logic tests only when their code matches Dagsmith's own copy |
+| A document from the internet misleads Dagsmith | Only fixed addresses are read. Their text is searched for known lines, never given to a model |
 | Unapproved physical action | `PHYSICAL_ACTUATION`, `POWER_CONTROL` and `HIGH_RISK_OPERATION` are always refused until the approval engine for physical work exists |
 
 Redaction catches common key shapes only. It is a second line of defence, not the first.
@@ -27,4 +27,4 @@ Redaction catches common key shapes only. It is a second line of defence, not th
 
 Before any physical action: power isolated, supply voltage and current limit confirmed, wiring checked, movement clear, operator present, emergency stop within reach. A GPIO pin never drives a motor, relay or pump directly.
 
-**A software stop button does not replace a physical emergency stop.** JARVIS never certifies a design. Mains voltage, battery packs, structures, vehicles and propulsion need a qualified professional.
+**A software stop button does not replace a physical emergency stop.** Dagsmith never certifies a design. Mains voltage, battery packs, structures, vehicles and propulsion need a qualified professional.

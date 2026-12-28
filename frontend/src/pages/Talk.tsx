@@ -4,7 +4,7 @@ import { Panel, Problem, useAction, when } from '../ui'
 
 type Conversation = { id: string; title: string; updated_at: string }
 type Message = {
-  id: number; at: string; who: 'you' | 'jarvis'; spoken: boolean; text: string; source: string; link: string
+  id: number; at: string; who: 'you' | 'dagsmith'; spoken: boolean; text: string; source: string; link: string
   proposal: 'open' | 'closed' | null
 }
 type Answer = { conversation_id: string; reply: Message }
@@ -37,11 +37,11 @@ async function transcribe(recording: Blob, maxSeconds: number): Promise<string> 
     headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}`, 'Content-Type': 'audio/wav' },
   })
   const data = await r.json().catch(() => undefined)
-  if (!r.ok) throw new Error(data?.detail ?? `JARVIS answered with error ${r.status}`)
+  if (!r.ok) throw new Error(data?.detail ?? `Dagsmith answered with error ${r.status}`)
   return (data as Transcript).text
 }
 
-/** Hold to record. `heard` gets the text; nothing is sent to JARVIS by itself. */
+/** Hold to record. `heard` gets the text; nothing is sent to Dagsmith by itself. */
 function useRecorder(maxSeconds: number, heard: (text: string) => void) {
   const [state, setState] = useState<'idle' | 'recording' | 'writing'>('idle')
   const [error, setError] = useState<string>()
@@ -185,7 +185,7 @@ export function Talk() {
             ))}
           </ul>
         </Panel>
-        <Panel title="Ask JARVIS" action={<div className="flex gap-2">
+        <Panel title="Ask Dagsmith" action={<div className="flex gap-2">
           {speech.speaking && <button className="btn" onClick={speech.cancel}>Stop speaking</button>}
           <button className="btn" disabled={stopping.busy} onClick={stop}>Stop work</button></div>}>
           <div className="space-y-4">
@@ -193,13 +193,13 @@ export function Talk() {
             <ul className="space-y-3" aria-live="polite">
               {messages.map((m) => (
                 <li key={m.id} className={`rounded border border-line p-3 ${m.who === 'you' ? 'bg-raised' : ''}`}>
-                  <p className="font-medium">{m.who === 'you' ? (m.spoken ? 'You, spoken' : 'You') : 'JARVIS'}</p>
+                  <p className="font-medium">{m.who === 'you' ? (m.spoken ? 'You, spoken' : 'You') : 'Dagsmith'}</p>
                   <p className="whitespace-pre-wrap break-words">{m.text}</p>
                   {m.proposal === 'open' && <button className="btn-main mt-2" disabled={sending.busy}
                     onClick={() => void sending.run(async () => show(await call<Answer>(`/assistant/messages/${m.id}/confirm`, 'POST')))}>Confirm</button>}
                   {m.proposal === 'closed' && <p className="mt-1 text-dim">This proposal is closed.</p>}
                   {m.link && <a className="mt-1 block w-fit text-accent hover:underline" href={m.link}>{m.link.startsWith('#/settings') ? 'Open Settings' : m.link === '#/projects' ? 'Open projects' : 'Open the project'}</a>}
-                  {m.source && <p className="mt-1 text-dim">{m.source.startsWith('fixed rules') ? 'From JARVIS records and fixed rules' : `Written by ${m.source}. It can be wrong, check it.`}</p>}
+                  {m.source && <p className="mt-1 text-dim">{m.source.startsWith('fixed rules') ? 'From Dagsmith records and fixed rules' : `Written by ${m.source}. It can be wrong, check it.`}</p>}
                 </li>
               ))}
             </ul>
@@ -212,7 +212,7 @@ export function Talk() {
                 </select></label>
               <label className="block"><span className="mb-1 block font-medium">Your message</span>
                 <textarea rows={3} maxLength={4000} value={text} readOnly={sending.busy} onChange={(e) => { setText(e.target.value); if (!e.target.value) setSpoken(false) }} /></label>
-              {spoken && <p className="text-dim">This is what JARVIS heard. Correct it if needed, then send it.</p>}
+              {spoken && <p className="text-dim">This is what Dagsmith heard. Correct it if needed, then send it.</p>}
               <Problem>{sending.error ?? stopping.error ?? mic.error}</Problem>
               <div className="flex flex-wrap items-center gap-3">
                 <button type="submit" className="btn-main" disabled={sending.busy || mic.state !== 'idle' || !text.trim()}>Send</button>

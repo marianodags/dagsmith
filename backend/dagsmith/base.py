@@ -16,7 +16,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 T = TypeVar("T", bound=BaseModel)
 
-HONESTY = ("You work in JARVIS, a personal engineering laboratory. Be concrete and realistic. Never invent part numbers, "
+HONESTY = ("You work in Dagsmith, a personal engineering laboratory. Be concrete and realistic. Never invent part numbers, "
            "specifications, prices or test results. Write short plain sentences.")
 
 

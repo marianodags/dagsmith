@@ -283,7 +283,7 @@ def choice_schema(agent: str) -> type[BaseModel]:
         not_covered: list[Text] = Field(max_length=10, description="What this project needs from this specialist that no calculation covers")
 
     if agent == "chemical_engineer":
-        return create_model("ChemicalChoice", __base__=Choice, compatibility=(list[Compatibility], Field(default=[], max_length=10, description="Materials that touch a substance. JARVIS will not answer these, only list them")))
+        return create_model("ChemicalChoice", __base__=Choice, compatibility=(list[Compatibility], Field(default=[], max_length=10, description="Materials that touch a substance. Dagsmith will not answer these, only list them")))
     return Choice
 
 
@@ -331,7 +331,7 @@ def sensitivity(c: Calc, values: dict[str, float], assumed: list[str]) -> dict:
 def _refuse(agent: str, text: str) -> None:
     pattern, reason = REFUSED.get(agent, (None, ""))
     if m := re.search(WEAPONS, text, re.I):
-        raise AgentError(f"JARVIS does not help with weapons or explosives. Found: {m[0]}")
+        raise AgentError(f"Dagsmith does not help with weapons or explosives. Found: {m[0]}")
     if pattern and (m := re.search(pattern, text, re.I)):
         raise AgentError(f"This specialist cannot help here. {reason}. Found: {m[0]}")
 
@@ -369,7 +369,7 @@ def calculate(ctx: Context) -> Result:
                      "checks": checks, "verdict": verdict, "sensitivity": sensitivity(c, values, [r["name"] for r in rows if r["basis"] == "assumed"])})
     content = {"calculations": done, "assumptions": [f"{d['name']}: {r['label']} {r['value']:g} {r['unit']}".strip() + f". {r['source']}" for d in done for r in d["inputs"] if r["basis"] == "assumed"],
                "warnings": [WARNINGS[ctx.agent], PAPER], "not_covered": choice.not_covered,
-               "open_questions": [f"Does {t.material} resist {t.substance}? JARVIS does not answer this. Ask the maker of the material" for t in touching]}
+               "open_questions": [f"Does {t.material} resist {t.substance}? Dagsmith does not answer this. Ask the maker of the material" for t in touching]}
     return Result(content, "calculated", {f"documentation/calculations/{ctx.agent}.md": as_text(content)})
 
 

@@ -32,7 +32,7 @@ export type Overview = {
 export type Settings = { operator_name: string }
 export type Completion = { text: string; provider: string; model: string; tokens_in: number; tokens_out: number; used_fallback: boolean }
 
-export const TOKEN = 'jarvis-token'
+export const TOKEN = 'dagsmith-token'
 
 /** The start link carries the token after "#". Keep it, then take it out of the address bar. */
 export function takeToken() {
@@ -51,12 +51,12 @@ export async function call<T>(path: string, method = 'GET', body?: unknown): Pro
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new Error('JARVIS is not running. Start it, then reload this page.')
+    throw new Error('Dagsmith is not running. Start it, then reload this page.')
   }
   const data = r.status === 204 ? undefined : await r.json().catch(() => undefined)
   if (r.ok) return data as T
   const detail = data?.detail
-  throw new Error(Array.isArray(detail) ? detail.map((d) => d.msg.replace('Value error, ', '')).join('. ') : (detail ?? `JARVIS answered with error ${r.status}`))
+  throw new Error(Array.isArray(detail) ? detail.map((d) => d.msg.replace('Value error, ', '')).join('. ') : (detail ?? `Dagsmith answered with error ${r.status}`))
 }
 
 export function useLoad<T>(path: string) {

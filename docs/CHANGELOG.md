@@ -7,7 +7,7 @@
 - ESP32 watering firmware, compiled by PlatformIO, with 17 logic tests run on this PC.
 - Screens for parts, wiring, firmware, tests and audit.
 - The planner now offers only specialists that exist, and lists work nobody covers.
-- Files you changed by hand are committed before JARVIS writes over them.
+- Files you changed by hand are committed before Dagsmith writes over them.
 - Fixed after reading a live run: the pump had no fuse and no hand switch, and the auditor did not see the wiring.
 
 ## 0.2.1, 28 December 2026

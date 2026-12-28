@@ -16,7 +16,7 @@ from .db import Artifact, Base, Decision, Project, _in, new_id, now
 from .safety import SafetyClass, audit
 
 LIFETIME = timedelta(minutes=10)
-BOARD = "esp32dev"  # the only board JARVIS makes firmware for
+BOARD = "esp32dev"  # the only board Dagsmith makes firmware for
 CHECKLIST = {
     "power_isolated": "The 5 V supply is switched off and unplugged",
     "pump_off": "The pump is unplugged, or its hand switch is off",
@@ -38,7 +38,7 @@ class Outcome(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     VOID = "void"
-    STARTED = "started"  # used, no result yet. It stays like this if JARVIS dies during the work
+    STARTED = "started"  # used, no result yet. It stays like this if Dagsmith dies during the work
     DONE = "done"
     FAILED = "failed"
 
@@ -107,7 +107,7 @@ def _move(db: Session, a: PhysicalApproval, old: tuple[Outcome, ...], new: Outco
 
 
 def evidence(db: Session, project: Project, images: dict[str, str]) -> dict[str, str]:
-    """What JARVIS's own records allow to go on a board right now. Refuses unless everything fits."""
+    """What Dagsmith's own records allow to go on a board right now. Refuses unless everything fits."""
     current = {t.id for t in core.latest_round(db, project.id)}
 
     def newest(kind: str, name: str) -> Artifact:
@@ -125,10 +125,10 @@ def evidence(db: Session, project: Project, images: dict[str, str]) -> dict[str,
     if report.created_at < firmware.created_at:
         raise Refused("The audit is older than the firmware")
     if firmware.state != "compiled" or firmware.content["board"] != BOARD:
-        raise Refused("This firmware was not compiled for the board JARVIS knows")
+        raise Refused("This firmware was not compiled for the board Dagsmith knows")
     build = firmware.content["build"]
     if images["firmware.bin"] != build["binary_sha256"] or any(images[k] != v for k, v in build.get("images", {}).items() if k in images):
-        raise Refused("The firmware file is not the one JARVIS compiled")
+        raise Refused("The firmware file is not the one Dagsmith compiled")
     return {"firmware_id": firmware.id, "circuit_id": circuit.id, "binary_sha256": images["firmware.bin"]}
 
 
@@ -149,7 +149,7 @@ def void(db: Session, a: PhysicalApproval, why: str) -> None:
 
 
 def request(db: Session, project: Project, kind: Kind, device: Device, images: dict[str, str], seconds: int = 0) -> PhysicalApproval:
-    """The caller names a project and a port. Every other value is JARVIS's own."""
+    """The caller names a project and a port. Every other value is Dagsmith's own."""
     facts = evidence(db, project, images)
     db.execute(update(PhysicalApproval).where(PhysicalApproval.outcome.in_(LIVE)).values(outcome=Outcome.VOID, note="Replaced by a newer request"))
     a = PhysicalApproval(project_id=project.id, kind=kind, images=images, seconds=seconds, expires_at=now() + LIFETIME, **facts, **device.model_dump())

@@ -30,7 +30,7 @@ def list_parts(ctx: Context) -> Result:
     for (kind, _), item in items.items():
         item["spares"], item["spares_why"] = SPARES.get(kind, (0, ""))
         item["buy"] = item["needed"] + item["spares"]
-    return Result({"items": list(items.values()), "warnings": ["JARVIS never buys anything. You order the parts yourself.",
+    return Result({"items": list(items.values()), "warnings": ["Dagsmith never buys anything. You order the parts yourself.",
                                                                "Prices and stock are unknown, because no supplier is connected.",
                                                                "Spares are a suggestion by rule. Leave them out if you like."]}, "proposed")
 
@@ -179,8 +179,8 @@ def diagnose(ctx: Context) -> Result:
     except (ProviderError, AgentError) as e:  # the rules stand on their own
         note = f"The AI model gave no opinion: {e}"[:300]
     if not (log_used or causes or opinions):
-        raise AgentError(f"Your description fits no fault JARVIS knows. {note}. {HOW}")
+        raise AgentError(f"Your description fits no fault Dagsmith knows. {note}. {HOW}")
     return Result({"log": log if log_used else None, "causes": causes, "opinions": [h.model_dump() for h in opinions], "opinion_note": note,
                    "warnings": ["These are likely causes, not proven ones. The measurement decides.", "Switch the power off before you touch or move a wire.",
                                 *(["No serial log was found, so this rests on your description only."] if not log_used else []),
-                                *(["The log shows no fault that JARVIS knows."] if log_used and not found else [])]}, "diagnosed")
+                                *(["The log shows no fault that Dagsmith knows."] if log_used and not found else [])]}, "diagnosed")

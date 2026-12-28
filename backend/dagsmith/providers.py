@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from .db import AICall, AIProvider, ModelConfiguration, ProviderKind
 from .safety import redact
 
-SERVICE = "jarvis-engineering-lab"
+SERVICE = "dagsmith-engineering-lab"
+OLD_SERVICE = "jarvis-engineering-lab"  # the name before the rename; keys saved then still work
 LONGEST_WAIT_S = 120
 RETRYABLE = {408, 409, 429, 500, 502, 503, 504, 529}
 OFFICIAL_ENV = {ProviderKind.ANTHROPIC: "ANTHROPIC_API_KEY", ProviderKind.OPENAI: "OPENAI_API_KEY"}
@@ -52,16 +53,17 @@ def set_key(provider_id: str, key: str) -> None:
 
 
 def delete_key(provider_id: str) -> None:
-    try:
-        keyring.delete_password(SERVICE, provider_id)
-    except KeyringError:
-        pass  # nothing stored; key_source in every answer shows the real state
+    for service in (SERVICE, OLD_SERVICE):
+        try:
+            keyring.delete_password(service, provider_id)
+        except KeyringError:
+            pass  # nothing stored; key_source in every answer shows the real state
 
 
 def get_key(provider: AIProvider) -> tuple[str | None, str]:
     """Returns the key and where it came from. The key itself never goes to the UI."""
     try:
-        if key := keyring.get_password(SERVICE, provider.id):
+        if key := keyring.get_password(SERVICE, provider.id) or keyring.get_password(OLD_SERVICE, provider.id):
             return key, "keychain"
     except KeyringError:
         pass
@@ -112,7 +114,7 @@ def list_models(provider: AIProvider) -> list[str]:
     try:
         return sorted(m["id"] for m in _request(provider, "GET", "/models", 15).get("data") or [])
     except (KeyError, TypeError, AttributeError) as e:
-        raise ProviderError(f"{provider.name} sent a model list JARVIS cannot read") from e
+        raise ProviderError(f"{provider.name} sent a model list Dagsmith cannot read") from e
 
 
 def _call(provider: AIProvider, model: str, system: str, messages: list[dict], max_tokens: int, timeout: float) -> tuple[str, int, int]:
@@ -131,7 +133,7 @@ def _call(provider: AIProvider, model: str, system: str, messages: list[dict], m
             return text, usage.get("input_tokens", 0), usage.get("output_tokens", 0)
         return data["choices"][0]["message"]["content"] or "", usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
     except (KeyError, IndexError, TypeError, AttributeError) as e:
-        raise ProviderError(f"{provider.name} sent an answer JARVIS cannot read") from e
+        raise ProviderError(f"{provider.name} sent an answer Dagsmith cannot read") from e
 
 
 def _attempt(db: Session, cfg: ModelConfiguration, role: str, system: str, messages: list[dict], max_tokens: int, task_id: str | None) -> Completion:

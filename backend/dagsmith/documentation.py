@@ -7,7 +7,7 @@ import re
 from .base import AgentError, Context, Result
 
 WORK = ("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SimulationReport", "SoftwarePackage", "SystemsReport", "ConceptReport", "AuditReport")
-NOT_BUILT = "JARVIS has no record that anyone built or measured this. Nothing here is physically verified."
+NOT_BUILT = "Dagsmith has no record that anyone built or measured this. Nothing here is physically verified."
 
 
 def flat(text) -> str:

@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 Audit and architecture | Completed | These documents |
 | 1 Core platform | **Completed, tested** | See below |
-| 2 JARVIS Core | **Completed, tested** | See below |
+| 2 Dagsmith Core | **Completed, tested** | See below |
 | 3 First ten specialists | **Five of ten built and tested** | See below |
 | 4 Knowledge system | Not started | |
 | 5 Tool integrations | PlatformIO and Zig in use. The rest not started | |

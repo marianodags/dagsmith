@@ -2,7 +2,7 @@
 
 | ID | Limitation or risk | Effect | Plan |
 |---|---|---|---|
-| L1 | 15 specialists, chat, knowledge, simulation and voice are missing | JARVIS designs only small ESP32 watering circuits | Phases 3 to 8 |
+| L1 | 15 specialists, chat, knowledge, simulation and voice are missing | Dagsmith designs only small ESP32 watering circuits | Phases 3 to 8 |
 | L2 | First load of the 7B local model took about 2 minutes on this computer | First request looks stuck | Limit is 300 s; use a cloud or smaller model |
 | L3 | Anthropic and OpenAI not tested with real keys | A format change would show only in use | Test when a key is added |
 | L4 | Only the `default` model role can be set in the app; other roles work through the API | No per-agent choice in the UI | When you want it |
@@ -24,7 +24,7 @@
 | L23 | Requirement verdicts in the audit are a model's opinion | They can be wrong | Shown as opinion; the rule checks are separate |
 | L24 | `main.cpp` is compiled but not run by any test | Sensor reading, pin and display code could still fail | Bench tests, or Wokwi in phase 6 |
 | L25 | Stop does not end a compile already running | It finishes, and its result is thrown away | Accept |
-| L26 | The circuit cannot be edited in JARVIS | A change needs a new plan, and the parts come from a fixed list | More blocks |
-| L18 | Free gateway models come and go. On 28 December 2026, 12 of 32 strong ones answered a one-word test; others were rate limited or timed out | A task can fail or wait for reasons outside JARVIS | The default model is the spare; use Try again; a paid key is steadier |
+| L26 | The circuit cannot be edited in Dagsmith | A change needs a new plan, and the parts come from a fixed list | More blocks |
+| L18 | Free gateway models come and go. On 28 December 2026, 12 of 32 strong ones answered a one-word test; others were rate limited or timed out | A task can fail or wait for reasons outside Dagsmith | The default model is the spare; use Try again; a paid key is steadier |
 | L19 | FreeLLMAPI passes text to many outside companies | Private ideas leave this computer | Keep secret inventions on Ollama |
-| L13 | The JARVIS code itself is not in a Git repository | No history for the source | Your choice |
+| L13 | The Dagsmith code itself is not in a Git repository | No history for the source | Your choice |

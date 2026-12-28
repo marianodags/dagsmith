@@ -1,20 +1,20 @@
-# JARVIS Engineering Laboratory
+# Dagsmith Engineering Laboratory
 
 A personal, local-first engineering lab: describe an invention, let specialist agents design it, run real tools, and keep the evidence.
 
-**Status: Phases 1 and 2 work, and half of phase 3. For small ESP32 watering projects JARVIS goes from idea to checked parts, wiring, compiled firmware and an audit. Nothing has been tested on real hardware.** See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
+**Status: Phases 1 and 2 work, and half of phase 3. For small ESP32 watering projects Dagsmith goes from idea to checked parts, wiring, compiled firmware and an audit. Nothing has been tested on real hardware.** See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
 
 > **Do not build the watering design on real parts yet.** A review found that the pump can start by itself right after a board reset. The fix is in progress.
 
 ## Start
 
-Double-click `start.cmd`. Your browser opens JARVIS with a private link. If it does not, copy the link from the window.
+Double-click `start.cmd`. Your browser opens Dagsmith with a private link. If it does not, copy the link from the window.
 
 ## What works today
 
 - Create, edit and archive invention projects. Each has its own folder and a Git revision per change.
-- Plan a project: JARVIS states what it understood, asks questions, and writes requirements, tasks and risks. Stop, retry and plan again; old versions are kept.
-- Design a small ESP32 waterer: parts with datasheet lines, wiring, parts list, firmware and a bench test list. You approve the circuit before firmware is written. JARVIS never loads firmware onto a board.
+- Plan a project: Dagsmith states what it understood, asks questions, and writes requirements, tasks and risks. Stop, retry and plan again; old versions are kept.
+- Design a small ESP32 waterer: parts with datasheet lines, wiring, parts list, firmware and a bench test list. You approve the circuit before firmware is written. Dagsmith never loads firmware onto a board.
 - Add Anthropic, OpenAI, Ollama or OpenAI-compatible providers. Keys go to the Windows keychain.
 - Choose a default model and test it with a real request. Tokens are counted; cost appears once you enter prices.
 - See which engineering tools are installed, and how to add the missing ones.
@@ -55,7 +55,7 @@ Tests marked `live` use real programs on this computer. All others use mocks.
 ## Your data
 
 `data/` holds the database and the access token. `projects/` holds your work. Copy both to back up. API keys are not in either one.
-Set `JARVIS_HOME` to keep them somewhere else.
+Set `DAGSMITH_HOME` to keep them somewhere else.
 
 ## Documents
 

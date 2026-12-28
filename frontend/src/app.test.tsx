@@ -29,7 +29,7 @@ test('token leaves the address bar and is sent with requests', async () => {
 test('server errors reach the user in plain words', async () => {
   await expect(call('/nope')).rejects.toThrow('Not found')
   fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-  await expect(call('/projects')).rejects.toThrow('JARVIS is not running')
+  await expect(call('/projects')).rejects.toThrow('Dagsmith is not running')
 })
 
 test('creating a project sends the form and opens the project', async () => {

@@ -161,7 +161,7 @@ def research(ctx: Context) -> Result:
                      f"blocks do not cover. Always included: {ALWAYS}. Everything named in a block is covered by it. Do not name parts yourself.\n\nBlocks:\n{menu}", ctx.brief())
     chosen = {b.id: b.why for b in choice.blocks}
     if not chosen:
-        raise AgentError("JARVIS has no checked parts for this project yet. It knows soil moisture, a small screen and a small water pump")
+        raise AgentError("Dagsmith has no checked parts for this project yet. It knows soil moisture, a small screen and a small water pump")
     parts, sources = check_parts([i for i, p in CATALOGUE.items() if p[1] == "controller" or p[1] in chosen])
     for s in sources:
         audit(ctx.db, "datasheet.read", SafetyClass.RESEARCH, "failed" if s["error"] else "ok", f"{s['url']} {s['error']}", ctx.project_id)
@@ -176,7 +176,7 @@ def research(ctx: Context) -> Result:
     return Result(content, "sources_checked" if all(f["confirmed"] for f in facts) else "partly_confirmed", {"research/parts.md": "\n".join(lines) + "\n"})
 
 
-if __name__ == "__main__":  # python -m jarvis.research: shows which facts can be confirmed right now
+if __name__ == "__main__":  # python -m dagsmith.research: shows which facts can be confirmed right now
     found, used = check_parts(list(CATALOGUE))
     print(json.dumps([s for s in used if s["error"]], indent=1))
     for part in found:

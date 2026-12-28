@@ -22,11 +22,11 @@ def run_tests(ctx: Context) -> Result:
     firmware = ctx.artifacts["FirmwarePackage"]
     if changed := _on_disk(ctx.folder, firmware["files"]):
         raise AgentError(f"These files changed after the build, so they were not tested: {', '.join(changed)}")
-    # Only JARVIS's own logic runs on this PC. An edited or generated file never does.
+    # Only Dagsmith's own logic runs on this PC. An edited or generated file never does.
     for name in ("include/control.h", "test/test_control.cpp"):
         if firmware["files"][f"firmware/{name}"] != sha256((BASE / name).read_text("utf-8").encode()):
-            raise AgentError(f"{name} is not JARVIS's own version, so it will not run on this computer")
-    with tempfile.TemporaryDirectory(prefix="jarvis-test-") as temp:
+            raise AgentError(f"{name} is not Dagsmith's own version, so it will not run on this computer")
+    with tempfile.TemporaryDirectory(prefix="dagsmith-test-") as temp:
         exe = Path(temp) / "test_control.exe"
         built = ctx.tool("Compile logic tests", TOOLS_PY, ["-m", "ziglang", "c++", "-std=c++17", "-O1", str(ctx.folder / "firmware/test/test_control.cpp"), "-o", str(exe)],
                          SafetyClass.BUILD_OPERATION, 600)

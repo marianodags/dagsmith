@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import config
 
-log = logging.getLogger("jarvis.voice")
+log = logging.getLogger("dagsmith.voice")
 MAX_SECONDS = 60
 RATE = 16_000
 MAX_BYTES = MAX_SECONDS * RATE * 2 + 4096  # room for the header
@@ -43,7 +43,7 @@ def status() -> VoiceStatus:
         steps.append(f'Install the speech program: "{sys.executable}" -m pip install faster-whisper')
     if missing:
         steps.append(f"Put a faster-whisper model, for example Systran/faster-whisper-small from huggingface.co, in {folder}. Missing: {', '.join(missing)}")
-    return VoiceStatus(ready=not steps, engine=engine, model=not missing, folder=str(folder), help=". ".join([*steps, "Then restart JARVIS"]) if steps else "")
+    return VoiceStatus(ready=not steps, engine=engine, model=not missing, folder=str(folder), help=". ".join([*steps, "Then restart Dagsmith"]) if steps else "")
 
 
 class Transcript(BaseModel):
@@ -59,7 +59,7 @@ def check_wav(body: bytes) -> float:
             kind = (w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getcomptype())
             frames, data = w.getnframes(), w.readframes(MAX_SECONDS * RATE + 1)
     except (wave.Error, EOFError, ValueError, RuntimeError) as e:
-        raise HTTPException(400, "This is not a WAV recording JARVIS can read") from e
+        raise HTTPException(400, "This is not a WAV recording Dagsmith can read") from e
     if kind != (1, 2, RATE, "NONE"):
         raise HTTPException(400, "The recording must be 16 kHz, mono, 16 bit WAV")
     if frames > MAX_SECONDS * RATE:
@@ -94,4 +94,4 @@ async def transcribe(request: Request) -> Transcript:
         return await run_in_threadpool(_transcribe, bytes(body), seconds)
     except Exception as e:
         log.exception("Transcription failed")
-        raise HTTPException(500, f"The speech program failed with {type(e).__name__}. The JARVIS window has the details") from e
+        raise HTTPException(500, f"The speech program failed with {type(e).__name__}. The Dagsmith window has the details") from e

@@ -4,10 +4,10 @@ from graphlib import TopologicalSorter
 
 import pytest
 
-from jarvis import architects, circuit, documentation, firmware, quality, software
-from jarvis.agents import AGENTS
-from jarvis.base import Agent, AgentError
-from jarvis.safety import ToolResult
+from dagsmith import architects, circuit, documentation, firmware, quality, software
+from dagsmith.agents import AGENTS
+from dagsmith.base import Agent, AgentError
+from dagsmith.safety import ToolResult
 from test_specialists import LIMITS, ctx, report  # noqa: F401  (ctx is a fixture)
 
 MAIN = "firmware/src/main.cpp"
@@ -125,7 +125,7 @@ def test_an_edited_pc_program_never_runs(lab):
         write(message, files)
         (lab.folder / "software/test_moisture_monitor.py").write_text("print('RESULT OK')")
     lab.save = tampered
-    with pytest.raises(AgentError, match="not JARVIS's own version"):
+    with pytest.raises(AgentError, match="not Dagsmith's own version"):
         software.write_software(lab)
 
 

@@ -5,7 +5,7 @@ Checked 28 December 2026 from each project's GitHub page data and README. Nothin
 | Project | Licence | Latest activity | Verdict |
 |---|---|---|---|
 | [langgraph](https://github.com/langchain-ai/langgraph) | MIT | 1.3.6, Dec 2026 | **Not now.** Saved progress and pause-for-human are the right ideas, and we build them on our own database. Review in phase 2 |
-| [OpenHands](https://github.com/OpenHands/OpenHands) | MIT | 1.60.0, Dec 2026 | **Learn from it.** A whole coding platform, overlapping with JARVIS. Its Docker sandbox is the model for running generated code |
+| [OpenHands](https://github.com/OpenHands/OpenHands) | MIT | 1.60.0, Dec 2026 | **Learn from it.** A whole coding platform, overlapping with Dagsmith. Its Docker sandbox is the model for running generated code |
 | [kicad-happy](https://github.com/aklofas/kicad-happy) | MIT | 3.0.3, Dec 2026 | **Reuse, best fit.** Pure Python design review, no required packages, works without KiCad. A strong base for the independent auditor in phase 5 |
 | [kicad-mcp](https://github.com/blwfish/kicad-mcp) | MIT | 0.19.0, Dec 2026 | **Try in phase 5.** Drives KiCad for schematic, layout and routing. Needs KiCad; the author has only tested on a Mac |
 | [electronics-agent-kit](https://github.com/o2scale/electronics-agent-kit) | MIT | Feb 2026, no release | **Read only.** Prompt files, early stage. Useful warning: models struggle to place schematic parts, so use templates |

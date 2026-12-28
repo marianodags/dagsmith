@@ -19,7 +19,7 @@ flowchart TB
   API --> Projects[Projects and Git folders]
   API --> Prov[AI provider layer]
   API --> Caps[Tool discovery]
-  API --> Core[JARVIS Core: orchestrator]
+  API --> Core[Dagsmith Core: orchestrator]
   Core --> CoreAgents[Intent engine and planner]
   CoreAgents --> Prov
   Core --> DB
@@ -39,7 +39,7 @@ flowchart TB
 ## Folders
 
 ```
-backend/jarvis/
+backend/dagsmith/
   main.py          HTTP API
   db.py            tables and migration start
   core.py          orchestrator: tasks, retry, cancel, restart
@@ -58,7 +58,7 @@ Planned additions: `agents/` split into one file per specialist when they arrive
 
 | ID | Decision | Why | Status |
 |---|---|---|---|
-| D1 | The embedded assistant from the first prompt becomes JARVIS's electronics, embedded, simulation, PCB and debugging specialists | Two systems would duplicate projects, tools and safety | Accepted by default, tell me if wrong |
+| D1 | The embedded assistant from the first prompt becomes Dagsmith's electronics, embedded, simulation, PCB and debugging specialists | Two systems would duplicate projects, tools and safety | Accepted by default, tell me if wrong |
 | D2 | Custom database-backed orchestrator, not LangGraph | The lifecycle is a fixed graph with approvals already stored in our database. Revisit if workflows need dynamic branching | Built. About 200 lines, no framework needed so far |
 | D3 | Keys in the Windows keychain, with environment variables as an option | They never touch the database, logs or UI | Built |
 | D4 | One HTTP provider module instead of vendor SDKs | Four kinds share two wire formats | Built |

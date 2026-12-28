@@ -133,7 +133,7 @@ function Approval({ a, decided }: { a: Artifact; decided: () => Promise<void> })
   return (
     <div className="space-y-3 rounded border border-warn/60 bg-warn/10 p-4">
       <p className="font-semibold">Your decision is needed</p>
-      <p>Read the warnings, the wiring and the checks. JARVIS writes no firmware until you approve. Approving does not power or build anything.</p>
+      <p>Read the warnings, the wiring and the checks. Dagsmith writes no firmware until you approve. Approving does not power or build anything.</p>
       <Field label="Note (optional)"><input value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} /></Field>
       <Problem>{error}</Problem>
       <div className="flex flex-wrap gap-3">

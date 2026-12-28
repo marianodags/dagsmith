@@ -28,7 +28,7 @@ def simulate(ctx: Context, headers: dict[str, str]) -> dict:
     """Compile the fixed harness with these headers and run it."""
     if not TOOLS_PY.exists():
         raise AgentError("The C++ compiler for simulations is not installed. The README shows how to add the tool environment")
-    with tempfile.TemporaryDirectory(prefix="jarvis-sim-") as temp:
+    with tempfile.TemporaryDirectory(prefix="dagsmith-sim-") as temp:
         for name, text in headers.items():
             (Path(temp) / name).write_text(text, "utf-8", newline="\n")
         exe = Path(temp) / "soil_sim.exe"
@@ -135,7 +135,7 @@ def spice(circuit: dict, research: dict) -> tuple[str, list[dict]]:
         elif kind == "mosfet":
             d, g, s = at(p["D"]), at(p["G"]), at(p["S"])
             lines += [f"M{ref} {d} {g} {s} {s} GENERIC_NMOS", f"CGS{ref} {g} {s} {GATE_SOURCE_F:g}", f"CGD{ref} {g} {d} {GATE_DRAIN_F:g}"]
-    text = ["* Pump switch, written by JARVIS. Generic models, not the makers' models.", *lines,
+    text = ["* Pump switch, written by Dagsmith. Generic models, not the makers' models.", *lines,
             "Vdrive drv 0 PULSE(0 3.3 1m 10n 10n 5m 100m)", f"Vpin drv {at(drive)} 0",
             f".model GENERIC_NMOS NMOS(LEVEL=1 VTO={THRESHOLD_V:g} KP={1 / (rds * (2.5 - THRESHOLD_V)):g})", ".model GENERIC_SCHOTTKY D(IS=1u N=1.05 RS=0.1 CJO=100p)",
             ".tran 50u 10m 0 0.5u", ".print tran v(low)", *(f".meas tran {k} {v}" for k, v in MEASURES.items()), ".end"]
@@ -169,7 +169,7 @@ def pump_switch(ctx: Context) -> tuple[dict, dict[str, str]]:
         why = "ngspice is not installed" if tool.status == "missing" else "ngspice was found but does not start"
         return report | {"summary": f"The circuit was not simulated: {why}. Its input file was written, but no simulator has read it.", "help": tool.help}, files
     try:
-        with tempfile.TemporaryDirectory(prefix="jarvis-spice-") as temp:
+        with tempfile.TemporaryDirectory(prefix="dagsmith-spice-") as temp:
             (Path(temp) / "pump_switch.cir").write_text(text, "utf-8", newline="\n")
             ran = ctx.tool("ngspice pump switch", exe, ["-n", "-b", "pump_switch.cir"], SafetyClass.SIMULATION, 120, cwd=Path(temp))
         if not ran.ok:
@@ -193,13 +193,13 @@ def run(ctx: Context) -> Result:
     firmware = ctx.artifacts["FirmwarePackage"]
     if changed := _on_disk(ctx.folder, firmware["files"]):
         raise AgentError(f"These files changed after the build, so they were not simulated: {', '.join(changed)}")
-    # Only JARVIS's own logic runs on this PC. The bytes that are compiled are the bytes that are checked here.
+    # Only Dagsmith's own logic runs on this PC. The bytes that are compiled are the bytes that are checked here.
     headers = {name: (ctx.folder / "firmware/include" / name).read_bytes() for name in HEADERS}
     hashes = {f"firmware/include/{name}": sha256(data) for name, data in headers.items()}
     if any(firmware["files"].get(name) != digest for name, digest in hashes.items()):
         raise AgentError("The firmware files are not the ones that were built, so they were not simulated")
     if hashes["firmware/include/control.h"] != sha256((BASE / "include/control.h").read_text("utf-8").encode()):
-        raise AgentError("control.h is not JARVIS's own version, so it will not run on this computer")
+        raise AgentError("control.h is not Dagsmith's own version, so it will not run on this computer")
     logic = simulate(ctx, {name: data.decode("utf-8") for name, data in headers.items()})
     circuit, files = pump_switch(ctx)
     kicad, drawings = eda.export(ctx)

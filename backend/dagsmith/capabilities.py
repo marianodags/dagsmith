@@ -25,7 +25,7 @@ class Tool(BaseModel):
     version_args: list[str] = ["--version"]
     search: list[str] = []  # globs under Program Files, for apps that do not join PATH
     module: str = ""  # run as "python -m <module>" from .venv-tools
-    package: str = ""  # a Python package in JARVIS's own environment
+    package: str = ""  # a Python package in Dagsmith's own environment
 
 
 class Capability(BaseModel):

@@ -33,7 +33,7 @@ export function App() {
   return (
     <div className="min-h-screen md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-line bg-panel p-4 md:block md:border-r md:border-b-0">
-        <p className="text-lg font-bold tracking-wide text-accent">JARVIS</p>
+        <p className="text-lg font-bold tracking-wide text-accent">Dagsmith</p>
         <nav aria-label="Main" className="flex gap-1 md:mt-6 md:flex-col">
           {NAV.map(([path, label]) => (
             <a key={path} href={`#/${path}`} aria-current={page === path ? 'page' : undefined}

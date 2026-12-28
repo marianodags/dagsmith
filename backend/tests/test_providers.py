@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from jarvis import db, providers
+from dagsmith import db, providers
 
 
 def provider(client, kind="openai_compatible", url="https://ai.example/v1", **extra):

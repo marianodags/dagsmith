@@ -4,10 +4,10 @@ import json
 import pytest
 from test_specialists import built, ctx, part, report  # noqa: F401 (fixtures)
 
-from jarvis import circuit, eda, research
-from jarvis.base import AgentError
-from jarvis.capabilities import Capability
-from jarvis.safety import ToolResult
+from dagsmith import circuit, eda, research
+from dagsmith.base import AgentError
+from dagsmith.capabilities import Capability
+from dagsmith.safety import ToolResult
 
 
 def cap(status="missing", path="", tool="kicad"):
@@ -120,7 +120,7 @@ def test_names_cannot_break_out_of_the_file():
 
 ERC = {"sheets": [{"path": "/", "violations": [
     {"severity": "error", "type": "pin_not_connected", "description": "Pin not connected", "items": [{"description": "Symbol R1 Pin 1", "pos": {"x": 1, "y": 2}, "uuid": "u"}]},
-    {"severity": "warning", "type": "lib_symbol_issues", "description": "No library jarvis", "items": []}]}]}
+    {"severity": "warning", "type": "lib_symbol_issues", "description": "No library dagsmith", "items": []}]}]}
 
 
 @pytest.fixture

@@ -1,19 +1,19 @@
-"""Paths and local settings. Everything can be moved with JARVIS_HOME."""
+"""Paths and local settings. Everything can be moved with DAGSMITH_HOME."""
 import os
 import secrets
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-HOME = Path(os.environ.get("JARVIS_HOME", REPO))
+HOME = Path(os.environ.get("DAGSMITH_HOME", REPO))
 DATA = HOME / "data"
 PROJECTS = HOME / "projects"
 FRONTEND = REPO / "frontend" / "dist"
-DATABASE_URL = os.environ.get("JARVIS_DATABASE_URL", f"sqlite:///{(DATA / 'jarvis.db').as_posix()}")
+DATABASE_URL = os.environ.get("DAGSMITH_DATABASE_URL", f"sqlite:///{(DATA / 'dagsmith.db').as_posix()}")
 
 
 def api_token() -> str:
     """Per-install token. It stops other web pages and users from driving the local API."""
-    if token := os.environ.get("JARVIS_API_TOKEN"):
+    if token := os.environ.get("DAGSMITH_API_TOKEN"):
         return token
     path = DATA / "api_token"
     if not path.exists():

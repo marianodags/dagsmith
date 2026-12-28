@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 from .base import HONESTY, AgentError, Context, Result, Short, Text
 from .circuit import STARTUP_FACTOR, VOLTS
 
-# criterion -> (weight, what 5 means). The weights are JARVIS's own choice, never the model's.
+# criterion -> (weight, what 5 means). The weights are Dagsmith's own choice, never the model's.
 CRITERIA = {
     "requirements": (5, "It does everything the requirements ask"),
     "safety": (5, "Failures are harmless and easy to stop"),
@@ -73,7 +73,7 @@ def compare(ctx: Context) -> Result:
     gap = round(concepts[0]["points"] - concepts[1]["points"], 1)
     doubled = [{"criterion": k, "leaders": (now := leaders(concepts, {**weights, k: 2 * w})), "changes": now != best} for k, w in weights.items()]
     return Result({
-        "label": "Concepts, scores and reasons are an AI model's opinion. JARVIS chose the weights and did the sums. Nothing was built or tested.",
+        "label": "Concepts, scores and reasons are an AI model's opinion. Dagsmith chose the weights and did the sums. Nothing was built or tested.",
         "weights": [{"criterion": k, "weight": w, "five_means": m} for k, (w, m) in CRITERIA.items()],
         "concepts": concepts, "leaders": best, "gap_points": gap, "close_call": gap <= CLOSE_POINTS, "sensitivity": doubled,
         "robust": gap > CLOSE_POINTS and not any(d["changes"] for d in doubled)})
@@ -200,6 +200,6 @@ def trace(ctx: Context) -> Result:
         gaps += found
     gaps += [f"Possibly missing, in the AI model's opinion: {x}" for x in (research or {}).get("not_covered", [])]
     return Result({
-        "label": "Which element carries out which requirement is an AI model's opinion. JARVIS checked that every linked element exists, and worked out the rest itself on paper.",
+        "label": "Which element carries out which requirement is an AI model's opinion. Dagsmith checked that every linked element exists, and worked out the rest itself on paper.",
         "matrix": matrix, "linked": sum(bool(m["links"]) for m in matrix), "rejected_links": rejected,
         "interfaces": wires, "power": budget, "gaps": gaps}, "traced_on_paper")

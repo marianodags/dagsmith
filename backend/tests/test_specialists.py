@@ -7,9 +7,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from jarvis import capabilities, circuit, firmware, providers, quality, research
-from jarvis.base import AgentError, Context
-from jarvis.safety import ToolResult
+from dagsmith import capabilities, circuit, firmware, providers, quality, research
+from dagsmith.base import AgentError, Context
+from dagsmith.safety import ToolResult
 
 LIMITS = {"dry_percent": 30, "wet_percent": 45, "max_run_seconds": 20, "rest_minutes": 10, "why": "A guess"}
 needs_tools = pytest.mark.skipif(not capabilities.TOOLS_PY.exists(), reason="tool environment not installed")
@@ -207,7 +207,7 @@ def test_edited_code_never_runs_on_this_pc(built):
     with pytest.raises(AgentError, match="changed after the build"):
         quality.run_tests(built)
     built.artifacts["FirmwarePackage"]["files"]["firmware/test/test_control.cpp"] = firmware.sha256(file.read_bytes())
-    with pytest.raises(AgentError, match="not JARVIS's own version"):
+    with pytest.raises(AgentError, match="not Dagsmith's own version"):
         quality.run_tests(built)
 
 

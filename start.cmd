@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0backend"
-"..\.venv\Scripts\python.exe" -m jarvis
+"..\.venv\Scripts\python.exe" -m dagsmith
 pause

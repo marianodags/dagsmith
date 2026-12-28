@@ -1,6 +1,6 @@
 """Software Engineer: delivers a small PC program that logs what the board reports, and tests it on this computer.
 
-The program is JARVIS's own fixed file. No model writes code, and an edited copy is never run.
+The program is Dagsmith's own fixed file. No model writes code, and an edited copy is never run.
 """
 import re
 import sys
@@ -23,16 +23,16 @@ def write_software(ctx: Context) -> Result:
     if MAIN not in firmware["files"] or _on_disk(ctx.folder, {MAIN: firmware["files"][MAIN]}):
         raise AgentError(f"{MAIN} changed after the build, so its serial output is not known")
     if SERIAL_LINE not in (ctx.folder / MAIN).read_text("utf-8"):
-        raise AgentError("This firmware does not print the serial line that JARVIS's PC program reads")
+        raise AgentError("This firmware does not print the serial line that Dagsmith's PC program reads")
     template = {name: (BASE / name).read_text("utf-8") for name in (PROGRAM, TEST)}
     ctx.save("Write PC program", {f"software/{n}": body for n, body in template.items()})
     # Run the very bytes that were compared, from a private folder, so a file planted in the project cannot run.
-    with tempfile.TemporaryDirectory(prefix="jarvis-software-") as temp:
+    with tempfile.TemporaryDirectory(prefix="dagsmith-software-") as temp:
         for name, body in template.items():
             file = ctx.folder / "software" / name
             data = file.read_bytes() if file.is_file() else b""
             if sha256(data) != sha256(body.encode()):
-                raise AgentError(f"software/{name} is not JARVIS's own version, so it will not run on this computer")
+                raise AgentError(f"software/{name} is not Dagsmith's own version, so it will not run on this computer")
             (Path(temp) / name).write_bytes(data)
         built = ctx.tool("Compile PC program", sys.executable, ["-I", "-B", "-m", "py_compile", PROGRAM, TEST], SafetyClass.BUILD_OPERATION, 60, cwd=Path(temp))
         if not built.ok:

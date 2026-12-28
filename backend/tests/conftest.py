@@ -1,18 +1,18 @@
 import os
 import tempfile
 
-# Must be set before jarvis is imported, so tests never touch the real database or projects.
-os.environ["JARVIS_HOME"] = tempfile.mkdtemp(prefix="jarvis-test-")
-os.environ["JARVIS_API_TOKEN"] = "test-token"
-for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "JARVIS_DATABASE_URL"):
+# Must be set before dagsmith is imported, so tests never touch the real database or projects.
+os.environ["DAGSMITH_HOME"] = tempfile.mkdtemp(prefix="dagsmith-test-")
+os.environ["DAGSMITH_API_TOKEN"] = "test-token"
+for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DAGSMITH_DATABASE_URL"):
     os.environ.pop(name, None)
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from jarvis import config, db, providers
-from jarvis.main import app
+from dagsmith import config, db, providers
+from dagsmith.main import app
 
 
 @pytest.fixture(autouse=True)

@@ -8,7 +8,7 @@ Each agent is one entry in `agents.py`: id, name, discipline, role, output type,
 
 The model role maps to `model_configurations.role`. An unset or failing role uses `default`. The Settings page sets only `default` for now.
 
-## JARVIS Core
+## Dagsmith Core
 
 | Part | Job |
 |---|---|
@@ -34,7 +34,7 @@ States in use now: `proposed`, `sources_checked`, `partly_confirmed`, `static_ch
 | Research Scientist (`research.py`) | Which known blocks fit, what is missing | Part list, and whether each number's line is in the maker's document |
 | Electronics Engineer (`circuit.py`) | Nothing | Wiring, parts list and design rules |
 | Embedded Engineer (`firmware.py`) | Watering limits, inside hard bounds | Pins from the approved circuit, tested firmware base, real compile |
-| Test Engineer (`quality.py`) | Nothing | Runs JARVIS's own logic tests; refuses changed code |
+| Test Engineer (`quality.py`) | Nothing | Runs Dagsmith's own logic tests; refuses changed code |
 | Independent Auditor (`quality.py`) | An opinion per requirement | Its own rechecks of wiring, pins, sums and file hashes |
 
 ## All specialists

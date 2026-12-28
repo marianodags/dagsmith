@@ -16,7 +16,7 @@ from .db import Artifact, Decision, EngineeringTask, Project, ProjectStatus, Tas
 from .providers import ProviderError
 from .safety import SafetyClass, audit
 
-log = logging.getLogger("jarvis.core")
+log = logging.getLogger("dagsmith.core")
 ACTIVE = (TaskStatus.PENDING, TaskStatus.RUNNING)
 _lock = threading.Lock()
 _working: set[str] = set()
@@ -37,7 +37,7 @@ def begin(db: Session, project: Project) -> None:
     with _lock:  # two quick clicks must not start two rounds
         old = latest_round(db, project.id)
         if any(t.status in ACTIVE for t in old):
-            raise Conflict("JARVIS is already working on this project")
+            raise Conflict("Dagsmith is already working on this project")
         number = old[0].round + 1 if old else 1
         intent = EngineeringTask(project_id=project.id, round=number, position=0, key="intent", agent="intent_engine", title="Understand the idea")
         plan = EngineeringTask(project_id=project.id, round=number, position=1, key="plan", agent="planner", title="Write the engineering plan")
@@ -117,7 +117,7 @@ def _approved(db: Session, rows: list[EngineeringTask]) -> dict[str, bool]:
 def recover() -> None:
     """After a crash or shutdown nothing is really running. Say so, and wait for the user before spending tokens again."""
     with Session(database.engine) as db:
-        for status, new, note in ((TaskStatus.RUNNING, TaskStatus.FAILED, "JARVIS closed while this was running"),
+        for status, new, note in ((TaskStatus.RUNNING, TaskStatus.FAILED, "Dagsmith closed while this was running"),
                                   (TaskStatus.PENDING, TaskStatus.BLOCKED, "Waiting for an earlier task")):
             db.execute(update(EngineeringTask).where(EngineeringTask.status == status).values(status=new, note=note, finished_at=now()))
         db.commit()
@@ -135,7 +135,7 @@ def _start(project_id: str) -> None:
         if project_id in _working:
             return
         _working.add(project_id)
-    threading.Thread(target=_work, args=(project_id,), daemon=True, name=f"jarvis-{project_id[:6]}").start()
+    threading.Thread(target=_work, args=(project_id,), daemon=True, name=f"dagsmith-{project_id[:6]}").start()
 
 
 def _claim(project_id: str) -> list[tuple[str, int]]:
@@ -202,7 +202,7 @@ def _execute(task_id: str, attempt: int) -> None:
             db.rollback()
             if not isinstance(e, (ProviderError, AgentError)):
                 log.exception("Task %s failed", task_id)
-            why = str(e) if isinstance(e, (ProviderError, AgentError)) else f"Unexpected {type(e).__name__}. The JARVIS window has the details"
+            why = str(e) if isinstance(e, (ProviderError, AgentError)) else f"Unexpected {type(e).__name__}. The Dagsmith window has the details"
             if _finish(db, task_id, attempt, TaskStatus.FAILED, why):
                 audit(db, "task.fail", SafetyClass.RESEARCH, "failed", f"{title}: {why}", project_id)
                 db.commit()
@@ -253,7 +253,7 @@ def _add_tasks(db: Session, parent: EngineeringTask, plan: EngineeringPlan) -> N
     while queue:  # add a specialist whose result is needed but was forgotten
         for kind in AGENTS[queue.pop()].inputs:
             if (maker := makers[kind]).id not in chosen:
-                chosen[maker.id] = PlannedTask(agent=maker.id, title=maker.role, description="Added by JARVIS, because another specialist needs this result",
+                chosen[maker.id] = PlannedTask(agent=maker.id, title=maker.role, description="Added by Dagsmith, because another specialist needs this result",
                                                acceptance=f"{kind} is written")
                 queue.append(maker.id)
     needs = {a: [makers[k].id for k in (*AGENTS[a].inputs, *AGENTS[a].uses) if makers[k].id in chosen] for a in chosen}

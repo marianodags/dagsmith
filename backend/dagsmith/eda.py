@@ -41,7 +41,7 @@ def _q(text: str) -> str:
 
 
 def _id(*key: str) -> str:
-    return f'(uuid "{uuid.uuid5(uuid.NAMESPACE_URL, "jarvis:" + "/".join(key))}")'
+    return f'(uuid "{uuid.uuid5(uuid.NAMESPACE_URL, "dagsmith:" + "/".join(key))}")'
 
 
 def _type(c: dict, pin: str) -> str:
@@ -53,10 +53,10 @@ def netlist(circuit: dict) -> str:
     for c in parts:
         for pin, net in c["pins"].items():
             nets.setdefault(net, []).append((c, pin))
-    comps = "".join(f'    (comp (ref {_q(c["ref"])})\n      (value {_q(c["name"])})\n      (libsource (lib "jarvis") (part {_q(c["ref"])}) (description "")))\n' for c in parts)
+    comps = "".join(f'    (comp (ref {_q(c["ref"])})\n      (value {_q(c["name"])})\n      (libsource (lib "dagsmith") (part {_q(c["ref"])}) (description "")))\n' for c in parts)
     joined = "".join(f'    (net (code "{i}") (name {_q(net)})' + "".join(f'\n      (node (ref {_q(c["ref"])}) (pin {_q(p)}) (pintype "{_type(c, p)}"))' for c, p in ends) + ")\n"
                      for i, (net, ends) in enumerate(nets.items(), 1))
-    return f'(export (version "E")\n  (design (source "circuit.kicad_sch") (tool "JARVIS"))\n  (components\n{comps}  )\n  (nets\n{joined}  )\n)\n'
+    return f'(export (version "E")\n  (design (source "circuit.kicad_sch") (tool "Dagsmith"))\n  (components\n{comps}  )\n  (nets\n{joined}  )\n)\n'
 
 
 FONT = "(effects (font (size 1.27 1.27)))"
@@ -87,18 +87,18 @@ def schematic(circuit: dict) -> str:
                           f"(effects (font (size 1.27 1.27)) (justify {'right' if side < 0 else 'left'})) {_id(ref, pin, 'label')})")
         flags = "(exclude_from_sim no) (in_bom yes) (on_board yes)"
         symbols.append(
-            f'(symbol "jarvis:{ref}" (pin_numbers hide) (pin_names (offset 0.508)) {flags}\n      '
+            f'(symbol "dagsmith:{ref}" (pin_numbers hide) (pin_names (offset 0.508)) {flags}\n      '
             + " ".join([_property("Reference", re.sub(r"\d", "", ref), 0, above), _property("Value", c["name"], 0, below), _property("Footprint", "", 0, 0, True), _property("Datasheet", "", 0, 0, True)])
             + f'\n      (symbol "{ref}_0_1" (rectangle (start {-half:g} {top + GRID:g}) (end {half:g} {below + GRID:g}) (stroke (width 0.254) (type default)) (fill (type background))))'
             + f'\n      (symbol "{ref}_1_1"\n        ' + "\n        ".join(drawn) + "))")
         placed.append(
-            f'(symbol (lib_id "jarvis:{ref}") (at {round(cx, 2):g} {round(cy, 2):g} 0) (unit 1) {flags} (dnp no) {_id(ref)}\n    '
+            f'(symbol (lib_id "dagsmith:{ref}") (at {round(cx, 2):g} {round(cy, 2):g} 0) (unit 1) {flags} (dnp no) {_id(ref)}\n    '
             + "\n    ".join([_property("Reference", ref, cx, cy - above), _property("Value", c["name"], cx, cy - below), _property("Footprint", "", cx, cy, True), _property("Datasheet", "", cx, cy, True),
                               *(f"(pin {_q(pin)} {_id(ref, pin)})" for pin, _ in pins)])
             + f'\n    (instances (project "circuit" (path "{path}" (reference "{ref}") (unit 1)))))')
-    body = "\n  ".join(['(paper "A3")', '(title_block (title "Wiring from JARVIS") (comment 1 "Not a board layout. Pin numbers are pin names, and no footprints are chosen."))',
+    body = "\n  ".join(['(paper "A3")', '(title_block (title "Wiring from Dagsmith") (comment 1 "Not a board layout. Pin numbers are pin names, and no footprints are chosen."))',
                         "(lib_symbols\n    " + "\n    ".join(symbols) + "\n  )", *labels, *placed, '(sheet_instances (path "/" (page "1")))'])
-    return f'(kicad_sch (version 20231120) (generator "jarvis") (generator_version "8.0")\n  {root}\n  {body}\n)\n'
+    return f'(kicad_sch (version 20231120) (generator "dagsmith") (generator_version "8.0")\n  {root}\n  {body}\n)\n'
 
 
 def parse_erc(text: str) -> list[dict]:
@@ -115,14 +115,14 @@ def export(ctx: Context) -> tuple[dict, dict[str, str]]:
     circuit = ctx.artifacts["CircuitDesign"]
     files = {f"{FOLDER}/circuit.kicad_sch": schematic(circuit), f"{FOLDER}/circuit.net": netlist(circuit)}
     report = {"files": list(files), "status": "not_checked", "tool": "", "violations": [], "help": "",
-              "limits": ["There is no board layout. JARVIS does not make one.", "No footprints are chosen, and pin numbers are pin names. Set both before you draw a board.",
+              "limits": ["There is no board layout. Dagsmith does not make one.", "No footprints are chosen, and pin numbers are pin names. Set both before you draw a board.",
                          "This is a drawing of the checked wiring, not a design to send to a factory."]}
     kicad = find("kicad")
     if kicad.status != "available":
         why = "KiCad is not installed" if kicad.status == "missing" else "KiCad was found but does not start"
         return report | {"summary": f"The files were written, but no KiCad program has opened or checked them. {why}.", "help": kicad.help}, files
     try:
-        with tempfile.TemporaryDirectory(prefix="jarvis-kicad-") as temp:
+        with tempfile.TemporaryDirectory(prefix="dagsmith-kicad-") as temp:
             (Path(temp) / "circuit.kicad_sch").write_text(files[f"{FOLDER}/circuit.kicad_sch"], "utf-8", newline="\n")
             ran = ctx.tool("KiCad rule check", kicad.path, ["sch", "erc", "--format", "json", "--severity-all", "--output", "erc.json", "circuit.kicad_sch"],
                            SafetyClass.SOFTWARE_EXECUTION, 120, cwd=Path(temp))

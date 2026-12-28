@@ -25,7 +25,7 @@ Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300), A
 
 def require_token(authorization: Annotated[str, Header()] = ""):
     if not secrets.compare_digest(authorization.encode(), f"Bearer {config.api_token()}".encode()):
-        raise HTTPException(401, "Open JARVIS with the link printed in its terminal window")
+        raise HTTPException(401, "Open Dagsmith with the link printed in its terminal window")
 
 
 @asynccontextmanager
@@ -35,7 +35,7 @@ async def lifespan(_):
     yield
 
 
-app = FastAPI(title="JARVIS Engineering Laboratory", lifespan=lifespan)
+app = FastAPI(title="Dagsmith Engineering Laboratory", lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 
@@ -176,7 +176,7 @@ def patch_project(p: FoundProject, body: ProjectPatch, db: DB) -> ProjectOut:
     return project_out(p)
 
 
-# --- JARVIS Core ---
+# --- Dagsmith Core ---
 
 class AgentOut(BaseModel):
     id: str
@@ -481,7 +481,7 @@ app.include_router(api)
 class Frontend(StaticFiles):
     def file_response(self, *args, **kwargs):
         response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = "no-cache"  # ask every time, or an updated JARVIS keeps showing its old screens
+        response.headers["Cache-Control"] = "no-cache"  # ask every time, or an updated Dagsmith keeps showing its old screens
         return response
 
 

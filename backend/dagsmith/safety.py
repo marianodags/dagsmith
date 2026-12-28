@@ -1,4 +1,4 @@
-"""Operation classes, audit log and the only way JARVIS starts another program.
+"""Operation classes, audit log and the only way Dagsmith starts another program.
 
 Rules live here, not in prompts: a model can ask for a tool, never for a command line.
 """

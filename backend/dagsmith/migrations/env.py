@@ -1,7 +1,7 @@
 from alembic import context
 
-from jarvis import assistant, hardware, knowledge  # noqa: F401 (their tables)
-from jarvis.db import Base, engine
+from dagsmith import assistant, hardware, knowledge  # noqa: F401 (their tables)
+from dagsmith.db import Base, engine
 
 connection = context.config.attributes.get("connection")
 

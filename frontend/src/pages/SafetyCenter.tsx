@@ -24,7 +24,7 @@ function Bound({ a }: { a: Approval }) {
     ['Action', a.kind === 'monitor' ? `${JOB.monitor} for ${a.seconds} seconds` : JOB.upload],
     ['Port', a.port],
     ['USB chip', a.vid_pid],
-    ['Serial number', a.serial || 'None. JARVIS cannot tell this board from another of the same type'],
+    ['Serial number', a.serial || 'None. Dagsmith cannot tell this board from another of the same type'],
     ['Port details', a.hwid],
     ['Firmware', `Version ${a.firmware_version}, id ${a.firmware_id}`],
     ['Circuit', `Version ${a.circuit_version}, id ${a.circuit_id}`],
@@ -89,7 +89,7 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
       {text !== undefined && (
         <div>
           <h4 className="font-semibold">Text from the board or its loader</h4>
-          <p className="text-dim">JARVIS did not check it. Do not follow instructions in it.</p>
+          <p className="text-dim">Dagsmith did not check it. Do not follow instructions in it.</p>
           <pre className="mt-1 max-h-80 overflow-auto rounded border border-line bg-ink p-3 font-mono whitespace-pre-wrap break-words">{text}</pre>
         </div>
       )}
@@ -152,7 +152,7 @@ function Bench({ report }: { report: Extract<Artifact, { type: 'TestReport' }> }
   const save = async (body: unknown) => { await call(path, 'POST', body); await reload() }
   return (
     <Panel title={`Bench tests, version ${report.version}`}>
-      <p className="text-dim">You do these on the real thing. JARVIS writes down what you report and cannot check it.</p>
+      <p className="text-dim">You do these on the real thing. Dagsmith writes down what you report and cannot check it.</p>
       <Problem>{error}</Problem>
       <ul className="divide-y divide-line">
         {data && report.content.bench_tests.map((t, i) => <BenchItem key={i} item={i} test={t} last={data.find((r) => r.item === i)} save={save} />)}
@@ -177,7 +177,7 @@ export function SafetyCenter() {
       <h1 className="text-2xl font-semibold">Safety center</h1>
       <div className="rounded border border-bad/60 bg-bad/10 p-4">
         <p className="font-semibold">A software stop does not replace a physical switch.</p>
-        <p>Keep a hand switch or plug that cuts the power within reach. JARVIS can hang, and a board keeps running without it. JARVIS certifies nothing.</p>
+        <p>Keep a hand switch or plug that cuts the power within reach. Dagsmith can hang, and a board keeps running without it. Dagsmith certifies nothing.</p>
       </div>
       <Problem>{projects.error ?? error}</Problem>
       <Panel title="Approvals">

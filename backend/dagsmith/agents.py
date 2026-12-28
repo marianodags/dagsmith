@@ -1,4 +1,4 @@
-"""The agent registry and the two JARVIS Core agents that turn an idea into a plan.
+"""The agent registry and the two Dagsmith Core agents that turn an idea into a plan.
 
 An agent is a definition, not a running process. A new specialist is a new entry here with a run function.
 """
@@ -117,7 +117,7 @@ class EngineeringPlan(BaseModel):
     complexity: Literal["low", "medium", "high"]
     requirements: list[Requirement] = F(min_length=1, max_length=40)
     subsystems: list[Short] = F(min_length=1, max_length=20)
-    tasks: list[PlannedTask] = F(min_length=1, max_length=len(READY), description="One task per specialist. JARVIS puts them in order")
+    tasks: list[PlannedTask] = F(min_length=1, max_length=len(READY), description="One task per specialist. Dagsmith puts them in order")
     not_covered: list[Text] = F(max_length=20, description="Work this project needs that none of the listed specialists does")
     risks: list[Risk] = F(max_length=20)
 
@@ -130,7 +130,7 @@ class EngineeringPlan(BaseModel):
 
 
 def understand(ctx: Context) -> InventionBrief:
-    return ctx.ask(InventionBrief, f"{HONESTY} Read the user's idea and state what is being asked. Do not design anything yet. If the user gives no voltage, assume 5 V parts, which JARVIS knows best.",
+    return ctx.ask(InventionBrief, f"{HONESTY} Read the user's idea and state what is being asked. Do not design anything yet. If the user gives no voltage, assume 5 V parts, which Dagsmith knows best.",
                    f"Project: {ctx.name}\n\nIdea:\n{ctx.description or ctx.name}")
 
 
@@ -139,12 +139,12 @@ def make_plan(ctx: Context) -> EngineeringPlan:
     return ctx.ask(EngineeringPlan,
                    f"{HONESTY} Turn the brief into an engineering plan. Use only the listed specialists, only those this project needs, and give each "
                    f"at most one task that covers all its work. List work nobody covers under not_covered. A design should end with an "
-                   f"independent_auditor task and a documentation_engineer task. Do not add voltages, parts or features the user did not ask for, unless safety needs them. Anything physical is prepared for a person to do, never done by JARVIS.\n\nSpecialists:\n{team}",
+                   f"independent_auditor task and a documentation_engineer task. Do not add voltages, parts or features the user did not ask for, unless safety needs them. Anything physical is prepared for a person to do, never done by Dagsmith.\n\nSpecialists:\n{team}",
                    f"Project: {ctx.name}\n\nIdea:\n{ctx.description}\n\nBrief:\n{json.dumps(ctx.artifacts['InventionBrief'], ensure_ascii=False)}")
 
 
 CORE = [
-    Agent("intent_engine", "Intent Engine", "JARVIS Core", "Understands what you want to build", 2, "InventionBrief", "requirements/invention_brief.json", understand),
-    Agent("planner", "Engineering Planner", "JARVIS Core", "Turns the brief into requirements, tasks and risks", 2, "EngineeringPlan", "architecture/engineering_plan.json", make_plan),
+    Agent("intent_engine", "Intent Engine", "Dagsmith Core", "Understands what you want to build", 2, "InventionBrief", "requirements/invention_brief.json", understand),
+    Agent("planner", "Engineering Planner", "Dagsmith Core", "Turns the brief into requirements, tasks and risks", 2, "EngineeringPlan", "architecture/engineering_plan.json", make_plan),
 ]
 AGENTS = {a.id: a for a in [*CORE, *SPECIALISTS]}

@@ -1,4 +1,4 @@
-"""Start JARVIS: python -m jarvis [--no-browser]"""
+"""Start Dagsmith: python -m dagsmith [--no-browser]"""
 import sys
 import threading
 import webbrowser
@@ -10,7 +10,7 @@ from . import config
 PORT = 8765
 # The token sits after "#", which browsers never send to servers or write to access logs.
 url = f"http://127.0.0.1:{PORT}/#token={config.api_token()}"
-print(f"\n  JARVIS is starting. Open:\n  {url}\n", flush=True)
+print(f"\n  Dagsmith is starting. Open:\n  {url}\n", flush=True)
 if "--no-browser" not in sys.argv:
     threading.Timer(2, webbrowser.open, [url]).start()
-uvicorn.run("jarvis.main:app", host="127.0.0.1", port=PORT, log_level="info")
+uvicorn.run("dagsmith.main:app", host="127.0.0.1", port=PORT, log_level="info")

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from jarvis.safety import NEEDS_APPROVAL, OUTPUT_LIMIT, NotAuthorized, SafetyClass, redact, run_tool
+from dagsmith.safety import NEEDS_APPROVAL, OUTPUT_LIMIT, NotAuthorized, SafetyClass, redact, run_tool
 
 SW = SafetyClass.SOFTWARE_EXECUTION
 
