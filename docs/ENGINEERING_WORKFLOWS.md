@@ -1,8 +1,8 @@
 # Engineering workflows
 
-**Built:** intake, planning, and for small ESP32 watering projects: research, circuit, your approval, firmware, logic tests and audit. The status follows planning, approval and rejection; you set the others by hand.
+**Built:** intake, concepts, planning, calculations, documents, and for small ESP32 watering projects: research, circuit, your approval, firmware, simulation, logic tests and audit. The status follows planning, approval and rejection; you set the others by hand.
 
-Idea → brief → plan → parts → circuit → **you approve** → firmware → tests → audit. After a no, change the description and plan again.
+Idea → brief → plan → concepts and parts → circuit → **you approve** → firmware → simulation and tests → audit → documents. Loading it on a board needs **a second approval**, in the Safety Center. After a no, change the description and plan again.
 
 | Phase | Output | Status shown |
 |---|---|---|

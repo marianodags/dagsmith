@@ -32,11 +32,13 @@ def ctx(client, dbs, monkeypatch, tmp_path):
         return "saved"
     c = Context(dbs, None, "x", "Waterer", "Water a plant", {"EngineeringPlan": {"requirements": [{"id": "R1", "text": "Water when dry", "acceptance": "a"}, {"id": "R2", "text": "Alarm", "acceptance": "b"}]}},
                 folder=tmp_path, save=save)
-    c.answers, c.asked = [], []
+    c.answers, c.asked, c.limits = [], [], []
 
-    def complete(db, role, messages, system="", max_tokens=0, task_id=None):
+    def complete(db, role, messages, system="", max_tokens=0, task_id=None, patience=None):
         c.asked.append(system + messages[0]["content"])
-        return providers.Completion(text=json.dumps(c.answers.pop(0)), provider="Fake", model="m", tokens_in=1, tokens_out=1, cost_usd=None)
+        c.limits.append(max_tokens)
+        answer = c.answers.pop(0)
+        return providers.Completion(text=answer if isinstance(answer, str) else json.dumps(answer), provider="Fake", model="m", tokens_in=1, tokens_out=1, cost_usd=None)
     monkeypatch.setattr(providers, "complete", complete)
     return c
 
@@ -178,6 +180,25 @@ def test_unsafe_limits_are_sent_back(ctx, monkeypatch, bad):
     assert ctx.ask(firmware.Limits, "s", "r").max_run_seconds == 20 and len(ctx.asked) == 2
 
 
+def test_an_answer_that_was_cut_off_gets_more_room(ctx):
+    ctx.answers[:] = ['{"dry_percent": 30, "why": "too lo', LIMITS]
+    assert ctx.ask(firmware.Limits, "s", "r").max_run_seconds == 20 and ctx.limits == [6000, 12000]
+    ctx.answers[:], ctx.limits[:] = ["I cannot do that", LIMITS], []
+    assert ctx.ask(firmware.Limits, "s", "r") and ctx.limits == [6000, 6000]  # a refusal was not cut off
+
+
+def test_a_model_that_refuses_the_raised_limit_is_asked_with_the_old_one(ctx, monkeypatch):
+    ctx.answers[:] = ['{"dry_percent": 30, "why": "too lo', LIMITS]
+    complete = providers.complete
+
+    def picky(db, role, messages, system="", max_tokens=0, task_id=None, patience=None):
+        if max_tokens > 8000:
+            raise providers.ProviderError("max_tokens is too large")
+        return complete(db, role, messages, system, max_tokens, task_id, patience)
+    monkeypatch.setattr(providers, "complete", picky)
+    assert ctx.ask(firmware.Limits, "s", "r").max_run_seconds == 20 and ctx.limits == [6000, 6000]
+
+
 def test_a_failed_build_is_a_failure_and_leaves_no_old_binary(built):
     built.answers[:] = [LIMITS]
     built.tool = lambda *a, **k: ToolResult(exit_code=1, output="src/main.cpp:3: error: 'x' was not declared")
@@ -214,9 +235,14 @@ def test_logic_tests_really_run_then_the_audit_agrees(built, monkeypatch):
     assert done.state == "logic_tested" and len(done.content["logic_tests"]) == 26 and all(t["passed"] for t in done.content["logic_tests"])
     assert {b["result"] for b in done.content["bench_tests"]} == {"not done"}
     built.artifacts["TestReport"] = done.content
+    built.artifacts["EngineeringPlan"]["tasks"] = [{"agent": "electrical_engineer"}, {"agent": "energy_engineer"}, {"agent": "embedded_engineer"}]
+    built.artifacts["ElectricalCalculation"] = {"calculations": [{"name": "Fuse size", "about": "pump line", "checks": [
+        {"value": "Fuse rating", "rule": "at most", "is": 2.0, "limit_is": 1.0, "unit": "A", "verdict": "fail"}, {"verdict": "pass"}]}]}
     built.answers[:] = [{"requirements": [{"id": "R1", "verdict": "needs_physical_test", "reason": "r"}, {"id": "R9", "verdict": "covered", "reason": "made up"}], "concerns": []}]
     audit = quality.review(built)
-    assert audit.state == "audited_on_paper" and "Nothing is physically verified" in audit.content["conclusion"]
+    assert audit.state == "audited_on_paper" and "1 of 2 requirements are not covered or not reviewed. Nothing is physically verified" in audit.content["conclusion"]
+    assert audit.content["calculations_failed"] == ["Fuse size, pump line: Fuse rating is 2.0 A, but must be at most 1.0 A", "The energy calculations are planned but were not made"]
+    assert "Calculations that failed or are missing: 2" in audit.content["conclusion"]
     assert [(r["id"], r["verdict"]) for r in audit.content["requirements"]] == [("R1", "needs_physical_test"), ("R2", "not_reviewed")]
 
 

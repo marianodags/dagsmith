@@ -2,9 +2,11 @@
 
 A personal, local-first engineering lab: describe an invention, let specialist agents design it, run real tools, and keep the evidence.
 
-**Status: Phases 1 and 2 work, and half of phase 3. For small ESP32 watering projects Dagsmith goes from idea to checked parts, wiring, compiled firmware and an audit. Nothing has been tested on real hardware.** See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
+Twenty specialist agents research parts, draw and check circuits, write and compile firmware, simulate, test, audit and document. You approve what matters.
 
-> **Do not build the watering design on real parts yet.** A review found that the pump can start by itself right after a board reset. The fix is in progress.
+**Status:** all planned software phases are built and tested on one Windows computer. For small ESP32 watering projects Dagsmith goes from idea to checked parts, wiring, compiled firmware, tests and documents. Other projects get a plan, calculations and documents. See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
+
+> **Nothing Dagsmith designed has been built or measured yet.** Every result is on paper or on a computer. Do the bench tests in order, have someone who knows electronics check the wiring, and read the [limitations](docs/LIMITATIONS_REGISTER.md) first.
 
 ## Start
 
@@ -12,13 +14,15 @@ Double-click `start.cmd`. Your browser opens Dagsmith with a private link. If it
 
 ## What works today
 
-- Create, edit and archive invention projects. Each has its own folder and a Git revision per change.
-- Plan a project: Dagsmith states what it understood, asks questions, and writes requirements, tasks and risks. Stop, retry and plan again; old versions are kept.
-- Design a small ESP32 waterer: parts with datasheet lines, wiring, parts list, firmware and a bench test list. You approve the circuit before firmware is written. Dagsmith never loads firmware onto a board.
-- Add Anthropic, OpenAI, Ollama or OpenAI-compatible providers. Keys go to the Windows keychain.
-- Choose a default model and test it with a real request. Tokens are counted; cost appears once you enter prices.
-- See which engineering tools are installed, and how to add the missing ones.
-- Every change is written to an audit log.
+- **Command center:** what runs, which agents work, what waits for you, what failed.
+- **Projects:** each has its own folder with a Git revision per change. Plan, stop, retry and plan again. Old versions are kept.
+- **Design a small ESP32 waterer:** parts with datasheet lines, wiring, parts list, firmware, simulation of the pump logic, tests, audit, manual. You approve the circuit before firmware is written.
+- **Calculators** for electrical, mechanical, robotics, vision, civil, chemical, vehicle and energy work, with fixed textbook formulas.
+- **Assistant:** ask how things stand, create and plan projects. Answers can be read aloud by your own KokoroTTS server. It can never approve anything.
+- **Knowledge:** add documents, search them, and get answers with exact quotes.
+- **Safety Center:** loading firmware on a board or listening to one needs your approval for exact files, port and board. Never tried with a real board.
+- **AI providers:** Anthropic, OpenAI, Ollama or anything OpenAI-compatible. Keys go to the Windows keychain.
+- **Backup and restore**, and an audit log of every change.
 
 ## Use FreeLLMAPI or another local gateway
 
@@ -54,9 +58,21 @@ Tests marked `live` use real programs on this computer. All others use mocks.
 
 ## Your data
 
-`data/` holds the database and the access token. `projects/` holds your work. Copy both to back up. API keys are not in either one.
+`data/` holds the database and the access token. `projects/` holds your work. API keys are in neither.
 Set `DAGSMITH_HOME` to keep them somewhere else.
+
+Make a backup in Settings, or from `backend`:
+
+```powershell
+..\.venv\Scripts\python.exe -m dagsmith.backup
+```
+
+Restore one into a new, empty folder. Nothing is overwritten:
+
+```powershell
+..\.venv\Scripts\python.exe -m dagsmith.backup restore ..\backups\FILE.zip C:\new-folder
+```
 
 ## Documents
 
-[Architecture](docs/ARCHITECTURE.md) · [Agents](docs/AGENT_ARCHITECTURE.md) · [Workflows](docs/ENGINEERING_WORKFLOWS.md) · [Tools](docs/TOOL_INTEGRATIONS.md) · [Voice](docs/VOICE_ARCHITECTURE.md) · [Safety](docs/SAFETY_AND_SECURITY.md) · [Database](docs/DATABASE_DESIGN.md) · [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) · [Tests](docs/TEST_STRATEGY.md) · [Limitations](docs/LIMITATIONS_REGISTER.md) · [Open-source research](docs/OPEN_SOURCE_RESEARCH.md) · [Changelog](docs/CHANGELOG.md)
+[Architecture](docs/ARCHITECTURE.md) · [Frontend](docs/FRONTEND.md) · [Agents](docs/AGENT_ARCHITECTURE.md) · [Workflows](docs/ENGINEERING_WORKFLOWS.md) · [Tools](docs/TOOL_INTEGRATIONS.md) · [Voice](docs/VOICE_ARCHITECTURE.md) · [Safety](docs/SAFETY_AND_SECURITY.md) · [Database](docs/DATABASE_DESIGN.md) · [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) · [Tests](docs/TEST_STRATEGY.md) · [Limitations](docs/LIMITATIONS_REGISTER.md) · [Open-source research](docs/OPEN_SOURCE_RESEARCH.md) · [Changelog](docs/CHANGELOG.md)

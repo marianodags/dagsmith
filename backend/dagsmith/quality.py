@@ -12,6 +12,8 @@ from .capabilities import TOOLS_PY
 from .firmware import BASE, sha256
 from .safety import SafetyClass
 
+CALCULATORS = ("Electrical", "Mechanical", "Robotics", "Vision", "Civil", "Chemical", "Vehicle", "Energy")  # <name>_engineer makes <Name>Calculation
+
 
 def _on_disk(folder: Path, files: dict[str, str]) -> list[str]:
     """Names of files that are missing or differ from the recorded hash."""
@@ -155,6 +157,13 @@ def review(ctx: Context) -> Result:
     rows = [{"id": r["id"], "text": r["text"], "verdict": given[r["id"]].verdict if r["id"] in given else "not_reviewed",
              "reason": given[r["id"]].reason if r["id"] in given else "The model skipped it"} for r in wanted]
     failed = [c for c in checks if c["result"] == "fail"]
-    return Result({"checks": checks, "requirements": rows, "concerns": opinion.concerns,
-                   "conclusion": f"{len(failed)} of {len(checks)} checks found a problem" if failed else f"All {len(checks)} checks passed on paper. Nothing is physically verified"},
+    # A failed calculation can rest on a guessed input, so it is something to read and not a fault in the design.
+    sums = [f"{d['name']}, {d['about']}: {c['value']} is {c['is']} {c['unit']}, but must be {c['rule']} {c['limit_is']} {c['unit']}"
+            for kind, a in ctx.artifacts.items() if kind.endswith("Calculation") for d in a["calculations"] for c in d["checks"] if c["verdict"] == "fail"]
+    planned = {t["agent"] for t in ctx.artifacts.get("EngineeringPlan", {}).get("tasks", [])}
+    sums += [f"The {d.lower()} calculations are planned but were not made" for d in CALCULATORS if f"{d.lower()}_engineer" in planned and f"{d}Calculation" not in ctx.artifacts]
+    gaps = sum(r["verdict"] in ("not_covered", "not_reviewed") for r in rows)
+    end = f". Calculations that failed or are missing: {len(sums)}" * bool(sums) + f". {gaps} of {len(rows)} requirements are not covered or not reviewed" * bool(gaps) + ". Nothing is physically verified"
+    return Result({"checks": checks, "requirements": rows, "calculations_failed": sums, "concerns": opinion.concerns,
+                   "conclusion": (f"{len(failed)} of {len(checks)} checks found a problem" if failed else f"All {len(checks)} checks passed on paper") + end},
                   "problems_found" if failed else "audited_on_paper")

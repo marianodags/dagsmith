@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { Check } from '../api'
-import { Field, List } from '../ui'
+import { Checks } from '../components/Proof'
+import { Copyable, Table } from '../components/Table'
+import { Badge, Field, List } from '../ui'
 
 type Point = { t_s: number; moisture: number; reading: number | null; pump_s: number }
 type Assumption = { name: string; value: number | string; unit: string; meaning?: string }
@@ -12,7 +14,7 @@ type CircuitRun = {
   status: 'ran' | 'not_run' | 'error'; tool: string; summary: string; help: string
   checks: Check[]; assumptions: Assumption[]; not_modelled: string[]
 }
-export type Eda = {
+type Eda = {
   files: string[]; status: 'checked' | 'problems' | 'not_checked' | 'error'; tool: string; summary: string; help: string
   violations: { severity: string; type: string; text: string; where: string[] }[]; limits: string[]
 }
@@ -32,7 +34,7 @@ function Chart({ s }: { s: Scenario }) {
   const width = Math.max(W / s.series.length, 2)
   return (
     <figure>
-      <svg viewBox={`0 0 ${W} 170`} className="w-full rounded border border-line bg-ink" role="img"
+      <svg viewBox={`0 0 ${W} 170`} className="w-full max-w-4xl rounded border border-line bg-ink" role="img"
         aria-label={`${s.title}: invented soil moisture over ${span(end)}. The pump ran ${s.runs} times, ${s.pump_s} seconds in all, and it ended ${s.end.toLowerCase()}.`}>
         {[0, 50, 100].map((v) => <line key={v} x1={0} x2={W} y1={110 - v} y2={110 - v} className="stroke-line" strokeWidth={1} />)}
         {[0, 50, 100].map((v) => <text key={v} x={4} y={v === 100 ? 20 : 107 - v} className="fill-dim text-[10px]">{v}%</text>)}
@@ -54,19 +56,19 @@ function Chart({ s }: { s: Scenario }) {
 const Assumptions = ({ items }: { items: Assumption[] }) => (
   <details>
     <summary className="cursor-pointer font-semibold">Assumptions, all invented ({items.length})</summary>
-    <ul className="mt-1 list-disc space-y-1 pl-5">{items.map((a) => <li key={a.name}>{a.meaning ?? a.name}: {a.value} {a.unit}</li>)}</ul>
+    <Table caption="" head={['Assumption', 'Value', 'Unit']} rows={items.map((a) => [<span className="font-normal">{a.meaning ?? a.name}</span>, a.value, a.unit])} />
   </details>
 )
 
-const Help = ({ children }: { children: string }) => (children ? <p className="text-dim">To add it: <span className="break-words font-mono">{children}</span></p> : null)
+const Help = ({ children }: { children: string }) => (children ? <p className="text-dim">To add it: <Copyable text={children} what="command" /></p> : null)
 
-export function EdaView({ c }: { c: Eda }) {
+function EdaView({ c }: { c: Eda }) {
   return (
     <div className="space-y-2">
       <h3 className="font-semibold">KiCad files</h3>
       <p className={c.status === 'checked' ? '' : 'text-warn'}>{c.summary}</p>
       <Help>{c.help}</Help>
-      <List title="Files in the project folder" items={c.files.map((f) => <span className="break-all font-mono">{f}</span>)} />
+      <List title="Files in the project folder" items={c.files.map((f) => <Copyable text={f} what="file path" />)} />
       <List title={`What ${c.tool} says`} tone="text-warn" items={c.violations.map((v) => <><b>{v.severity}</b> {v.text}. <span className="text-dim">{v.where.join(', ')}</span></>)} />
       <List title="Limits" items={c.limits} />
     </div>
@@ -82,6 +84,10 @@ export function SimulationView({ c }: { c: Simulation }) {
         <h3 className="font-semibold">Firmware logic with invented soil</h3>
         <p className="rounded border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
         <List title="Look at this" tone="text-warn" items={c.findings} />
+        <Table caption="All situations" head={['Situation', 'Runs', 'Longest run', 'Pump time', 'Water', 'Rules', 'It ended']} rows={c.scenarios.map((x) => {
+          const broken = x.properties.filter((p) => !p.passed).length
+          return [x.title, x.runs, span(x.longest_s), span(x.pump_s), `${x.water_ml} mL`, <Badge tone={broken ? 'bad' : 'good'}>{broken ? `${broken} broken` : `${x.properties.length} held`}</Badge>, x.end]
+        })} />
         <Field label="Situation">
           <select value={s.id} onChange={(e) => setId(e.target.value)}>{c.scenarios.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select>
         </Field>
@@ -95,7 +101,7 @@ export function SimulationView({ c }: { c: Simulation }) {
         <h3 className="font-semibold">Pump switch circuit</h3>
         <p className={c.circuit.status === 'ran' ? '' : 'text-warn'}>{c.circuit.summary}</p>
         <Help>{c.circuit.help}</Help>
-        <List title={`Checks by ${c.circuit.tool}`} items={c.circuit.checks.map((x) => <>{x.name}. <span className="text-dim">{x.detail}</span></>)} />
+        <Checks title={`Checks by ${c.circuit.tool}`} checks={c.circuit.checks} />
         <Assumptions items={c.circuit.assumptions} />
         <List title="Not in this model" items={c.circuit.not_modelled} />
       </div>

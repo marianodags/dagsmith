@@ -75,7 +75,7 @@ def test_every_symptom_rule_has_a_cause():
 def ask(monkeypatch):
     box = {"answer": {"hypotheses": [{"cause": "Bad soil contact", "why": "w", "next_check": "n"}]}, "asked": []}
 
-    def complete(db, role, messages, system="", max_tokens=0, task_id=None):
+    def complete(db, role, messages, system="", max_tokens=0, task_id=None, patience=None):
         box["asked"].append(system + messages[0]["content"])
         if isinstance(box["answer"], Exception):
             raise box["answer"]

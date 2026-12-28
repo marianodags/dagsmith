@@ -1,27 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { call, type Artifact, type Audit, type Check, type Circuit, type Firmware, type Research, type Task, type Tests } from '../api'
+import { call, type Artifact, type Audit, type Brief, type Circuit, type Firmware, type Plan, type Research, type Tests } from '../api'
+import { CircuitDiagram } from '../components/CircuitDiagram'
+import { Checks, Proof, PROOF } from '../components/Proof'
+import { Copyable, FoldedList, Table } from '../components/Table'
 import { ConceptView, DocumentsView, SoftwareView, SystemsView } from './DesignViews'
 import { CalculationView, DiagnosisView, ProcurementView } from './DisciplineViews'
 import { SimulationView } from './SimulationViews'
-import { Field, List, Panel, Problem, useAction, when, words } from '../ui'
-
-// How far each result was really checked, in words that promise no more than that.
-const PROOF: Record<string, string> = {
-  proposed: 'This is a proposal, nothing in it has been tested.',
-  sources_checked: "Every number was found in the maker's own document.",
-  partly_confirmed: 'Some numbers were not found in a document. Check them yourself.',
-  static_checked: 'Checked by design rules on paper. Not simulated, not built.',
-  compiled: 'It compiled. It has never run on a board.',
-  logic_tested: 'The decision logic passed on this computer. The real hardware is not tested.',
-  audited_on_paper: 'Checked on paper. Nothing is physically verified.',
-  traced_on_paper: 'Traced on paper. The links are a model opinion. Nothing was built.',
-  assembled: 'Put together from the other results. It adds no proof of its own.',
-  logic_simulated: 'The firmware logic ran against invented soil. The circuit was not simulated.',
-  simulated: 'The firmware logic ran against invented soil, and the pump switch ran in ngspice with generic parts. Nothing real was tested.',
-  calculated: 'Calculated with textbook formulas on paper. Not a certification, nothing was tested.',
-  diagnosed: 'Likely causes, not proven. The next measurement decides.',
-  problems_found: 'The auditor found problems. Do not build this yet.',
-}
+import { Badge, Facts, Field, List, Panel, Problem, typeName, useAction, when, words, type Tone } from '../ui'
 
 export const Source = ({ a }: { a: Artifact }) => (
   <p className="text-dim">Version {a.version}, {when(a.created_at)}, written by {a.model}. {PROOF[a.state] ?? words(a.state)}</p>
@@ -29,96 +14,106 @@ export const Source = ({ a }: { a: Artifact }) => (
 
 const MISSING = 'Possibly missing, in the AI model\'s opinion. Compare with the parts list'
 
-const MARK: Record<Check['result'], [string, string]> = { pass: ['OK', 'text-good'], warn: ['Look', 'text-warn'], fail: ['Problem', 'text-bad'] }
-const RANK = { fail: 0, warn: 1, pass: 2 }
+const Id = ({ children }: { children: ReactNode }) => <span className="whitespace-nowrap font-mono text-xs">{children}</span>
 
-const Checks = ({ checks }: { checks: Check[] }) => (
-  <div>
-    <h3 className="font-semibold">Checks</h3>
-    <ul className="mt-1 divide-y divide-line">
-      {[...checks].sort((a, b) => RANK[a.result] - RANK[b.result]).map((c) => (
-        <li key={c.name} className="flex gap-3 py-1.5">
-          <span className={`w-16 shrink-0 font-medium ${MARK[c.result][1]}`}>{MARK[c.result][0]}</span>
-          <span className="min-w-0 break-words">{c.name}. <span className="text-dim">{c.detail}</span></span>
-        </li>
-      ))}
-    </ul>
+const BriefView = ({ b }: { b: Brief }) => (
+  <div className="space-y-4">
+    <p>{b.goal}</p>
+    <List title="Safety points to respect" tone="text-warn" items={b.safety} />
+    <List title="Questions for you" items={b.open_questions} />
+    <List title="What Dagsmith assumed" items={b.assumptions} />
+    <List title="Limits you gave" items={b.constraints} />
   </div>
 )
 
-function ResearchView({ r }: { r: Research }) {
-  return (
-    <div className="space-y-4">
-      {r.parts.map((p) => (
-        <List key={p.id} title={p.name} items={[
-          ...(p.note ? [<b key="note">{p.note}</b>] : []),
-          ...Object.values(p.facts).map((f) => (
-            <>{f.meaning}. {f.confirmed
-              ? <a href={f.source} target="_blank" rel="noreferrer" title={f.quote} className="text-accent hover:underline">Source{f.page ? `, page ${f.page}` : ''}</a>
-              : <b className="text-warn">Not confirmed</b>}</>
-          )),
-        ]} />
-      ))}
-      <List title={MISSING} tone="text-warn" items={r.not_covered} />
-      <List title="Documents that could not be read" tone="text-warn" items={r.sources.filter((s) => s.error).map((s) => `${s.url}: ${s.error}`)} />
-    </div>
-  )
-}
+const PlanView = ({ p }: { p: Plan }) => (
+  <div className="space-y-4">
+    <p>{p.summary}</p>
+    <p className="text-dim">Complexity: {p.complexity}. Parts of the system: {p.subsystems.join(', ')}.</p>
+    <Table caption="Requirements" head={['ID', 'Requirement', 'Accepted when']} rows={p.requirements.map((r) => [<Id>{r.id}</Id>, r.text, <span className="text-dim">{r.acceptance}</span>])} />
+    {p.risks.length > 0 && <Table caption="Risks, in the AI model's opinion" head={['Risk', 'What to do']} rows={p.risks.map((r) => [<span className="font-normal">{r.risk}</span>, r.mitigation])} />}
+    <List title="Nobody at Dagsmith does this yet" tone="text-warn" items={p.not_covered ?? []} />
+  </div>
+)
+
+const ResearchView = ({ r }: { r: Research }) => (
+  <div className="space-y-4">
+    {r.parts.map((p) => (
+      <div key={p.id} className="space-y-1">
+        <Table caption={p.name} head={['Fact', 'Source', 'Line in the document']} rows={Object.values(p.facts).map((f) => [
+          <span className="font-normal">{f.meaning}</span>,
+          f.confirmed ? <a href={f.source} target="_blank" rel="noreferrer" className="link whitespace-nowrap">Source{f.page ? `, page ${f.page}` : ''}</a> : <Badge tone="warn" open>Not confirmed</Badge>,
+          <span className="break-words text-xs text-dim">{f.quote}</span>,
+        ])} />
+        {p.note && <p><b>{p.note}</b></p>}
+      </div>
+    ))}
+    <List title={MISSING} tone="text-warn" items={r.not_covered} />
+    <List title="Documents that could not be read" tone="text-warn" items={r.sources.filter((s) => s.error).map((s) => `${s.url}: ${s.error}`)} />
+  </div>
+)
+
+/** `part` names the research entry of a part. It is empty when any maker will do, and older results do not have it. */
+const source = (c: Circuit['components'][number] & { part?: string }) => (c.part === undefined ? 'Not recorded' : c.part ? 'Maker page in "Parts and sources"' : 'Any maker')
 
 const CircuitView = ({ c }: { c: Circuit }) => (
-  <div className="space-y-4">
+  <div className="space-y-5">
     <List title="Warnings" tone="text-warn" items={c.warnings} />
     <List title={MISSING} tone="text-warn" items={c.not_covered} />
-    <div className="grid gap-4 lg:grid-cols-2">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left">
-          <caption className="text-left font-semibold">Wiring</caption>
-          <thead className="text-dim"><tr><th className="py-1 pr-4 font-medium">Wire</th><th className="py-1 font-medium">Join these pins</th></tr></thead>
-          <tbody>{c.wiring.map((w) => <tr key={w.net} className="border-t border-line align-top"><th scope="row" className="py-1.5 pr-4 font-mono font-normal">{w.net}</th><td className="py-1.5">{w.joins.join(', ')}</td></tr>)}</tbody>
-        </table>
-      </div>
-      <List title="Parts" items={c.components.map((p) => <><b>{p.ref}</b> {p.name}</>)} />
+    <CircuitDiagram circuit={c} />
+    <div className="grid items-start gap-5 xl:grid-cols-2">
+      <Table caption="Wiring" head={['Wire', 'Join these pins']} rows={c.wiring.map((w) => [<Id>{w.net}</Id>, <span className="font-mono text-xs">{w.joins.join(', ')}</span>])} />
+      <Table caption="Parts" head={['Reference', 'Part', 'Source']} rows={c.components.map((p) => [<Id>{p.ref}</Id>, p.name, <span className="text-dim">{source(p)}</span>])} />
     </div>
     <Checks checks={c.checks} />
   </div>
 )
 
-const share = (x: [number, number] | null) => (x ? `${((100 * x[0]) / x[1]).toFixed(1)}%` : 'unknown')
+const share = (x: [number, number] | null) => (x ? `${((100 * x[0]) / x[1]).toFixed(1)}%, ${x[0].toLocaleString()} of ${x[1].toLocaleString()} bytes` : 'unknown')
 
 const FirmwareView = ({ f }: { f: Firmware }) => (
   <div className="space-y-4">
     <p>Starts watering at {f.limits.dry_percent}% moisture, stops at {f.limits.wet_percent}%. The pump runs {f.limits.max_run_seconds} seconds at most, then rests {f.limits.rest_minutes} minutes.</p>
-    <p className="text-dim">Why: {f.limits.why}</p>
-    <List title="Before first use" items={f.notes} />
-    <List title="Build" items={[
-      `${f.build.tool} compiled it for ${f.board} in ${f.build.seconds} seconds`,
-      `Memory ${share(f.build.ram)}, flash ${share(f.build.flash)}`,
-      <>File <span className="break-all font-mono">{f.build.binary}</span></>,
-    ]} />
+    <p className="text-dim">Why, in the AI model's opinion: {f.limits.why}</p>
+    <List title="Before first use" tone="text-warn" items={f.notes} />
+    <div className="grid items-start gap-5 lg:grid-cols-2">
+      <div>
+        <h3 className="font-semibold">Build</h3>
+        <Facts rows={[
+          ['Compiled with', `${f.build.tool} in ${f.build.seconds} seconds`], ['Board', <Id>{f.board}</Id>], ['Memory', share(f.build.ram)], ['Flash', share(f.build.flash)],
+          ['File', <Copyable text={f.build.binary} what="file path" />], ['Size', `${f.build.binary_bytes.toLocaleString()} bytes`], ['SHA-256', <Copyable text={f.build.binary_sha256} what="SHA-256" />],
+        ]} />
+      </div>
+      <Table caption="Pins in the firmware" head={['Name', 'Pin']} rows={Object.entries(f.pins).map(([name, pin]) => [<Id>{name}</Id>, <Id>GPIO{pin}</Id>])} />
+    </div>
   </div>
 )
 
 const TestsView = ({ t }: { t: Tests }) => (
   <div className="space-y-4">
-    <List title={`Logic tests on this computer: ${t.logic_tests.filter((x) => x.passed).length} of ${t.logic_tests.length} passed`} items={t.logic_tests.map((x) => x.name)} />
+    <FoldedList title={`Logic tests on this computer: ${t.logic_tests.filter((x) => x.passed).length} of ${t.logic_tests.length} passed`} items={t.logic_tests.map((x) => <>{!x.passed && <b className="text-bad">Failed: </b>}{x.name}</>)} />
     <List title="Not tested" tone="text-warn" items={t.not_tested} />
-    <List title="Tests for you to do on the real thing" items={t.bench_tests.map((b) => <>{b.do}. <span className="text-dim">Expect: {b.expect}. {words(b.result)}.</span></>)} />
+    <Table caption="Tests for you to do on the real thing, in this order" head={['Step', 'Do', 'Expect', 'In this report']} rows={t.bench_tests.map((b, i) => [i + 1, b.do, b.expect, <span className="whitespace-nowrap">{words(b.result)}</span>])} />
+    <p className="text-dim">Report what you measured in the <a href="#/safety" className="link">Safety center</a>. This report stays as it was written.</p>
   </div>
 )
 
-const VERDICT: Record<string, [string, string]> = {
-  covered: ['Covered on paper', 'text-good'], partly: ['Partly', 'text-warn'], not_covered: ['Not covered', 'text-bad'],
-  needs_physical_test: ['Needs a real test', 'text-warn'], not_reviewed: ['Not reviewed', 'text-dim'],
+const VERDICT: Record<string, [string, Tone]> = {
+  covered: ['Covered on paper', 'good'], partly: ['Partly', 'warn'], not_covered: ['Not covered', 'bad'],
+  needs_physical_test: ['Needs a real test', 'warn'], not_reviewed: ['Not reviewed', 'dim'],
 }
 
 const AuditView = ({ a }: { a: Audit }) => (
   <div className="space-y-4">
     <p className="font-medium">{a.conclusion}</p>
     <Checks checks={a.checks} />
-    <List title="Requirements, in the AI model's opinion" items={a.requirements.map((r) => {
-      const [label, tone] = VERDICT[r.verdict] ?? [r.verdict, '']
-      return <><b>{r.id}</b> {r.text} <span className={`font-medium ${tone}`}>{label}.</span> <span className="text-dim">{r.reason}</span></>
-    })} />
+    {a.requirements.length > 0 && (
+      <Table caption="Requirements, in the AI model's opinion" head={['ID', 'Requirement', 'Verdict', 'Reason']} rows={a.requirements.map((r) => {
+        const [label, tone] = VERDICT[r.verdict] ?? [r.verdict, 'dim']
+        return [<Id>{r.id}</Id>, r.text, <Badge tone={tone}>{label}</Badge>, <span className="text-dim">{r.reason}</span>]
+      })} />
+    )}
+    <List title="Calculations that failed or are missing" tone="text-warn" items={a.calculations_failed ?? []} />
     <List title="Concerns, in the AI model's opinion" items={a.concerns} />
   </div>
 )
@@ -145,7 +140,7 @@ function Approval({ a, decided }: { a: Artifact; decided: () => Promise<void> })
   )
 }
 
-function view(a: Artifact): [string, ReactNode] | null {
+function view(a: Artifact): [string, ReactNode] {
   switch (a.type) {
     case 'ResearchReport': return ['Parts and sources', <ResearchView r={a.content} />]
     case 'CircuitDesign': return ['Circuit', <CircuitView c={a.content} />]
@@ -159,26 +154,35 @@ function view(a: Artifact): [string, ReactNode] | null {
     case 'DocumentSet': return ['Documents', <DocumentsView c={a.content} />]
     case 'ProcurementList': return ['Shopping list', <ProcurementView c={a.content} />]
     case 'DiagnosisReport': return ['Diagnosis', <DiagnosisView c={a.content} />]
-    case 'InventionBrief':
-    case 'EngineeringPlan': return null
+    case 'InventionBrief': return ['What Dagsmith understood', <BriefView b={a.content} />]
+    case 'EngineeringPlan': return ['Requirements and risks', <PlanView p={a.content} />]
     default: return [a.type.replace('Calculation', ' calculations'), <CalculationView c={a.content} />]
   }
 }
 
-const ORDER = ['CircuitDesign', 'AuditReport', 'DiagnosisReport', 'SystemsReport', 'SimulationReport', 'TestReport', 'FirmwarePackage', 'SoftwarePackage', 'ResearchReport',
-  'ProcurementList', 'ConceptReport', 'ElectricalCalculation', 'MechanicalCalculation', 'RoboticsCalculation', 'VisionCalculation', 'CivilCalculation',
-  'ChemicalCalculation', 'VehicleCalculation', 'EnergyCalculation', 'DocumentSet']
+/** Only a circuit needs a decision before the work goes on. */
+function approval(a: Artifact): ReactNode {
+  if (a.needs_decision) return <Badge tone="warn" open>Waits for you, at the end of this result</Badge>
+  if (a.decision) return <Badge tone={a.decision.approved ? 'good' : 'bad'}>{a.decision.approved ? 'Approved' : 'Rejected'}</Badge>
+  return a.type === 'CircuitDesign' ? 'No decision was made' : 'Not needed'
+}
 
-/** Only results of the latest plan. Older ones stay in the project folder's history. */
-export function Results({ artifacts, tasks, decided }: { artifacts: Artifact[]; tasks: Task[]; decided: () => Promise<void> }) {
-  const current = new Set(tasks.map((t) => t.id))
-  const newest = ORDER.flatMap((type) => artifacts.find((a) => a.type === type && current.has(a.task_id)) ?? [])
-  return newest.map((a) => {
-    const [title, body] = view(a)!
-    return (
-      <Panel key={a.id} title={title}>
-        <div className="space-y-4"><Approval a={a} decided={decided} />{body}<Source a={a} /></div>
-      </Panel>
-    )
-  })
+const About = ({ a }: { a: Artifact }) => (
+  <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+    {([
+      ['Type', typeName(a.type)], ['Version', a.version], ['Date', when(a.created_at)], ['Agent', words(a.author)],
+      ['Written by', a.model.startsWith('fixed rules') ? 'Fixed rules, no AI model' : <span className="text-teal">AI model, {a.model}</span>], ['State', words(a.state)], ['Approval', approval(a)],
+    ] as [string, ReactNode][]).map(([name, value]) => <div key={name} className="flex gap-1.5"><dt className="text-dim">{name}</dt><dd className="min-w-0 break-words">{value}</dd></div>)}
+  </dl>
+)
+
+/** One result: what it is, how far it was checked, its content, then the decision if it needs one. Every page shows results through this. */
+export function ArtifactPanel({ a, decided }: { a: Artifact; decided: () => Promise<void> }) {
+  const [title, body] = view(a)
+  return (
+    <Panel title={title}>
+      {/* The decision comes last, so the warnings, the wiring and the checks are read before the buttons. */}
+      <div className="space-y-4"><About a={a} /><Proof a={a} />{body}<Approval a={a} decided={decided} /></div>
+    </Panel>
+  )
 }

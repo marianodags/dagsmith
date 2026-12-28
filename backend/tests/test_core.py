@@ -31,7 +31,7 @@ def model(client, monkeypatch):
         script, seen = [], []
     Model.script, Model.seen = [BRIEF, PLAN], []
 
-    def complete(dbs, role, messages, system="", max_tokens=0, task_id=None):
+    def complete(dbs, role, messages, system="", max_tokens=0, task_id=None, patience=None):
         Model.seen.append({"role": role, "messages": [dict(m) for m in messages], "system": system, "task_id": task_id})
         item = Model.script.pop(0)
         item = item() if callable(item) else item
@@ -283,3 +283,28 @@ def test_a_stop_during_the_claim_is_never_lost(client, dbs, monkeypatch):
     threads[0].join()
     dbs.expire_all()
     assert {t.status for t in real(dbs, pid)} == {"cancelled"}
+
+
+def test_an_archived_project_does_no_work(client, model, project):
+    url, seen = f"/api/projects/{project['id']}", []
+
+    def while_working():
+        seen.append(client.patch(url, json={"status": "ARCHIVED"}))
+        return BRIEF
+    model.script[:] = [while_working, PLAN]
+    start(client, project)
+    assert seen[0].status_code == 409 and "Stop it before" in seen[0].json()["detail"]
+    circuit = next(a for a in artifacts(client, project) if a["needs_decision"])
+    assert client.patch(url, json={"status": "ARCHIVED"}).status_code == 200
+    for r in (client.post(f"{url}/plan"), client.post(f"/api/artifacts/{circuit['id']}/decision", json={"approve": True})):
+        assert r.status_code == 409 and "archived" in r.json()["detail"]
+    assert client.get(url).json()["status"] == "ARCHIVED"
+
+
+def test_a_failed_calculation_does_not_hold_up_the_audit(client, model, project, monkeypatch):
+    def broken(ctx):
+        raise providers.ProviderError("down")
+    monkeypatch.setitem(AGENTS, "electrical_engineer", replace(AGENTS["electrical_engineer"], run=broken))
+    model.script[:] = [BRIEF, {**PLAN, "tasks": [task("electrical_engineer"), task("invention_architect"), task("independent_auditor")]}]
+    tasks = {t["agent"]: t for t in start(client, project).values()}
+    assert tasks["electrical_engineer"]["status"] == "failed" and tasks["independent_auditor"]["status"] == "succeeded"

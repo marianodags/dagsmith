@@ -1,236 +1,229 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { call, TOKEN, useLoad, type Project } from '../api'
-import { Panel, Problem, useAction, when } from '../ui'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { call, useLoad, type Project } from '../api'
+import { Icon } from '../components/Icon'
+import { ProjectFacts } from '../components/ProjectFacts'
+import { Copy, Prose } from '../components/Prose'
+import { useRecorder, useSpeech, type VoiceStatus } from '../components/voice'
+import { Badge, Loading, Panel, Problem, useAction, when } from '../ui'
+import { useWork } from '../work'
 
 type Conversation = { id: string; title: string; updated_at: string }
 type Message = {
   id: number; at: string; who: 'you' | 'dagsmith'; spoken: boolean; text: string; source: string; link: string
-  proposal: 'open' | 'closed' | null
+  proposal: 'open' | 'closed' | null; expires_at: string | null
 }
 type Answer = { conversation_id: string; reply: Message }
-type VoiceStatus = { ready: boolean; help: string; max_seconds: number }
-type Transcript = { text: string }
 
-const RATE = 16_000
+const isWide = () => window.innerWidth >= 1440 // the same width as min-[1440px] below
 
-/** 16 bit mono WAV, the only format the speech program accepts. */
-export function toWav(samples: Float32Array): ArrayBuffer {
-  const v = new DataView(new ArrayBuffer(44 + samples.length * 2))
-  const text = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)))
-  text(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt '); v.setUint32(16, 16, true)
-  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true)
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true); text(36, 'data'); v.setUint32(40, samples.length * 2, true)
-  samples.forEach((s, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true))
-  return v.buffer as ArrayBuffer
-}
+/** Starting questions. They only fill the message box. Those without a project end where its name goes. */
+const starters = (project?: string) => [
+  project ? `How is ${project} doing?` : 'How are all projects doing?',
+  'What waits for my decision?',
+  `Explain the latest result of ${project ?? ''}`,
+  'Create a project called ',
+  `Plan the project ${project ?? ''}`,
+]
 
-async function transcribe(recording: Blob, maxSeconds: number): Promise<string> {
-  // Decoding in a 16 kHz context also converts the recording to 16 kHz.
-  const audio = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await recording.arrayBuffer())
-  const mono = new Float32Array(Math.min(audio.length, maxSeconds * RATE))
-  for (let c = 0; c < audio.numberOfChannels; c++) {
-    const channel = audio.getChannelData(c)
-    for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / audio.numberOfChannels
-  }
-  const r = await fetch('/api/voice/transcribe', {
-    method: 'POST', body: toWav(mono),
-    headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}`, 'Content-Type': 'audio/wav' },
-  })
-  const data = await r.json().catch(() => undefined)
-  if (!r.ok) throw new Error(data?.detail ?? `Dagsmith answered with error ${r.status}`)
-  return (data as Transcript).text
-}
-
-/** Hold to record. `heard` gets the text; nothing is sent to Dagsmith by itself. */
-function useRecorder(maxSeconds: number, heard: (text: string) => void) {
-  const [state, setState] = useState<'idle' | 'recording' | 'writing'>('idle')
-  const [error, setError] = useState<string>()
-  const held = useRef(false)
-  const recorder = useRef<MediaRecorder>(undefined)
-
-  const release = useCallback(() => {
-    held.current = false
-    if (recorder.current?.state === 'recording') recorder.current.stop()
-  }, [])
-
-  const press = async () => {
-    if (held.current || state !== 'idle') return
-    held.current = true
-    setError(undefined)
-    setState('recording')
-    let stream: MediaStream | undefined
-    let limit: ReturnType<typeof setTimeout> | undefined
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
-      if (!held.current) return // let go before the microphone was ready
-      const rec = recorder.current = new MediaRecorder(stream)
-      const parts: Blob[] = []
-      const stopped = new Promise<void>((done, fail) => {
-        rec.ondataavailable = (e) => parts.push(e.data)
-        rec.onstop = () => done()
-        rec.onerror = () => fail(new Error('The recording failed. Try again.'))
-      })
-      rec.start()
-      limit = setTimeout(release, maxSeconds * 1000)
-      await stopped
-      stream.getTracks().forEach((t) => t.stop()) // the microphone is off before anything else happens
-      setState('writing')
-      const text = await transcribe(new Blob(parts, { type: rec.mimeType }), maxSeconds)
-      if (text) heard(text)
-      else setError('No speech was heard. Hold the button while you speak.')
-    } catch (e) {
-      const name = (e as Error).name
-      setError(name === 'NotAllowedError' ? 'The browser may not use the microphone. Allow it in the address bar, then try again.'
-        : name === 'NotFoundError' ? 'No microphone was found.' : name === 'EncodingError' ? 'The recording was too short. Hold the button while you speak.' : (e as Error).message)
-    } finally {
-      clearTimeout(limit)
-      stream?.getTracks().forEach((t) => t.stop())
-      held.current = false
-      setState('idle')
-    }
-  }
-  useEffect(() => release, [release])
-  return { state, error, press, release, held }
-}
-
-/** Only voices that run on this computer. A voice from the internet would send the answer to a company. */
-function useSpeech() {
-  const synth = window.speechSynthesis as SpeechSynthesis | undefined
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
-  const [speaking, setSpeaking] = useState<SpeechSynthesisUtterance>()
-  useEffect(() => {
-    if (!synth) return
-    const update = () => setVoices(synth.getVoices().filter((v) => v.localService))
-    update()
-    synth.addEventListener('voiceschanged', update)
-    return () => { synth.removeEventListener('voiceschanged', update); synth.cancel() }
-  }, [synth])
-  const cancel = () => { synth?.cancel(); setSpeaking(undefined) }
-  const speak = (text: string) => {
-    const voice = voices.find((v) => v.lang.startsWith('en')) ?? voices[0]
-    if (!synth || !voice) return
-    synth.cancel()
-    const u = new SpeechSynthesisUtterance(text)
-    u.voice = voice
-    u.lang = voice.lang
-    u.onend = u.onerror = () => setSpeaking((now) => (now === u ? undefined : now))
-    setSpeaking(u)
-    synth.speak(u)
-  }
-  return { ready: voices.length > 0, speaking: !!speaking, speak, cancel }
+function Entry({ m, busy, canRead, onConfirm, onRead, onAgain }: {
+  m: Message; busy: boolean; canRead: boolean; onConfirm: () => void; onRead: () => void; onAgain?: () => void
+}) {
+  const mine = m.who === 'you'
+  const rules = m.source.startsWith('fixed rules')
+  const byModel = !mine && !!m.source && !rules
+  return (
+    <li className={`grid gap-x-4 gap-y-1 border-l-2 px-3 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] ${m.proposal === 'open' ? 'border-l-warn bg-warn/5' : mine ? 'border-l-line bg-raised/50' : byModel ? 'border-l-teal' : 'border-l-accent'}`}>
+      <div className="text-xs">
+        <p className="text-sm font-medium">{mine ? (m.spoken ? 'You, spoken' : 'You') : 'Dagsmith'}</p>
+        {byModel && <p className="text-teal">Written by a model</p>}
+        {m.proposal === 'open' && <Badge tone="warn" open>Proposal</Badge>}
+        <time className="font-mono text-dim" dateTime={m.at}>{when(m.at)}</time>
+      </div>
+      <div className="min-w-0 space-y-2">
+        {byModel ? <Prose text={m.text} /> : <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+        {m.proposal === 'open' && <div className="flex flex-wrap items-center gap-3"><button type="button" className="btn-main" disabled={busy} onClick={onConfirm}>Confirm</button>
+          <span className="text-dim">Nothing starts before you click.{m.expires_at && ` It works until ${when(m.expires_at)}.`}</span></div>}
+        {m.proposal === 'closed' && <p className="text-dim">This proposal is closed.</p>}
+        {m.link && <a className="link block w-fit" href={m.link}>{m.link.startsWith('#/settings') ? 'Open Settings' : m.link === '#/projects' ? 'Open projects' : 'Open the project'}</a>}
+        {m.source && <p className="break-words text-xs text-dim">{rules ? 'From Dagsmith records and fixed rules' : `Written by ${m.source}. It can be wrong, check it.`}</p>}
+        <div className="-ml-2 flex flex-wrap gap-1">
+          {!mine && <><Copy text={m.text} label="Copy answer" /><button type="button" className="btn-quiet text-xs" disabled={!canRead} onClick={onRead}><Icon name="speaker" />Read aloud</button></>}
+          {onAgain && <button type="button" className="btn-quiet text-xs" disabled={busy} onClick={onAgain}>Ask again</button>}
+        </div>
+      </div>
+    </li>
+  )
 }
 
 export function Talk() {
   const chats = useLoad<Conversation[]>('/assistant/conversations')
   const projects = useLoad<Project[]>('/projects')
   const voice = useLoad<VoiceStatus>('/voice/status')
+  const work = useWork()
   const [chat, setChat] = useState<string>()
   const [messages, setMessages] = useState<Message[]>([])
   const [project, setProject] = useState('')
   const [text, setText] = useState('')
   const [spoken, setSpoken] = useState(false)
   const [aloud, setAloud] = useState(false)
+  const [side, setSide] = useState({ chats: isWide(), facts: isWide() })
+  const log = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
   const sending = useAction()
   const stopping = useAction()
   const speech = useSpeech()
   const max = voice.data?.max_seconds ?? 60
   const mic = useRecorder(max, (said) => { setText((t) => [t.trim(), said].filter(Boolean).join(' ')); setSpoken(true) })
 
+  useEffect(() => { if (speech.error) void voice.reload() }, [speech.error, voice.reload]) // KokoroTTS may have stopped since the page opened
+  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight }, [messages])
+  useEffect(() => {
+    let was = isWide()
+    const look = () => { if (isWide() !== was) { was = !was; setSide({ chats: was, facts: was }) } }
+    addEventListener('resize', look)
+    return () => removeEventListener('resize', look)
+  }, [])
+  // On a small screen only one side part is open, so the message box stays in reach.
+  const fold = (part: 'chats' | 'facts') => setSide((s) => ({ ...(isWide() ? s : { chats: false, facts: false }), [part]: !s[part] }))
+
   const open = async (id: string) => {
     setMessages(await call<Message[]>(`/assistant/conversations/${id}/messages`))
     setChat(id)
   }
-  const show = async (a: Answer) => {
-    if (aloud && !mic.held.current) speech.speak(a.reply.text)
-    await Promise.all([open(a.conversation_id), chats.reload(), projects.reload()])
+  const show = async (a: Answer, turn: number) => {
+    if (aloud && !mic.held.current && speech.isNow(turn)) void speech.speak(a.reply.text)
+    await Promise.all([open(a.conversation_id), chats.reload(), projects.reload(), work.reload()])
   }
   const post = (body: { text: string; spoken: boolean }) =>
     call<Answer>('/assistant', 'POST', { ...body, project_id: project || null, conversation_id: chat ?? null })
-  const send = (e: FormEvent) => {
-    e.preventDefault()
-    speech.cancel()
+  const canSend = !sending.busy && mic.state === 'idle' && !!text.trim()
+  const send = () => {
+    if (!canSend) return
+    const turn = speech.cancel()
     void sending.run(async () => {
       const answer = await post({ text, spoken })
       setText('')
       setSpoken(false)
-      await show(answer)
+      await show(answer, turn)
     })
   }
   const stop = () => {
-    speech.cancel()
-    void stopping.run(async () => show(await post({ text: 'stop', spoken: false })))
+    const turn = speech.cancel()
+    void stopping.run(async () => show(await post({ text: 'stop', spoken: false }), turn))
   }
+  const confirm = (id: number) => {
+    const turn = speech.cancel()
+    void sending.run(async () => show(await call<Answer>(`/assistant/messages/${id}/confirm`, 'POST'), turn))
+  }
+  const fill = (words: string, wasSpoken = false) => { setText(words); setSpoken(wasSpoken); box.current?.focus() }
   const talk = () => { speech.cancel(); void mic.press() }
   const key = (e: KeyboardEvent, act: () => void) => {
     if (e.key !== ' ' && e.key !== 'Enter') return
     e.preventDefault()
     if (!e.repeat) act()
   }
+  const enter = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229 /* Safari ends composing before this key */) return
+    e.preventDefault()
+    if (!e.repeat) send()
+  }
 
   const canRecord = !!navigator.mediaDevices?.getUserMedia && 'MediaRecorder' in window && 'OfflineAudioContext' in window
-  const why = voice.error ?? (!voice.data ? 'Checking if speech to text is ready…' : !voice.data.ready ? `Talking is not ready. ${voice.data.help}`
+  const why = voice.error ?? (!voice.data ? 'Checking if speech to text is ready…' : !voice.data.ready ? `Talking is not set up. ${voice.data.help}`
     : !canRecord ? 'This browser cannot record. Use Chrome, Edge or Firefox.' : '')
+  const name = projects.data?.find((p) => p.id === project)?.name
+  const lastMine = messages.findLast((m) => m.who === 'you')?.id
+  const speaks = !!voice.data?.speaks
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Talk</h1>
-      <div className="grid items-start gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
-        <Panel title="Conversations" action={<button className="btn" disabled={sending.busy} onClick={() => { setChat(undefined); setMessages([]) }}>New</button>}>
-          <Problem>{chats.error}</Problem>
+    // The height is the window without the top bar, the padding and, on a small screen, the menu bar.
+    <div className="flex h-[calc(100dvh-8.5rem)] flex-col gap-3 lg:h-[calc(100dvh-6rem)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1>Assistant</h1>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-quiet" aria-expanded={side.chats} onClick={() => fold('chats')}>Conversations</button>
+          <button type="button" className="btn-quiet" aria-expanded={side.facts} onClick={() => fold('facts')}>Project facts</button>
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 min-[1440px]:flex-row">
+        {side.chats && <Panel title="Conversations" className="shrink-0 overflow-y-auto max-[1440px]:max-h-56 min-[1440px]:w-56"
+          action={<button type="button" className="btn" disabled={sending.busy} onClick={() => { speech.cancel(); setChat(undefined); setMessages([]) }}>New</button>}>
+          <Problem retry={() => void chats.reload()}>{chats.error}</Problem>
+          {!chats.data && !chats.error && <Loading what="Loading conversations" />}
           {chats.data?.length === 0 && <p className="text-dim">None yet.</p>}
           <ul className="space-y-1">
             {chats.data?.map((c) => (
-              <li key={c.id}><button className="w-full rounded px-2 py-1.5 text-left hover:text-accent aria-[current]:bg-raised" aria-current={c.id === chat || undefined}
-                disabled={sending.busy} onClick={() => void sending.run(() => open(c.id))}><span className="block truncate">{c.title}</span><span className="block text-dim">{when(c.updated_at)}</span></button></li>
+              <li key={c.id}><button type="button" className="w-full rounded-md px-2 py-1.5 text-left hover:bg-raised/60 aria-[current]:bg-raised" aria-current={c.id === chat || undefined}
+                disabled={sending.busy} onClick={() => { speech.cancel(); void sending.run(() => open(c.id)) }}><span className="block truncate">{c.title}</span><span className="block text-xs text-dim">{when(c.updated_at)}</span></button></li>
             ))}
           </ul>
-        </Panel>
-        <Panel title="Ask Dagsmith" action={<div className="flex gap-2">
-          {speech.speaking && <button className="btn" onClick={speech.cancel}>Stop speaking</button>}
-          <button className="btn" disabled={stopping.busy} onClick={stop}>Stop work</button></div>}>
-          <div className="space-y-4">
-            {messages.length === 0 && <p className="text-dim">Ask how a project is doing, what waits for you, or to create or plan a project. Approvals always need your click in the project page.</p>}
-            <ul className="space-y-3" aria-live="polite">
-              {messages.map((m) => (
-                <li key={m.id} className={`rounded border border-line p-3 ${m.who === 'you' ? 'bg-raised' : ''}`}>
-                  <p className="font-medium">{m.who === 'you' ? (m.spoken ? 'You, spoken' : 'You') : 'Dagsmith'}</p>
-                  <p className="whitespace-pre-wrap break-words">{m.text}</p>
-                  {m.proposal === 'open' && <button className="btn-main mt-2" disabled={sending.busy}
-                    onClick={() => void sending.run(async () => show(await call<Answer>(`/assistant/messages/${m.id}/confirm`, 'POST')))}>Confirm</button>}
-                  {m.proposal === 'closed' && <p className="mt-1 text-dim">This proposal is closed.</p>}
-                  {m.link && <a className="mt-1 block w-fit text-accent hover:underline" href={m.link}>{m.link.startsWith('#/settings') ? 'Open Settings' : m.link === '#/projects' ? 'Open projects' : 'Open the project'}</a>}
-                  {m.source && <p className="mt-1 text-dim">{m.source.startsWith('fixed rules') ? 'From Dagsmith records and fixed rules' : `Written by ${m.source}. It can be wrong, check it.`}</p>}
-                </li>
-              ))}
-            </ul>
-            {sending.busy && <p role="status" className="text-dim">Working…</p>}
-            <form onSubmit={send} className="space-y-3">
-              <label className="block"><span className="mb-1 block font-medium">Project</span>
-                <select value={project} onChange={(e) => setProject(e.target.value)}>
-                  <option value="">No project chosen</option>
-                  {projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select></label>
-              <label className="block"><span className="mb-1 block font-medium">Your message</span>
-                <textarea rows={3} maxLength={4000} value={text} readOnly={sending.busy} onChange={(e) => { setText(e.target.value); if (!e.target.value) setSpoken(false) }} /></label>
-              {spoken && <p className="text-dim">This is what Dagsmith heard. Correct it if needed, then send it.</p>}
-              <Problem>{sending.error ?? stopping.error ?? mic.error}</Problem>
-              <div className="flex flex-wrap items-center gap-3">
-                <button type="submit" className="btn-main" disabled={sending.busy || mic.state !== 'idle' || !text.trim()}>Send</button>
-                <button type="button" className="btn touch-none select-none aria-pressed:border-bad aria-pressed:text-bad" aria-pressed={mic.state === 'recording'} aria-describedby="talk-help"
-                  disabled={!!why || sending.busy}
-                  onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); talk() } }}
-                  onPointerUp={mic.release} onPointerCancel={mic.release} onBlur={mic.release} onContextMenu={(e) => e.preventDefault()}
-                  onKeyDown={(e) => key(e, talk)} onKeyUp={(e) => key(e, mic.release)}
-                  onClick={(e) => { if (e.detail === 0) (mic.state === 'recording' ? mic.release : talk)() /* a screen reader can only click, so a click switches */ }}>
-                  {mic.state === 'recording' ? 'Listening, let go to stop' : mic.state === 'writing' ? 'Writing it down…' : 'Hold to talk'}</button>
-                <label className="flex items-center gap-2"><input type="checkbox" className="!w-auto accent-accent" checked={aloud} disabled={!speech.ready}
-                  onChange={(e) => { setAloud(e.target.checked); if (!e.target.checked) speech.cancel() }} />Read answers aloud</label>
+        </Panel>}
+
+        <Panel title="Conversation" className="flex min-h-96 flex-1 flex-col" action={
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span role="status">{speech.state !== 'idle' && <Badge tone="accent" live>{speech.state === 'preparing' ? 'Preparing voice' : 'Speaking'}</Badge>}</span>
+            {speech.state === 'preparing' && <span className="text-xs text-dim">The first time can take 10 seconds</span>}
+            {speech.state !== 'idle' && <button type="button" className="btn" onClick={speech.cancel}>Stop speaking</button>}
+            <label className="flex min-w-0 items-center gap-2"><span className="label">Project</span>
+              <select className="max-w-56 min-w-0 !py-1.5" value={project} onChange={(e) => setProject(e.target.value)}>
+                <option value="">No project chosen</option>
+                {projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select></label>
+            <button type="button" className="btn" disabled={stopping.busy} title={name ? `Stops the running work on ${name}` : 'Stops all running work'} onClick={stop}><Icon name="stop" />Stop work</button>
+          </div>}>
+          <div ref={log} role="log" aria-label="Messages" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
+            {messages.length === 0 && (
+              <div className="space-y-3 py-2">
+                <p className="max-w-prose text-dim">Ask how a project is doing, what waits for you, or to create or plan a project. Approvals always need your click in the project page.</p>
+                <p className="label">Put a question in the message box</p>
+                <div className="flex flex-wrap gap-2">{starters(name).map((s) => <button key={s} type="button" className="btn text-left" disabled={sending.busy} onClick={() => fill(s)}>{s.endsWith(' ') ? `${s.trim()}…` : s}</button>)}</div>
               </div>
-              <p id="talk-help" className="break-words text-dim">{why || `Hold the button, or Space or Enter on it, for up to ${max} seconds. The recording stays on this computer and is not kept.`}</p>
-              {!speech.ready && <p className="text-dim">Reading aloud needs a voice installed on this computer. This browser offers none.</p>}
-            </form>
+            )}
+            <ul className="space-y-2">
+              {messages.map((m) => <Entry key={m.id} m={m} busy={sending.busy} canRead={mic.state === 'idle'} onConfirm={() => confirm(m.id)} onRead={() => void speech.speak(m.text)}
+                onAgain={m.id === lastMine ? () => fill(m.text, m.spoken) : undefined} />)}
+            </ul>
           </div>
+          {sending.busy && <p role="status" className="pt-2"><Badge tone="accent" live>Working…</Badge></p>}
+
+          <form onSubmit={(e: FormEvent) => { e.preventDefault(); send() }} className="mt-3 space-y-2 border-t border-line pt-3">
+            {[projects.error, sending.error, stopping.error, mic.error, speech.error].map((e, i) => <Problem key={i}>{e}</Problem>)}
+            <label className="block"><span className="label mb-1 block">Your message</span>
+              <textarea ref={box} rows={2} maxLength={4000} value={text} readOnly={sending.busy} aria-describedby="send-help" onKeyDown={enter}
+                onChange={(e) => { setText(e.target.value); if (!e.target.value) setSpoken(false) }} /></label>
+            {spoken && <p className="text-warn">This is what Dagsmith heard. Correct it if needed, then send it.</p>}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button type="submit" className="btn-main" disabled={!canSend}>Send</button>
+              <button type="button" className="btn touch-none select-none aria-pressed:border-bad aria-pressed:text-bad" aria-pressed={mic.state === 'recording'} aria-describedby="talk-help"
+                disabled={!!why || sending.busy}
+                onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); talk() } }}
+                onPointerUp={mic.release} onPointerCancel={mic.release} onBlur={mic.release} onContextMenu={(e) => e.preventDefault()}
+                onKeyDown={(e) => key(e, talk)} onKeyUp={(e) => key(e, mic.release)}
+                onClick={(e) => { if (e.detail === 0) (mic.state === 'recording' ? mic.release : talk)() /* a screen reader can only click, so a click switches */ }}>
+                <Icon name="mic" />{mic.state === 'recording' ? 'Listening, let go to stop' : mic.state === 'writing' ? 'Writing it down…' : 'Hold to talk'}</button>
+              <label className="flex items-center gap-2"><input type="checkbox" className="!w-auto accent-accent" checked={aloud} disabled={!speaks && !aloud}
+                onChange={(e) => { setAloud(e.target.checked); if (!e.target.checked) speech.cancel() }} />Read answers aloud</label>
+              <span id="send-help" className="text-xs text-dim sm:ml-auto">Enter sends. Shift+Enter makes a new line.</span>
+            </div>
+            <div className="grid gap-x-6 gap-y-1 text-xs text-dim sm:grid-cols-2">
+              <div className="min-w-0">
+                <Badge tone={mic.state !== 'idle' ? 'accent' : why ? (voice.data || voice.error ? 'warn' : 'dim') : 'good'} live={mic.state !== 'idle'} open={!!why}>
+                  {mic.state === 'recording' ? 'Listening' : mic.state === 'writing' ? 'Writing it down' : voice.error ? 'Microphone status not known' : !voice.data ? 'Checking the microphone'
+                    : !voice.data.ready ? 'Microphone not set up' : why ? 'Microphone not usable here' : 'Microphone ready'}</Badge>
+                {why && voice.data ? <details><summary className="w-fit hover:text-text">What is missing</summary><p id="talk-help" className="max-h-24 overflow-y-auto break-words">{why}</p></details>
+                  : <p id="talk-help" className="break-words">{why || `Hold the button, or Space or Enter on it, for up to ${max} seconds. The recording stays on this computer and is not kept.`}</p>}
+              </div>
+              {voice.data && <div className="min-w-0">
+                <Badge tone={speaks ? 'good' : 'warn'} open={!speaks}>{speaks ? `Voice ready, ${voice.data.speaker}` : 'KokoroTTS is not running'}</Badge>
+                {speaks ? <p>Answers are read by KokoroTTS on this computer.</p>
+                  : <p className="break-words">Dagsmith has no other voice. It expects KokoroTTS at http://127.0.0.1:7860, or at the port in DAGSMITH_KOKORO_PORT. Start its Docker container, then <button type="button" className="link" onClick={() => void voice.reload()}>check again</button>.</p>}
+              </div>}
+            </div>
+            <p className="text-xs text-dim">Dagsmith reads documents from <a className="link" href="#/knowledge">Knowledge</a>, not from a message.</p>
+          </form>
         </Panel>
+
+        {side.facts && <Panel title="Project facts" className="shrink-0 overflow-y-auto max-[1440px]:max-h-56 min-[1440px]:w-72"><ProjectFacts id={project} /></Panel>}
       </div>
     </div>
   )

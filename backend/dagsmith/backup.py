@@ -6,7 +6,6 @@ python -m dagsmith.backup restore FILE FOLDER     unpacks one into a new, empty 
 """
 import os
 import sqlite3
-import stat
 import sys
 import tempfile
 import zipfile
@@ -15,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config
+from .safety import is_link
 
 FOLDER = config.HOME / "backups"
 SKIP = {".pio", "node_modules", "__pycache__", ".venv"}  # can be made again
@@ -25,16 +25,10 @@ def _healthy(file: Path) -> bool:
         return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
-def _is_link(path: str) -> bool:
-    """Also true for a Windows junction. Cloud placeholders are reparse points too, but they are your real files."""
-    info = os.lstat(path)
-    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
-
-
 def _files(root: Path):
     for folder, dirs, names in os.walk(root, followlinks=False):
-        dirs[:] = [d for d in dirs if d not in SKIP and not _is_link(os.path.join(folder, d))]
-        yield from (Path(folder) / n for n in names if n != "api_token" and not _is_link(os.path.join(folder, n)))
+        dirs[:] = [d for d in dirs if d not in SKIP and not is_link(os.path.join(folder, d))]
+        yield from (Path(folder) / n for n in names if n != "api_token" and not is_link(os.path.join(folder, n)))
 
 
 def create() -> Path:

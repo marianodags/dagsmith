@@ -22,8 +22,8 @@ def web(monkeypatch):
         reply = staticmethod(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "READY"}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}))
     Web.calls = []
 
-    def request(method, url, headers=None, json=None, timeout=None):
-        Web.calls.append({"method": method, "url": url, "headers": headers, "json": json})
+    def request(method, url, headers=None, json=None, timeout=None, trust_env=True):
+        Web.calls.append({"method": method, "url": url, "headers": headers, "json": json, "proxy": trust_env})
         return Web.reply(Web.calls[-1])
     monkeypatch.setattr(providers.httpx, "request", request)
     monkeypatch.setattr(providers.time, "sleep", lambda s: None)
@@ -149,12 +149,13 @@ def test_background_work_waits_as_long_as_the_provider_asks(client, web, dbs, mo
     dbs.commit()
     set_model(client, "default", provider(client)["id"], max_retries=2)
     good = web.reply
-    web.reply = lambda c: reply() if len(web.calls) == 1 else good(c)
+    web.reply = lambda c: reply() if len(web.calls) <= 4 else good(c)  # more often than max_retries allows
     assert providers.complete(dbs, "default", [], task_id=task.id).text == "READY"
-    assert len(pauses) == 1 and least <= pauses[0] <= most
+    assert 4 * least <= sum(pauses) <= 4 * most and max(pauses) <= 2  # short steps, so a stop counts at once
     # A person waiting at the screen is never held that long.
     pauses.clear()
     web.calls.clear()
+    web.reply = lambda c: reply() if len(web.calls) == 1 else good(c)
     assert client.post("/api/models/default/test").status_code == 200 and pauses == [1]
 
 
@@ -169,3 +170,55 @@ def test_a_limit_that_lasts_too_long_fails_at_once(client, web, dbs, monkeypatch
     with pytest.raises(providers.ProviderError):
         providers.complete(dbs, "default", [], task_id=task.id)
     assert len(web.calls) == 1
+
+
+def test_waiting_has_an_end_and_the_reason_is_plain(client, web, dbs, monkeypatch):
+    set_model(client, "default", provider(client)["id"], max_retries=0)
+    monkeypatch.setattr(providers, "WAIT_BUDGET_S", 100)
+    project = client.post("/api/projects", json={"name": "limits 3"}).json()["id"]
+    task = db.EngineeringTask(project_id=project, key="t1", title="x", agent="embedded_engineer", round=1, position=0)
+    dbs.add(task)
+    dbs.commit()
+    web.reply = lambda c: httpx.Response(429, headers={"Retry-After": "40"}, json={"error": {"message": "Too many requests", "type": "x"}})
+    with pytest.raises(providers.ProviderError, match="answered 429: Too many requests$"):
+        providers.complete(dbs, "default", [], task_id=task.id)
+    assert len(web.calls) == 3
+
+
+def a_task(client, dbs) -> str:
+    project = client.post("/api/projects", json={"name": "limits 4"}).json()["id"]
+    task = db.EngineeringTask(project_id=project, key="t1", title="x", agent="planner", round=1, position=0)
+    dbs.add(task)
+    dbs.commit()
+    return task.id
+
+
+def test_a_stopped_task_sends_nothing_more_and_asks_no_other_model(client, web, dbs, monkeypatch):
+    pid = provider(client)["id"]
+    for role in ("default", "planner"):
+        set_model(client, role, pid, max_retries=2)
+    pauses = []
+    monkeypatch.setattr(providers.time, "sleep", pauses.append)
+    web.reply = lambda c: httpx.Response(429, headers={"Retry-After": "100"})
+    with pytest.raises(providers.Stopped):
+        providers.complete(dbs, "planner", [], task_id=a_task(client, dbs), patience=providers.Patience(alive=lambda: len(pauses) < 3))
+    assert len(web.calls) == 1 and len(pauses) == 3
+
+
+def test_both_models_share_one_waiting_time(client, web, dbs, monkeypatch):
+    pid = provider(client)["id"]
+    for role in ("default", "planner"):
+        set_model(client, role, pid, max_retries=0)
+    pauses = []
+    monkeypatch.setattr(providers.time, "sleep", pauses.append)
+    monkeypatch.setattr(providers, "WAIT_BUDGET_S", 100)
+    web.reply = lambda c: httpx.Response(429, headers={"Retry-After": "40"})
+    with pytest.raises(providers.ProviderError):
+        providers.complete(dbs, "planner", [], task_id=a_task(client, dbs))
+    assert sum(pauses) == 82 and len(web.calls) == 4  # three for its own model, one for the default
+
+
+@pytest.mark.parametrize("url,proxy", [("http://127.0.0.1:11434/v1", False), ("https://api.example.com/v1", True)])
+def test_text_for_this_computer_never_goes_through_a_proxy(web, url, proxy):
+    providers._request(db.AIProvider(id="p", name="P", kind=db.ProviderKind.COMPATIBLE, base_url=url), "GET", "/models", 1)
+    assert web.calls[0]["proxy"] is proxy

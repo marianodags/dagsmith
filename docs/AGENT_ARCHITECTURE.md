@@ -1,12 +1,12 @@
 # Agent architecture
 
-**Built:** the registry, orchestrator, intent engine, planner, versioned artifacts and five specialists. **Not built:** 15 specialists, the context manager's memory scopes and the decision engine.
+**Built:** the registry, orchestrator, intent engine, planner, versioned artifacts and all 20 specialists. **Not built:** the context manager's memory scopes and the decision engine.
 
 ## An agent is a definition, not a running process
 
 Each agent is one entry in `agents.py`: id, name, discipline, role, output type, file and a run function. A specialist also declares which artifacts it needs (`inputs`), which it waits for when they exist (`uses`), and whether you must approve its result (`gate`). The orchestrator works out the order from that, and adds a specialist the plan forgot. A new discipline is a new file and one registry entry.
 
-The model role maps to `model_configurations.role`. An unset or failing role uses `default`. The Settings page sets only `default` for now.
+The model role maps to `model_configurations.role`. An unset or failing role uses `default`. Settings can set both.
 
 ## Dagsmith Core
 
@@ -25,7 +25,7 @@ Rules: agents exchange Pydantic artifacts, never free text. An artifact is never
 
 `proposed` → `generated` → `static_checked` → `compiled` → `simulated` → `bench_tested` → `physically_tested` → `independently_verified`
 
-States in use now: `proposed`, `sources_checked`, `partly_confirmed`, `static_checked`, `compiled`, `logic_tested`, `audited_on_paper`, `problems_found`. Code sets the state after its own check. Text from a model can never move an artifact forward.
+States in use now: `proposed`, `sources_checked`, `partly_confirmed`, `static_checked`, `compiled`, `logic_tested`, `logic_simulated`, `simulated`, `calculated`, `traced_on_paper`, `assembled`, `diagnosed`, `audited_on_paper`, `problems_found`. Code sets the state after its own check. Text from a model can never move an artifact forward.
 
 ## Specialists that work today
 
@@ -36,6 +36,12 @@ States in use now: `proposed`, `sources_checked`, `partly_confirmed`, `static_ch
 | Embedded Engineer (`firmware.py`) | Watering limits, inside hard bounds | Pins from the approved circuit, tested firmware base, real compile |
 | Test Engineer (`quality.py`) | Nothing | Runs Dagsmith's own logic tests; refuses changed code |
 | Independent Auditor (`quality.py`) | An opinion per requirement | Its own rechecks of wiring, pins, sums and file hashes |
+| Invention Architect, Systems Engineer (`architects.py`) | Concepts and scores, links between requirements and design | Weighted sums, power budget, which links really exist |
+| Software Engineer (`software.py`) | Nothing it runs | A tested PC program that logs readings |
+| Simulation Engineer (`simulation.py`, `eda.py`) | Nothing | Runs the real pump logic against invented soil, writes ngspice and KiCad files |
+| Documentation Engineer (`documentation.py`) | Short texts | Facts, numbers and warnings taken from the results |
+| Eight calculators (`disciplines.py`, `calculators.py`) | Which fixed formula fits, and which numbers in your text are its inputs | The formula, the units, and whether a number really is in your text |
+| Procurement, Debugging (`troubleshooting.py`) | An opinion, labelled | Quantities and spares, causes found by rule in a serial log |
 
 ## All specialists
 

@@ -98,6 +98,7 @@ def build(artifacts: dict) -> list[dict]:
             s("Gaps found by the Systems Engineer", "SystemsReport", lambda x: x["gaps"]),
             s("Audit", "AuditReport", lambda a: [a["conclusion"], *checks(a)]),
             s("Requirements, in the AI auditor's opinion", "AuditReport", lambda a: [f"{r['id']}: {r['verdict'].replace('_', ' ')}. {r['reason']}" for r in a["requirements"]]),
+            s("Calculations that failed or are missing", "AuditReport", lambda a: a.get("calculations_failed", [])),
             s("Concerns, in the AI auditor's opinion", "AuditReport", lambda a: a["concerns"]),
             s("Tests on the real thing", "TestReport", bench),
             missing,

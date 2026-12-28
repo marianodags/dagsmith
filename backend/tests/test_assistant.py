@@ -21,7 +21,7 @@ def lab(client, dbs, monkeypatch):
     app.include_router(assistant.router)
     seen, script, started = [], [], []
 
-    def complete(_, role, messages, system="", max_tokens=0, task_id=None):
+    def complete(_, role, messages, system="", max_tokens=0, task_id=None, patience=None):
         seen.append({"role": role, "text": messages[-1]["content"], "system": system})
         item = script.pop(0)
         item = item() if callable(item) else item

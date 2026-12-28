@@ -62,10 +62,14 @@ def test_backup_over_the_api(client):
 
 @pytest.mark.skipif(os.name != "nt", reason="junctions are a Windows thing")
 def test_a_junction_is_not_followed(client, tmp_path):
-    folder = Path(client.post("/api/projects", json={"name": "Linked"}).json()["folder"])
+    made = client.post("/api/projects", json={"name": "Linked"}).json()
+    folder, pid = Path(made["folder"]), made["id"]
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "private.txt").write_text("x")
     subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "link"), str(outside)], check=True, capture_output=True)
     names = zipfile.ZipFile(backup.create()).namelist()
     assert any(n.endswith("project.json") for n in names) and not any("private" in n for n in names)
+    (folder / "documentation").rename(folder / "old")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "documentation"), str(outside)], check=True, capture_output=True)
+    assert client.get(f"/api/projects/{pid}/files").json() == []  # the screen does not follow one either

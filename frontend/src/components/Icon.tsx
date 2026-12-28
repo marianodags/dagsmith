@@ -1,0 +1,25 @@
+/** Small line icons, drawn here so no icon library is needed. They are decoration: the text next to them says the same. */
+const PATHS = {
+  command: 'M3 12h4l2-6 4 12 2-6h6',
+  projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  assistant: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
+  agents: 'M12 3v4M6 12v-2h12v2M12 7v3M4 12h4v4H4zM10 12h4v4h-4zM16 12h4v4h-4zM6 16v4M12 16v4M18 16v4',
+  workspace: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+  knowledge: 'M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z',
+  safety: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4',
+  settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  close: 'M6 6l12 12M18 6L6 18',
+  left: 'M14 6l-6 6 6 6',
+  right: 'M10 6l6 6-6 6',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
+  speaker: 'M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6',
+  stop: 'M6 6h12v12H6z',
+} as const
+export type IconName = keyof typeof PATHS
+
+export const Icon = ({ name, className = 'size-4' }: { name: IconName; className?: string }) => (
+  <svg aria-hidden viewBox="0 0 24 24" className={`shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[name]} /></svg>
+)

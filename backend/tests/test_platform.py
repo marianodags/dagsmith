@@ -129,3 +129,28 @@ def test_a_normal_remote_is_fine(client):
     with (folder / ".git/config").open("a") as f:
         f.write('[remote "origin"]\n\turl = https://example.com/x.git\n[branch "main"]\n\tremote = origin\n')
     assert projects._odd_setting(folder) == ""
+
+
+def test_only_text_files_of_the_project_can_be_read(client, tmp_path):
+    p = client.post("/api/projects", json={"name": "Files"}).json()
+    folder = Path(p["folder"])
+    (folder / "firmware/src").mkdir()
+    (folder / "firmware/src/main.cpp").write_text("int main() {}")
+    (folder / "firmware/.pio").mkdir()
+    (folder / "firmware/.pio/x.txt").write_text("hidden")
+    (folder / "firmware/tool.exe").write_bytes(b"x")
+    url = f"/api/projects/{p['id']}"
+    assert [f["path"] for f in client.get(f"{url}/files").json()] == ["firmware/src/main.cpp"]
+    assert client.get(f"{url}/file", params={"path": "firmware/src/main.cpp"}).json()["text"] == "int main() {}"
+    for bad in ("../../data/api_token", "firmware/.pio/x.txt", "project.json", "firmware/tool.exe", "C:/Windows/win.ini", ".git/config"):
+        assert client.get(f"{url}/file", params={"path": bad}).status_code == 404, bad
+
+
+def test_work_lists_tasks_and_waiting_decisions_without_content(client, dbs):
+    pid = client.post("/api/projects", json={"name": "Busy"}).json()["id"]
+    dbs.add(db.EngineeringTask(id="t", project_id=pid, round=1, position=0, key="T1", agent="electronics_engineer", title="Draw", status="succeeded"))
+    dbs.flush()
+    dbs.add(db.Artifact(project_id=pid, task_id="t", type="CircuitDesign", version=1, author="electronics_engineer", model="m", state="static_checked", content={"big": 1}))
+    dbs.commit()
+    (one,) = client.get("/api/work").json()
+    assert one["name"] == "Busy" and one["tasks"][0]["started_at"] is None and one["results"][0]["needs_decision"] and "content" not in one["results"][0]

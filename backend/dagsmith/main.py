@@ -167,6 +167,8 @@ def patch_project(p: FoundProject, body: ProjectPatch, db: DB) -> ProjectOut:
     if not projects.workspace(p).is_dir():
         raise HTTPException(409, "The project folder is missing. Restore it, then try again")
     changes = body.model_dump(exclude_none=True)
+    if changes.get("status") == ProjectStatus.ARCHIVED and any(t.status in core.ACTIVE for t in core.latest_round(db, p.id)):
+        raise HTTPException(409, "Dagsmith is working on this project. Stop it before you archive it")
     for field, value in changes.items():
         setattr(p, field, value)
     db.flush()
@@ -198,6 +200,8 @@ class TaskOut(BaseModel):
     attempts: int
     note: str
     needs: list[str]
+    started_at: str | None
+    finished_at: str | None
 
 
 class DecisionOut(BaseModel):
@@ -225,14 +229,75 @@ def agents() -> list[AgentOut]:
     return [AgentOut(id=a.id, name=a.name, discipline=a.discipline, role=a.role, ready=a.run is not None, phase=a.phase) for a in core.AGENTS.values()]
 
 
-@api.get("/projects/{project_id}/tasks")
-def tasks(p: FoundProject, db: DB) -> list[TaskOut]:
-    rows = core.latest_round(db, p.id)
+def task_list(db: Session, project_id: str) -> list[TaskOut]:
+    rows = core.latest_round(db, project_id)
     keys = {t.id: t.key for t in rows}
     needs: dict[str, list[str]] = {}
     for d in db.scalars(select(TaskDependency).where(TaskDependency.task_id.in_(keys))):
         needs.setdefault(d.task_id, []).append(keys[d.needs_id])
-    return [TaskOut(needs=needs.get(t.id, []), **{f: getattr(t, f) for f in TaskOut.model_fields if f != "needs"}) for t in rows]
+    times = ("started_at", "finished_at")
+    return [TaskOut(needs=needs.get(t.id, []), **{f: (v := getattr(t, f)) and iso(v) for f in times},
+                    **{f: getattr(t, f) for f in TaskOut.model_fields if f not in ("needs", *times)}) for t in rows]
+
+
+@api.get("/projects/{project_id}/tasks")
+def tasks(p: FoundProject, db: DB) -> list[TaskOut]:
+    return task_list(db, p.id)
+
+
+class ResultOut(BaseModel):
+    """An artifact without its content, small enough to ask for often."""
+    id: str
+    task_id: str
+    type: str
+    version: int
+    author: str
+    state: str
+    created_at: str
+    needs_decision: bool
+
+
+class WorkOut(BaseModel):
+    id: str
+    name: str
+    status: ProjectStatus
+    updated_at: str
+    tasks: list[TaskOut]
+    results: list[ResultOut]
+
+
+@api.get("/work")
+def work(db: DB) -> list[WorkOut]:
+    """The latest plan of every active project: its tasks and results. One request instead of two per project."""
+    out = []
+    for p in db.scalars(select(Project).where(Project.status != ProjectStatus.ARCHIVED).order_by(Project.updated_at.desc())):
+        rows = task_list(db, p.id)
+        gates = {t.id for t in rows if core.AGENTS[t.agent].gate}
+        made = db.execute(select(Artifact.id, Artifact.task_id, Artifact.type, Artifact.version, Artifact.author, Artifact.state, Artifact.created_at, Decision.artifact_id)
+                          .outerjoin(Decision, Decision.artifact_id == Artifact.id).where(Artifact.task_id.in_([t.id for t in rows])).order_by(Artifact.created_at.desc()))
+        out.append(WorkOut(id=p.id, name=p.name, status=p.status, updated_at=iso(p.updated_at), tasks=rows, results=[
+            ResultOut(id=i, task_id=t, type=kind, version=v, author=a, state=s, created_at=iso(at), needs_decision=t in gates and decided is None)
+            for i, t, kind, v, a, s, at, decided in made]))
+    return out
+
+
+class FileOut(BaseModel):
+    path: str
+    bytes: int
+
+
+@api.get("/projects/{project_id}/files")
+def project_files(p: FoundProject) -> list[FileOut]:
+    """Text files in the project folder that can be shown."""
+    return [FileOut(path=name, bytes=f.stat().st_size) for name, f in projects.readable(p).items()]
+
+
+@api.get("/projects/{project_id}/file")
+def project_file(p: FoundProject, path: str) -> dict[str, str]:
+    # The name is looked up in the list Dagsmith made itself, never turned into a path.
+    if not (f := projects.readable(p).get(path)):
+        raise HTTPException(404, "File not found")
+    return {"path": path, "text": f.read_text("utf-8", "replace")}
 
 
 @api.get("/projects/{project_id}/artifacts")

@@ -1,13 +1,18 @@
-"""Speech to text on this computer only. Audio stays in memory for one request and is never written, logged or sent anywhere."""
+"""Speech on this computer only. A recording stays in memory for one request and is never written, logged or sent anywhere.
+
+Answers are read aloud by your own KokoroTTS server. Text goes to this computer's address only, and there is no other voice to fall back to.
+"""
 import io
 import logging
+import os
 import sys
 import threading
 import wave
 from importlib.util import find_spec
 
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import config
@@ -18,6 +23,8 @@ RATE = 16_000
 MAX_BYTES = MAX_SECONDS * RATE * 2 + 4096  # room for the header
 # Without tokenizer.json faster-whisper would fetch one from the internet.
 MODEL_FILES = ("model.bin", "config.json", "tokenizer.json")
+KOKORO = f"http://127.0.0.1:{int(os.environ.get('DAGSMITH_KOKORO_PORT', 7860))}"
+SPEAKER = os.environ.get("DAGSMITH_KOKORO_VOICE", "am_liam")
 
 router = APIRouter()
 _lock = threading.Lock()  # one transcription at a time: it uses the whole CPU
@@ -31,10 +38,12 @@ class VoiceStatus(BaseModel):
     folder: str
     help: str
     max_seconds: int = MAX_SECONDS
+    speaks: bool  # KokoroTTS answers
+    speaker: str = SPEAKER
 
 
-@router.get("/voice/status")
-def status() -> VoiceStatus:
+def _hearing() -> dict:
+    """If speech can become text here. Reading aloud is another program, so this never waits for it."""
     folder = config.DATA / "voice-model"
     engine = find_spec("faster_whisper") is not None
     missing = [f for f in MODEL_FILES if not (folder / f).is_file()]
@@ -43,7 +52,16 @@ def status() -> VoiceStatus:
         steps.append(f'Install the speech program: "{sys.executable}" -m pip install faster-whisper')
     if missing:
         steps.append(f"Put a faster-whisper model, for example Systran/faster-whisper-small from huggingface.co, in {folder}. Missing: {', '.join(missing)}")
-    return VoiceStatus(ready=not steps, engine=engine, model=not missing, folder=str(folder), help=". ".join([*steps, "Then restart Dagsmith"]) if steps else "")
+    return {"ready": not steps, "engine": engine, "model": not missing, "folder": str(folder), "help": ". ".join([*steps, "Then restart Dagsmith"]) if steps else ""}
+
+
+@router.get("/voice/status")
+def status() -> VoiceStatus:
+    try:
+        speaks = httpx.get(f"{KOKORO}/health", timeout=2, trust_env=False).is_success
+    except httpx.HTTPError:
+        speaks = False
+    return VoiceStatus(speaks=speaks, **_hearing())
 
 
 class Transcript(BaseModel):
@@ -82,8 +100,8 @@ def _transcribe(body: bytes, seconds: float) -> Transcript:
 @router.post("/voice/transcribe")
 async def transcribe(request: Request) -> Transcript:
     """The body is the WAV itself. The text goes back to you to read and correct, nothing is carried out here."""
-    if not (state := await run_in_threadpool(status)).ready:
-        raise HTTPException(409, state.help)
+    if not (state := _hearing())["ready"]:
+        raise HTTPException(409, state["help"])
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
@@ -95,3 +113,22 @@ async def transcribe(request: Request) -> Transcript:
     except Exception as e:
         log.exception("Transcription failed")
         raise HTTPException(500, f"The speech program failed with {type(e).__name__}. The Dagsmith window has the details") from e
+
+
+class SpeakIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/voice/speak")
+def speak(body: SpeakIn) -> Response:
+    """Reads one answer aloud. It returns sound and carries out nothing."""
+    try:
+        r = httpx.post(f"{KOKORO}/v1/audio/speech", json={"model": "kokoro", "input": body.text, "voice": SPEAKER, "response_format": "mp3"}, timeout=httpx.Timeout(120, connect=3),
+                       trust_env=False)  # a system proxy must not see the text
+    except httpx.TimeoutException as e:
+        raise HTTPException(504, "KokoroTTS took too long to read this") from e
+    except httpx.HTTPError as e:
+        raise HTTPException(409, f"KokoroTTS is not running at {KOKORO}. Start its Docker container, then try again") from e
+    if not r.is_success or not r.headers.get("content-type", "").startswith("audio/"):
+        raise HTTPException(502, f"KokoroTTS could not read this. It answered {r.status_code}")
+    return Response(r.content, media_type="audio/mpeg")

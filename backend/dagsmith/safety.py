@@ -4,6 +4,7 @@ Rules live here, not in prompts: a model can ask for a tool, never for a command
 """
 import os
 import re
+import stat
 import subprocess
 import threading
 from enum import StrEnum
@@ -49,6 +50,12 @@ class ToolResult(BaseModel):
     @property
     def ok(self) -> bool:
         return self.exit_code == 0 and not self.timed_out
+
+
+def is_link(path: str) -> bool:
+    """Also true for a Windows junction. Cloud placeholders are reparse points too, but they are your real files."""
+    info = os.lstat(path)
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
 
 
 def redact(text: str) -> str:

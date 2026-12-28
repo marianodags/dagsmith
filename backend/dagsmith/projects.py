@@ -1,5 +1,6 @@
 """Project records and their isolated, versioned folders."""
 import json
+import os
 import re
 import shutil
 import threading
@@ -10,11 +11,12 @@ from sqlalchemy.orm import Session
 
 from . import config
 from .db import Project, new_id
-from .safety import SafetyClass, ToolResult, audit, run_tool
+from .safety import SafetyClass, ToolResult, audit, is_link, run_tool
 
 FOLDERS = ["requirements", "research", "architecture", "electronics", "mechanical", "firmware", "software",
            "simulation", "tests", "documentation", "logs", "exports"]
 
+TEXT = {".md", ".txt", ".csv", ".json", ".log", ".h", ".c", ".cpp", ".py", ".ini", ".cir", ".net", ".kicad_sch"}
 SECTIONS = {"", "core", "user", "remote", "branch"}
 CORE_KEYS = {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase", "precomposeunicode"}
 
@@ -23,6 +25,23 @@ _saving = threading.Lock()  # one Git commit at a time
 
 def workspace(project: Project) -> Path:
     return config.PROJECTS / project.slug
+
+
+def readable(project: Project) -> dict[str, Path]:
+    """Name -> file, for small text files in the project's own folders. Hidden folders and links are left out."""
+    folder, found = workspace(project), {}
+    for sub in FOLDERS:
+        if is_link(str(folder / sub)):
+            continue
+        for root, dirs, names in os.walk(folder / sub, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not is_link(os.path.join(root, d)))
+            for name in sorted(names):
+                file = Path(root) / name
+                if file.suffix.lower() in TEXT and not is_link(str(file)) and file.stat().st_size <= 1_000_000:
+                    found[file.relative_to(folder).as_posix()] = file
+                if len(found) >= 500:
+                    return found
+    return found
 
 
 def _odd_setting(folder: Path) -> str:

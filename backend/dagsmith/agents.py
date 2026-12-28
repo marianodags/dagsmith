@@ -15,7 +15,7 @@ from .circuit import design
 from .disciplines import calculate
 from .documentation import write_documents
 from .firmware import write_firmware
-from .quality import review, run_tests
+from .quality import CALCULATORS, review, run_tests
 from .research import research
 from .simulation import run as simulate
 from .software import write_software
@@ -39,7 +39,8 @@ SPECIALISTS = [
     Agent("test_engineer", "Test and Validation Engineer", "Testing", "Runs the firmware logic tests and writes the bench test list", 3,
           "TestReport", "tests/test_report.json", run_tests, inputs=("FirmwarePackage",)),
     Agent("independent_auditor", "Independent Auditor", "Quality", "Rechecks the other agents' work and judges every requirement", 3,
-          "AuditReport", "documentation/audit_report.json", review, uses=("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SimulationReport", "SoftwarePackage")),
+          "AuditReport", "documentation/audit_report.json", review,
+          uses=("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SimulationReport", "SoftwarePackage", *(f"{d}Calculation" for d in CALCULATORS))),
     Agent("documentation_engineer", "Documentation Engineer", "Documentation", "Writes the manual, assembly guide, safety sheet and project report from the results", 3,
           "DocumentSet", "documentation/documents.json", write_documents,
           uses=("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SimulationReport", "SoftwarePackage", "SystemsReport", "ConceptReport", "AuditReport")),

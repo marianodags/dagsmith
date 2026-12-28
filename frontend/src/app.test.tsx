@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { call, takeToken } from './api'
+import { call, takeToken, useLoad } from './api'
 import { App } from './App'
 
 const project = { id: 'p1', name: 'Arm', description: 'Follow my hand', status: 'IDEA', disciplines: [], folder: 'C:/x', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }
 const answers: Record<string, unknown> = {
+  '/api/work': [], '/api/hardware/approvals': { checklist: {}, approvals: [] },
   '/api/overview': { projects: {}, system: { os: 'Windows', python: '3', disk_free_gb: 9 }, default_model: null, ai_usage: { calls: 0, tokens_in: 0, tokens_out: 0, cost_usd: null, calls_without_price: 0 } },
   '/api/projects': [project], '/api/projects/p1': project, '/api/projects/p1/tasks': [], '/api/projects/p1/artifacts': [],
   '/api/agents': [{ id: 'planner', name: 'Engineering Planner', discipline: 'Core', role: 'Plans', ready: true, phase: 2 }, { id: 'embedded_engineer', name: 'Embedded Engineer', discipline: 'Embedded', role: 'Firmware', ready: false, phase: 3 }], '/api/events?limit=8': [], '/api/events?project_id=p1': [], '/api/settings': { operator_name: '' },
@@ -12,8 +13,9 @@ const answers: Record<string, unknown> = {
   '/api/backups': { folder: 'C:/b', files: [] }, '/api/models': [], '/api/providers/o/models': ['qwen'],
   '/api/capabilities': [{ id: 'kicad', name: 'KiCad CLI', area: 'Electronics', purpose: 'PCB', status: 'missing', version: '', path: '', help: 'winget install KiCad.KiCad' }],
 }
-const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
-  init?.method === 'POST' && url === '/api/projects' ? Response.json(project, { status: 201 }) : Response.json(answers[url] ?? { detail: 'Not found' }, { status: url in answers ? 200 : 404 }))
+const answer = async (url: string, init?: RequestInit) =>
+  init?.method === 'POST' && url === '/api/projects' ? Response.json(project, { status: 201 }) : Response.json(answers[url] ?? { detail: 'Not found' }, { status: url in answers ? 200 : 404 })
+const fetchMock = vi.fn(answer)
 
 beforeEach(() => { vi.stubGlobal('fetch', fetchMock); fetchMock.mockClear(); localStorage.clear(); location.hash = '' })
 afterEach(cleanup)
@@ -34,7 +36,7 @@ test('server errors reach the user in plain words', async () => {
 
 test('creating a project sends the form and opens the project', async () => {
   render(<App />)
-  expect(await screen.findByText('Choose a model')).toBeTruthy()
+  expect((await screen.findAllByText('Choose a model')).length).toBeGreaterThan(0)
   fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Arm' } })
   fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
   expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy()
@@ -105,4 +107,24 @@ test('a circuit asks for your decision and sends it', async () => {
   expect(await screen.findByText(/You approved this/)).toBeTruthy()
   const post = fetchMock.mock.calls.find(([u, i]) => u === '/api/artifacts/a1/decision' && i?.method === 'POST')
   expect(JSON.parse(post![1]!.body as string)).toEqual({ approve: true, reason: 'Fine' })
+})
+
+test('a late answer for an old address never shows under the new one', async () => {
+  const late: Record<string, (r: Response) => void> = {}
+  fetchMock.mockImplementation((url: string) => new Promise((done) => { late[url] = done }))
+  const { result, rerender } = renderHook(({ path }) => useLoad<string>(path), { initialProps: { path: '/a' } })
+  rerender({ path: '/b' })
+  await act(async () => late['/api/b'](Response.json('b')))
+  await act(async () => late['/api/a'](Response.json('a')))
+  expect(result.current.data).toBe('b')
+  rerender({ path: '/c' })
+  expect(result.current.data).toBeUndefined()
+  fetchMock.mockImplementation(answer)
+})
+
+test('a broken address opens the command center, and the title names the page', async () => {
+  location.hash = '#/%'
+  render(<App />)
+  expect(await screen.findByRole('heading', { name: 'Command center' })).toBeTruthy()
+  expect(document.title).toBe('Command center - Dagsmith')
 })

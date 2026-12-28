@@ -1,12 +1,17 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { Talk, toWav } from './Talk'
+import { Prose } from '../components/Prose'
+import { toWav } from '../components/voice'
+import { Talk } from './Talk'
 
 const said = (id: number, text: string, more = {}) => ({ id, at: '2026-01-01T00:00:00Z', who: 'dagsmith', spoken: false, text, source: 'fixed rules, no AI model', link: '', proposal: null, ...more })
-let status = { ready: true, help: '', max_seconds: 60 }
+const allReady = { ready: true, help: '', max_seconds: 60, speaks: true, speaker: 'am_liam' }
+let status = allReady
 let thread: unknown[] = []
 let heard = 'plan the watter'
-const fetchMock = vi.fn(async (url: string, init?: RequestInit) => Response.json(
+const sound = async () => new Response('mp3', { headers: { 'Content-Type': 'audio/mpeg' } })
+let speak: () => Promise<Response> = sound
+const fetchMock = vi.fn(async (url: string, init?: RequestInit) => url === '/api/voice/speak' ? speak() : Response.json(
   url === '/api/voice/status' ? status : url === '/api/voice/transcribe' ? { text: heard }
     : init?.method === 'POST' ? { conversation_id: 'c1', reply: thread.at(-1) } : url.endsWith('/messages') ? thread
       : url === '/api/projects' ? [{ id: 'p1', name: 'Waterer' }] : []))
@@ -24,20 +29,19 @@ class Offline {
   constructor(_: number, __: number, readonly rate: number) {}
   decodeAudioData = async () => ({ length: this.rate, numberOfChannels: 2, getChannelData: (c: number) => new Float32Array(this.rate).fill(c ? 0 : 1) })
 }
-const local = { name: 'David', lang: 'en-US', localService: true }
-const remote = { name: 'Cloud', lang: 'en-US', localService: false }
-let voices = [remote, local]
-const synth = { getVoices: () => voices, addEventListener: vi.fn(), removeEventListener: vi.fn(), speak: vi.fn(), cancel: vi.fn() }
+const play = vi.fn(async () => {}), pause = vi.fn()
+class Sound { src = ''; onended?: () => void; play = play; pause = pause }
 
 beforeEach(() => {
-  status = { ready: true, help: '', max_seconds: 60 }; thread = [said(1, 'All good.')]; heard = 'plan the watter'; voices = [remote, local]
+  status = allReady; speak = sound; thread = [said(1, 'All good.')]; heard = 'plan the watter'
   vi.clearAllMocks()
   HTMLElement.prototype.setPointerCapture = vi.fn() // jsdom knows no active pointer
   vi.stubGlobal('fetch', fetchMock)
   vi.stubGlobal('MediaRecorder', Recorder)
   vi.stubGlobal('OfflineAudioContext', Offline)
-  vi.stubGlobal('speechSynthesis', synth)
-  vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(readonly text: string) {} })
+  vi.stubGlobal('Audio', Sound)
+  URL.createObjectURL = vi.fn(() => 'blob:answer')
+  URL.revokeObjectURL = vi.fn()
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia }, configurable: true })
 })
 afterEach(cleanup)
@@ -94,7 +98,7 @@ test('letting go before the microphone is ready records nothing', async () => {
 })
 
 test('talk is off with the reason when speech to text is not ready, typing still works', async () => {
-  status = { ready: false, help: 'pip install faster-whisper', max_seconds: 60 }
+  status = { ...allReady, ready: false, help: 'pip install faster-whisper' }
   render(<Talk />)
   expect(await screen.findByText(/pip install faster-whisper/)).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Hold to talk' }) as HTMLButtonElement).disabled).toBe(true)
@@ -115,32 +119,85 @@ test('a refused microphone and silence are explained', async () => {
   expect(await screen.findByText(/No speech was heard/)).toBeTruthy()
 })
 
-test('answers are read with a local voice only, and talk or stop cancels it', async () => {
+const send = (text: string) => { fireEvent.change(box(), { target: { value: text } }); fireEvent.click(screen.getByRole('button', { name: 'Send' })) }
+
+test('answers are read by KokoroTTS, and talk or stop ends the sound', async () => {
   render(<Talk />)
   const b = await talkButton()
   fireEvent.click(screen.getByLabelText('Read answers aloud'))
-  fireEvent.change(box(), { target: { value: 'status' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  await vi.waitFor(() => expect(synth.speak).toHaveBeenCalledTimes(1))
-  expect(synth.speak.mock.calls[0][0]).toMatchObject({ text: 'All good.', voice: local })
-  expect(await screen.findByRole('button', { name: 'Stop speaking' })).toBeTruthy()
+  send('status')
+  expect(await screen.findByText('Speaking')).toBeTruthy()
+  expect(JSON.parse(posts('/api/voice/speak')[0] as string)).toEqual({ text: 'All good.' })
   await vi.waitFor(() => expect(b.disabled).toBe(false))
-  synth.cancel.mockClear()
   await act(async () => { fireEvent.pointerDown(b, { button: 0 }) })
-  expect(synth.cancel).toHaveBeenCalled()
+  expect(pause).toHaveBeenCalled()
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:answer')
   expect(screen.queryByRole('button', { name: 'Stop speaking' })).toBeNull()
   await act(async () => { fireEvent.pointerUp(b) })
-  synth.cancel.mockClear()
+  pause.mockClear()
+  fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }))
+  await screen.findByText('Speaking')
   fireEvent.click(screen.getByRole('button', { name: 'Stop work' }))
-  expect(synth.cancel).toHaveBeenCalled()
+  expect(pause).toHaveBeenCalled()
   await vi.waitFor(() => expect(JSON.parse(posts('/api/assistant').at(-1) as string).text).toBe('stop'))
 })
 
-test('without a local voice nothing is read aloud', async () => {
-  voices = [remote]
+test('a sound that arrives after Stop speaking or after leaving is not played', async () => {
+  let arrive = (_: Response) => {}
+  speak = () => new Promise((done) => { arrive = done })
+  const page = render(<Talk />)
+  await talkButton()
+  send('status')
+  const read = await screen.findByRole('button', { name: 'Read aloud' })
+  fireEvent.click(read)
+  expect(screen.getByText('Preparing voice')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Stop speaking' }))
+  await act(async () => arrive(await sound()))
+  fireEvent.click(read)
+  page.unmount()
+  await act(async () => arrive(await sound()))
+  expect(posts('/api/voice/speak')).toHaveLength(2)
+  expect(play).not.toHaveBeenCalled()
+})
+
+test('when KokoroTTS is not running the page says so and reads nothing by itself', async () => {
+  status = { ...allReady, speaks: false }
+  speak = async () => Response.json({ detail: 'KokoroTTS is not running at http://127.0.0.1:7860' }, { status: 409 })
   render(<Talk />)
-  expect(await screen.findByText(/needs a voice installed on this computer/)).toBeTruthy()
+  expect(await screen.findByText('KokoroTTS is not running')).toBeTruthy()
   expect((screen.getByLabelText('Read answers aloud') as HTMLInputElement).disabled).toBe(true)
+  send('status')
+  fireEvent.click(await screen.findByRole('button', { name: 'Read aloud' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('not running at http://127.0.0.1:7860')
+  expect(posts('/api/voice/speak')).toHaveLength(1)
+})
+
+test('Enter sends, but not with Shift or while an input method is composing. Ask again only fills the box', async () => {
+  thread = [said(1, 'plan it', { who: 'you', source: '' }), said(2, 'All good.')]
+  render(<Talk />)
+  await talkButton()
+  fireEvent.click(screen.getByRole('button', { name: 'What waits for my decision?' }))
+  expect(box().value).toBe('What waits for my decision?')
+  fireEvent.keyDown(box(), { key: 'Enter', shiftKey: true })
+  fireEvent.keyDown(box(), { key: 'Enter', isComposing: true })
+  expect(posts('/api/assistant')).toEqual([])
+  fireEvent.keyDown(box(), { key: 'Enter' })
+  const again = await screen.findByRole('button', { name: 'Ask again' }) as HTMLButtonElement
+  await vi.waitFor(() => expect(again.disabled).toBe(false))
+  fireEvent.click(again)
+  expect(box().value).toBe('plan it')
+  expect(posts('/api/assistant')).toHaveLength(1)
+})
+
+test('Prose shows small Markdown, keeps plain text and never makes HTML or unsafe links', () => {
+  const { container } = render(<Prose text={'# Result\nLine one\nLine two, 2**3 and __init__\n\n3. first\n7. **bold** `x`\n\n```cpp\nint a;\n```\n<img src=x onerror=alert(1)> [safe](https://evil.example/a) [bad](javascript:alert(1)) https://exämple.com'} />)
+  expect(container.querySelector('p')?.textContent).toBe('Result')
+  expect(screen.getByText(/Line one/).textContent).toBe('Line one\nLine two, 2**3 and __init__')
+  expect([...container.querySelectorAll('li')].map((x) => [x.value, x.textContent])).toEqual([[3, 'first'], [7, 'bold x']])
+  expect([container.querySelector('pre')?.textContent, screen.getByText('cpp') && 'cpp']).toEqual(['int a;', 'cpp'])
+  expect(container.querySelector('img')).toBeNull()
+  expect([...container.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent])).toEqual([['https://evil.example/a', 'https://evil.example/a']])
+  expect(container.textContent).toContain('[bad](javascript:alert(1)) https://exämple.com')
 })
 
 test('a proposal is confirmed by a click that sends only its number', async () => {

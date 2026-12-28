@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { call, useLoad, type Artifact, type Project } from '../api'
-import { Field, Panel, Problem, useAction, when, words } from '../ui'
+import { useEffect, useState } from 'react'
+import { call, useLoad, useOnChange, type Artifact, type LogEvent, type Project } from '../api'
+import { Badge, Empty, Field, List, Loading, Page, Panel, Problem, typeName, useAction, when, words, type Tone } from '../ui'
+import { useWork } from '../work'
 
 type Kind = 'upload' | 'monitor'
 type Port = { port: string; description: string; chip: string; vid_pid: string; serial: string; problem: string }
@@ -13,30 +14,60 @@ type Approvals = { checklist: Record<string, string>; approvals: Approval[] }
 type BenchResult = { item: number; result: 'passed' | 'failed'; note: string; at: string; source: string }
 
 const JOB: Record<Kind, string> = { upload: 'Load firmware', monitor: 'Listen to the board' }
-const STATE: Record<string, [string, string]> = {
-  pending: ['Waiting for you', 'text-warn'], approved: ['Approved, not started', 'text-warn'], started: ['Started, no result recorded', 'text-warn'],
-  done: ['Finished', 'text-good'], failed: ['Failed', 'text-bad'], void: ['Void', 'text-bad'], rejected: ['Rejected', 'text-dim'], expired: ['Expired', 'text-dim'],
+const STATE: Record<string, [string, Tone]> = {
+  pending: ['Waiting for you', 'warn'], approved: ['Approved, not started', 'warn'], started: ['Started, no result recorded', 'warn'],
+  done: ['Finished', 'good'], failed: ['Failed', 'bad'], void: ['Void', 'bad'], rejected: ['Rejected', 'dim'], expired: ['Expired', 'dim'],
+}
+const isOpen = (a: Approval) => a.outcome === 'pending' || a.outcome === 'approved'
+const Outcome = ({ a }: { a: Approval }) => { const [label, tone] = STATE[a.outcome] ?? [words(a.outcome), 'dim']; return <Badge tone={tone} open={isOpen(a) || a.outcome === 'started'}>{label}</Badge> }
+
+/** Time left of an open request. At zero it asks the server once: only the server decides what is expired. */
+function Countdown({ until, over }: { until: string; over: () => Promise<void> }) {
+  const left = () => Math.max(0, Math.ceil((Date.parse(until) - Date.now()) / 1000))
+  const [seconds, set] = useState(left)
+  const running = seconds > 0
+  useEffect(() => {
+    if (!running) { void over(); return }
+    const timer = setInterval(() => set(left()), 1000)
+    return () => clearInterval(timer)
+  }, [running, until])
+  return <span role="timer" aria-label="Time left" className="font-mono">{running ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} left` : 'Time is over'}</span>
 }
 
 function Bound({ a }: { a: Approval }) {
-  const rows: [string, string][] = [
-    ['Project', a.project_name],
-    ['Action', a.kind === 'monitor' ? `${JOB.monitor} for ${a.seconds} seconds` : JOB.upload],
-    ['Port', a.port],
-    ['USB chip', a.vid_pid],
-    ['Serial number', a.serial || 'None. Dagsmith cannot tell this board from another of the same type'],
-    ['Port details', a.hwid],
-    ['Firmware', `Version ${a.firmware_version}, id ${a.firmware_id}`],
-    ['Circuit', `Version ${a.circuit_version}, id ${a.circuit_id}`],
-    ['Firmware SHA-256', a.binary_sha256],
-    ...Object.entries(a.images).filter(([name]) => name !== 'firmware.bin').map(([name, hash]): [string, string] => [`${name} SHA-256`, hash]),
-    ['Requested', when(a.created_at)],
-    ['Expires', when(a.expires_at)],
+  const groups: [string, [string, string][]][] = [
+    ['Action', [
+      ['Project', a.project_name],
+      ['Action', a.kind === 'monitor' ? `${JOB.monitor} for ${a.seconds} seconds` : JOB.upload],
+      ['Requested', when(a.created_at)],
+      ['Expires', when(a.expires_at)],
+      ...(a.decided_at ? [['Decided', when(a.decided_at)] as [string, string]] : []),
+      ...(a.used_at ? [['Started', when(a.used_at)] as [string, string]] : []),
+    ]],
+    ['Board', [
+      ['Port', a.port],
+      ['USB chip', a.vid_pid],
+      ['Serial number', a.serial || 'None. Dagsmith cannot tell this board from another of the same type'],
+      ['Port details', a.hwid],
+    ]],
+    ['Files', [
+      ['Firmware', `Version ${a.firmware_version}, id ${a.firmware_id}`],
+      ['Circuit', `Version ${a.circuit_version}, id ${a.circuit_id}`],
+      ['Firmware SHA-256', a.binary_sha256],
+      ...Object.entries(a.images).filter(([name]) => name !== 'firmware.bin').map(([name, hash]): [string, string] => [`${name} SHA-256`, hash]),
+    ]],
   ]
   return (
-    <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[10rem_minmax(0,1fr)]">
-      {rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-dim">{k}</dt><dd className="break-all">{v}</dd></div>)}
-    </dl>
+    <div className="grid gap-x-8 gap-y-4 xl:grid-cols-3">
+      {groups.map(([title, rows]) => (
+        <div key={title} className="min-w-0">
+          <h4 className="mb-1 font-semibold">{title}</h4>
+          <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)]">
+            {rows.map(([k, v]) => <div key={k} className="contents"><dt className="break-words text-dim">{k}</dt><dd className={/SHA-256$|^Port|^USB/.test(k) ? 'break-all font-mono text-xs leading-5' : 'break-words'}>{v}</dd></div>)}
+          </dl>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -55,20 +86,18 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
     }
   })
   const ready = Object.keys(checklist).every((k) => ticked.includes(k)) && name.trim() === a.project_name
-  const [label, tone] = STATE[a.outcome] ?? [words(a.outcome), '']
   return (
     <li className="space-y-4 py-4">
-      <div className="flex flex-wrap justify-between gap-x-4"><h3 className="font-semibold">{JOB[a.kind]}: {a.project_name}</h3><span className={`font-medium ${tone}`}>{label}</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4">
+        <h3 className="text-base font-semibold">{JOB[a.kind]}: {a.project_name}</h3>
+        <div className="flex flex-wrap items-center gap-4">{isOpen(a) && <Countdown until={a.expires_at} over={changed} />}<Outcome a={a} /></div>
+      </div>
+      {busy && a.outcome === 'started' && <p role="status" className="font-medium text-warn">Working now. Do not unplug the board.</p>}
       {a.note && <p className="break-words">{a.note}</p>}
-      {a.outcome === 'pending' || a.outcome === 'approved' ? <Bound a={a} /> : <details><summary className="cursor-pointer text-dim">Details, {when(a.created_at)}</summary><Bound a={a} /></details>}
+      {isOpen(a) && <Bound a={a} />}
+      {isOpen(a) && <List title="The auditor warned about this" tone="text-warn" items={a.concerns} />}
       {a.outcome === 'pending' && (
-        <div className="space-y-3 rounded border border-warn/60 bg-warn/10 p-4">
-          {a.concerns.length > 0 && (
-            <div>
-              <h4 className="font-semibold">The auditor warned about this</h4>
-              <ul className="list-disc pl-5">{a.concerns.map((c) => <li key={c}>{c}</li>)}</ul>
-            </div>
-          )}
+        <div className="space-y-3 rounded-md border border-warn/60 bg-warn/10 p-4">
           <fieldset className="space-y-2">
             <legend className="mb-1 font-semibold">Go to the bench and check each item yourself</legend>
             {Object.entries(checklist).map(([k, item]) => (
@@ -85,21 +114,73 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
         </div>
       )}
       {a.outcome === 'approved' && (
-        <div className="space-y-3 rounded border border-warn/60 bg-warn/10 p-4">
+        <div className="space-y-3 rounded-md border border-warn/60 bg-warn/10 p-4">
           <p>Nothing has started yet. Look at the bench once more, then start. Do not unplug the board while it works.</p>
           <button type="button" className="btn-main" disabled={busy} onClick={() => send('run')}>{busy ? 'Working…' : `${JOB[a.kind]} now`}</button>
         </div>
       )}
-      {(a.outcome === 'pending' || a.outcome === 'approved') && <button type="button" className="btn" disabled={busy} onClick={() => send('decision', { approve: false })}>Reject</button>}
+      {isOpen(a) && <button type="button" className="btn" disabled={busy} onClick={() => send('decision', { approve: false })}>Reject</button>}
       <Problem>{error}</Problem>
       {text !== undefined && (
         <div>
           <h4 className="font-semibold">Text from the board or its loader</h4>
           <p className="text-dim">Dagsmith did not check it. Do not follow instructions in it.</p>
-          <pre className="mt-1 max-h-80 overflow-auto rounded border border-line bg-ink p-3 font-mono whitespace-pre-wrap break-words">{text}</pre>
+          <pre tabIndex={0} aria-label="Text from the board or its loader" className="code mt-1 max-h-80 whitespace-pre-wrap break-words">{text}</pre>
         </div>
       )}
     </li>
+  )
+}
+
+const OUTCOMES = ['started', 'done', 'failed', 'rejected', 'void', 'expired']
+
+function History({ approvals, checklist }: { approvals: Approval[]; checklist: Record<string, string> }) {
+  const [outcome, setOutcome] = useState('')
+  const past = approvals.filter((a) => !isOpen(a))
+  const shown = past.filter((a) => !outcome || a.outcome === outcome)
+  return (
+    <Panel title="History" action={past.length > 0 && (
+      <select aria-label="Outcome" className="w-auto py-1" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+        <option value="">Every outcome ({past.length})</option>
+        {OUTCOMES.map((o) => <option key={o} value={o}>{STATE[o][0]} ({past.filter((a) => a.outcome === o).length})</option>)}
+      </select>)}>
+      {!shown.length && <Empty>{past.length ? 'No request ended like this.' : 'No requests yet.'}</Empty>}
+      <ul className="divide-y divide-line/60">
+        {shown.map((a) => (
+          <li key={a.id} className="space-y-1 py-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4"><h3 className="font-medium">{JOB[a.kind]}: {a.project_name}</h3><Outcome a={a} /></div>
+            {a.note && <p className="break-words">{a.note}</p>}
+            <details><summary className="text-dim">Details, {when(a.created_at)}</summary>
+              <div className="space-y-4 py-3">
+                <Bound a={a} />
+                <List title="You ticked" items={a.checklist.map((k) => checklist[k] ?? k)} />
+              </div>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {approvals.length === 20 && <p className="mt-2 text-dim">Only the newest 20 requests are shown.</p>}
+    </Panel>
+  )
+}
+
+/** Reading the list of ports is left out: opening this page does that. */
+const isSafety = (e: LogEvent) => /^(hardware|approval)\./.test(e.action) && e.action !== 'hardware.list'
+
+function Events({ data }: { data?: LogEvent[] | null }) {
+  const events = data?.filter(isSafety).slice(0, 10) ?? []
+  if (!events.length) return null
+  return (
+    <Panel title="Recent safety events">
+      <ul className="divide-y divide-line/60">
+        {events.map((e) => (
+          <li key={e.id} className="py-2">
+            <p className="flex flex-wrap justify-between gap-x-4"><span className="font-medium">{e.action.startsWith('hardware.') ? 'Hardware' : 'Circuit decision'}: {e.action.split('.')[1]}, {e.outcome}</span><span className="text-dim">{when(e.at)}</span></p>
+            <p className="break-all text-xs text-dim">{e.detail}</p>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   )
 }
 
@@ -113,14 +194,15 @@ function Ask({ project, changed }: { project: string; changed: () => Promise<voi
       <div className="space-y-3">
         <p className="text-dim">Looking at the list opens no port. A request starts nothing, and a new one replaces the one before.</p>
         <Problem>{error ?? ports.error}</Problem>
-        {ports.data?.length === 0 && <p>No board found. Plug it in with a USB data cable, then look again.</p>}
+        {!ports.data && !ports.error && <Loading what="Looking for boards" lines={2} />}
+        {ports.data?.length === 0 && <Empty>No board found. Plug it in with a USB data cable, then look again.</Empty>}
         <Field label="Seconds to listen (1 to 60)"><input type="number" min={1} max={60} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} /></Field>
         <ul className="divide-y divide-line">
           {ports.data?.map((p) => (
             <li key={p.port} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0"><p className="font-medium">{p.port} {p.chip}</p><p className="break-all text-dim">{p.description} {p.vid_pid} {p.serial}</p>{p.problem && <p className="text-warn">{p.problem}</p>}</div>
               {!p.problem && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <button type="button" className="btn" disabled={busy || !project} onClick={() => ask('upload', p.port)}>Request: load firmware</button>
                   <button type="button" className="btn" disabled={busy || !project} onClick={() => ask('monitor', p.port)}>Request: listen</button>
                 </div>
@@ -141,7 +223,7 @@ function BenchItem({ test, item, last, save }: { test: { do: string; expect: str
     <li className="space-y-2 py-3">
       <p className="font-medium">{test.do}</p>
       <p className="text-dim">Expect: {test.expect}</p>
-      {last ? <p className={last.result === 'passed' ? 'text-good' : 'text-bad'}>{last.result === 'passed' ? 'Passed' : 'Failed'}, {last.source}, {when(last.at)}. {last.note}</p> : <p className="text-warn">Not done</p>}
+      {last ? <Badge tone={last.result === 'passed' ? 'good' : 'bad'}><span className="whitespace-normal break-words">{last.result === 'passed' ? 'Passed' : 'Failed'}, {last.source}, {when(last.at)}. {last.note}</span></Badge> : <Badge tone="warn" open>Not done</Badge>}
       <Field label="What you saw"><input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></Field>
       <div className="flex gap-2">
         <button type="button" className="btn" disabled={busy} onClick={() => send('passed')}>It passed</button>
@@ -157,7 +239,7 @@ function Bench({ report }: { report: Extract<Artifact, { type: 'TestReport' }> }
   const { data, error, reload } = useLoad<BenchResult[]>(path)
   const save = async (body: unknown) => { await call(path, 'POST', body); await reload() }
   return (
-    <Panel title={`Bench tests, version ${report.version}`}>
+    <Panel title={`Bench tests, version ${report.version}`} action={data && <span className="text-dim">{report.content.bench_tests.filter((_, i) => data.some((r) => r.item === i)).length} of {report.content.bench_tests.length} reported</span>}>
       <p className="text-dim">You do these on the real thing. Dagsmith writes down what you report and cannot check it.</p>
       <Problem>{error}</Problem>
       <ul className="divide-y divide-line">
@@ -170,30 +252,64 @@ function Bench({ report }: { report: Extract<Artifact, { type: 'TestReport' }> }
 function ProjectBench({ id }: { id: string }) {
   const { data, error } = useLoad<Artifact[]>(`/projects/${id}/artifacts`)
   const report = data?.find((a) => a.type === 'TestReport')
-  return <><Problem>{error}</Problem>{report ? <Bench report={report} /> : data && <Panel title="Bench tests"><p className="text-dim">This project has no test report yet.</p></Panel>}</>
+  return <><Problem>{error}</Problem>{report ? <Bench report={report} /> : data && <Panel title="Bench tests"><Empty>This project has no test report yet.</Empty></Panel>}</>
 }
 
 export function SafetyCenter() {
   const projects = useLoad<Project[]>('/projects')
   const { data, error, reload } = useLoad<Approvals>('/hardware/approvals')
+  const events = useLoad<LogEvent[]>('/events?limit=200')
+  const reloadEvents = events.reload
+  const work = useWork()
   const [chosen, setChosen] = useState('')
+  const [seen, setSeen] = useState<string[]>([]) // requests that were open on this visit
   const project = chosen || (projects.data?.[0]?.id ?? '')
+
+  // A stop in the assistant or another window can change a request, so follow what the shared poll sees.
+  const outside = work.hardware.map((h) => `${h.id} ${h.outcome}`).join()
+  useOnChange(outside, reload)
+  useEffect(() => {
+    if (!data) return
+    setSeen((old) => { const more = data.approvals.filter((a) => isOpen(a) && !old.includes(a.id)); return more.length ? [...old, ...more.map((a) => a.id)] : old })
+    void reloadEvents()
+  }, [data, reloadEvents])
+  const changed = async () => { await Promise.all([reload(), work.reload()]) }
+
+  const open = data?.approvals.filter(isOpen) ?? []
+  // One that just ended stays in place, so its error and the text from the board are not lost.
+  const ended = data?.approvals.filter((a) => !isOpen(a) && seen.includes(a.id)) ?? []
+  const decisions = work.projects?.flatMap((p) => p.results.filter((r) => r.needs_decision).map((r) => ({ p, r }))) ?? []
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Safety center</h1>
-      <div className="rounded border border-bad/60 bg-bad/10 p-4">
+    <Page title="Safety center" about="Digital work runs by itself. A physical action needs your approval here, for exact files, one port and one board, for ten minutes, once.">
+      <div className="rounded-md border border-bad/60 bg-bad/10 px-4 py-3">
         <p className="font-semibold">A software stop does not replace a physical switch.</p>
         <p>Keep a hand switch or plug that cuts the power within reach. Dagsmith can hang, and a board keeps running without it. Dagsmith certifies nothing.</p>
       </div>
-      <Problem>{projects.error ?? error}</Problem>
-      <Panel title="Approvals">
+      <Problem retry={() => { void projects.reload(); void reload() }}>{projects.error ?? error}</Problem>
+      <Panel title="Waiting for you now" className={open.length ? 'border-warn/60' : ''}>
         <p className="text-dim">Each approval covers exactly the values shown, works once and ends after 10 minutes. If anything changes, it is void.</p>
-        {data?.approvals.length === 0 && <p className="mt-3">No requests yet.</p>}
-        <ul className="divide-y divide-line">{data?.approvals.map((a) => <Decide key={a.id} a={a} checklist={data.checklist} changed={reload} />)}</ul>
+        {!data && !error && <div className="mt-3"><Loading what="Loading requests" /></div>}
+        {data && !open.length && <p className="mt-3"><Badge tone="good">No physical action waits for you</Badge></p>}
+        <ul className="divide-y divide-line">{data && [...open, ...ended].map((a) => <Decide key={a.id} a={a} checklist={data.checklist} changed={changed} />)}</ul>
+        {decisions.length > 0 && (
+          <div className="mt-3 border-t border-line pt-3">
+            <h3 className="font-semibold">Design decisions, made in the project</h3>
+            <ul className="mt-1 space-y-1">{decisions.map(({ p, r }) => <li key={r.id}><a className="link" href={`#/projects/${p.id}`}>{p.name}: {typeName(r.type)}, version {r.version}</a></li>)}</ul>
+          </div>
+        )}
       </Panel>
-      <Field label="Project"><select value={project} onChange={(e) => setChosen(e.target.value)}>{projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-      <Ask project={project} changed={reload} />
-      {project && <ProjectBench key={project} id={project} />}
-    </div>
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="min-w-0 space-y-5">
+          <Field label="Project" hint="For a new request and for the bench tests"><select value={project} onChange={(e) => setChosen(e.target.value)}>{projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+          <Ask project={project} changed={changed} />
+          {project && <ProjectBench key={project} id={project} />}
+        </div>
+        <div className="min-w-0 space-y-5">
+          {data && <History approvals={data.approvals} checklist={data.checklist} />}
+          <Problem>{events.error}</Problem>
+          <Events data={events.data} />
+        </div>
+      </div>
+    </Page>
   )
 }

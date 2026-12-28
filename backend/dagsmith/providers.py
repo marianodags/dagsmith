@@ -1,6 +1,8 @@
 """One interface for every AI provider. Agents name a role, never a vendor."""
 import os
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import httpx
@@ -14,7 +16,8 @@ from .safety import redact
 
 SERVICE = "dagsmith-engineering-lab"
 OLD_SERVICE = "jarvis-engineering-lab"  # the name before the rename; keys saved then still work
-LONGEST_WAIT_S = 120
+LONGEST_WAIT_S = 120  # once
+WAIT_BUDGET_S = 900  # for one question in all, whichever model answers it
 RETRYABLE = {408, 409, 429, 500, 502, 503, 504, 529}
 OFFICIAL_ENV = {ProviderKind.ANTHROPIC: "ANTHROPIC_API_KEY", ProviderKind.OPENAI: "OPENAI_API_KEY"}
 OFFICIAL_HOST = {ProviderKind.ANTHROPIC: "api.anthropic.com", ProviderKind.OPENAI: "api.openai.com"}
@@ -27,6 +30,22 @@ class ProviderError(Exception):
         self.wait_s = wait_s  # how long the provider itself asks to wait
 
 
+class Stopped(ProviderError):
+    """The task was stopped, so nothing more may be sent for it."""
+
+
+@dataclass
+class Patience:
+    """How long one question may still wait for rate limits, and whether anyone still wants the answer."""
+    alive: Callable[[], bool] = lambda: True
+    left: float = field(default_factory=lambda: WAIT_BUDGET_S)
+
+    def pause(self, seconds: float) -> None:
+        while seconds > 0 and self.alive():  # short steps, so a stop counts at once
+            time.sleep(min(seconds, 2))
+            seconds -= 2
+
+
 class Completion(BaseModel):
     text: str
     provider: str
@@ -37,13 +56,16 @@ class Completion(BaseModel):
     used_fallback: bool = False
 
 
+def on_this_computer(url: str) -> bool:
+    return urlsplit(url).hostname in {"127.0.0.1", "localhost", "::1"}
+
+
 def check_url(url: str) -> str:
     """Keys only travel over HTTPS, or over plain HTTP to this same computer."""
     parts = urlsplit(url)
-    local = parts.hostname in {"127.0.0.1", "localhost", "::1"}
     if not parts.hostname or parts.username or parts.query or parts.fragment or parts.scheme not in {"http", "https"}:
         raise ValueError("Enter a plain http(s) address without a login, query or fragment")
-    if parts.scheme == "http" and not local:
+    if parts.scheme == "http" and not on_this_computer(url):
         raise ValueError("Use https for any provider that is not on this computer")
     return url.rstrip("/")
 
@@ -93,16 +115,26 @@ def _asked_wait(r: httpx.Response) -> float:
         return 0.0
 
 
+def _reason(r: httpx.Response) -> str:
+    """The provider's own sentence, without the JSON around it."""
+    try:
+        text = r.json()["error"]["message"]
+    except (KeyError, TypeError, ValueError):
+        text = r.text
+    return str(text)[:300]
+
+
 def _request(provider: AIProvider, method: str, path: str, timeout: float, body: dict | None = None) -> dict:
     try:
-        r = httpx.request(method, provider.base_url + path, headers=_headers(provider), json=body, timeout=httpx.Timeout(timeout, connect=5))
+        r = httpx.request(method, provider.base_url + path, headers=_headers(provider), json=body, timeout=httpx.Timeout(timeout, connect=5),
+                          trust_env=not on_this_computer(provider.base_url))  # a system proxy must not see text meant for this computer
     except httpx.TimeoutException as e:
         # A slow answer is not retried: the same long wait would just start again.
         raise ProviderError(f"{provider.name} did not answer in time", isinstance(e, httpx.ConnectTimeout)) from e
     except httpx.HTTPError as e:
         raise ProviderError(f"Cannot reach {provider.name}: {e}", True) from e
     if r.status_code >= 300:
-        raise ProviderError(f"{provider.name} answered {r.status_code}: {r.text[:300]}", r.status_code in RETRYABLE,
+        raise ProviderError(f"{provider.name} answered {r.status_code}: {_reason(r)}", r.status_code in RETRYABLE,
                             _asked_wait(r) if r.status_code in {429, 503, 529} else 0)
     try:
         return r.json()
@@ -136,8 +168,12 @@ def _call(provider: AIProvider, model: str, system: str, messages: list[dict], m
         raise ProviderError(f"{provider.name} sent an answer Dagsmith cannot read") from e
 
 
-def _attempt(db: Session, cfg: ModelConfiguration, role: str, system: str, messages: list[dict], max_tokens: int, task_id: str | None) -> Completion:
-    for attempt in range(cfg.max_retries + 1):
+def _attempt(db: Session, cfg: ModelConfiguration, role: str, system: str, messages: list[dict], max_tokens: int, task_id: str | None,
+             patience: Patience) -> Completion:
+    tries = 0
+    while True:
+        if not patience.alive():
+            raise Stopped("The task was stopped")
         start = time.monotonic()
         call = AICall(role=role, provider=cfg.provider.name, model=cfg.model, ok=False, latency_ms=0, task_id=task_id)
         try:
@@ -150,27 +186,33 @@ def _attempt(db: Session, cfg: ModelConfiguration, role: str, system: str, messa
         except ProviderError as e:
             call.error = str(e)
             # Background work waits as long as the provider asks. A person at the screen gets the error at once.
-            pause = e.wait_s + 1 if e.wait_s and task_id else min(2**attempt, 8)
-            if not e.retryable or attempt == cfg.max_retries or pause > LONGEST_WAIT_S:
+            # Waiting for a rate limit is not a failed try, so it has a time budget of its own.
+            if limited := bool(e.wait_s and task_id):
+                pause = e.wait_s + 1
+            else:
+                pause = min(2**tries, 8)
+                tries += 1
+            if not e.retryable or tries > cfg.max_retries or (limited and (pause > LONGEST_WAIT_S or pause > patience.left)):
                 raise
+            patience.left -= pause if limited else 0
         finally:
             call.latency_ms = int((time.monotonic() - start) * 1000)
             db.add(call)
             db.commit()
-        time.sleep(pause)
-    raise AssertionError("unreachable")
+        patience.pause(pause)
 
 
 def complete(db: Session, role: str, messages: list[dict], system: str = "", max_tokens: int = 1024,
-             task_id: str | None = None) -> Completion:
+             task_id: str | None = None, patience: Patience | None = None) -> Completion:
     """Ask the model set for this role. If it is unset or fails, use the "default" role."""
     configs = [c for r in dict.fromkeys([role, "default"]) if (c := db.get(ModelConfiguration, r))]
     if not configs:
         raise ProviderError("No model is set. Choose a default model in Settings")
+    patience = patience or Patience()
     for i, cfg in enumerate(configs):
         try:
-            return _attempt(db, cfg, role, system, messages, max_tokens, task_id).model_copy(update={"used_fallback": i > 0})
-        except ProviderError:
-            if i == len(configs) - 1:
+            return _attempt(db, cfg, role, system, messages, max_tokens, task_id, patience).model_copy(update={"used_fallback": i > 0})
+        except ProviderError as e:
+            if i == len(configs) - 1 or isinstance(e, Stopped):
                 raise
     raise AssertionError("unreachable")

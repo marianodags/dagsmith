@@ -5,14 +5,16 @@
 | 0 Audit and architecture | Completed | These documents |
 | 1 Core platform | **Completed, tested** | See below |
 | 2 Dagsmith Core | **Completed, tested** | See below |
-| 3 First ten specialists | **Five of ten built and tested** | See below |
-| 4 Knowledge system | Not started | |
-| 5 Tool integrations | PlatformIO and Zig in use. The rest not started | |
-| 6 Simulation and testing | Not started | |
-| 7 Other specialists | Not started | |
-| 8 Voice | Not started | |
-| 9 Desktop and hardware | Not started | |
-| 10 Production readiness | Not started | |
+| 3 First ten specialists | **Built, tested** | Real compile, real logic tests, 32 circuits damaged on purpose. See below |
+| 4 Knowledge system | **Built, tested** | Two real datasheets added, a question answered with the exact quote. No text recognition for scanned pages |
+| 5 Tool integrations | **PlatformIO, Zig and Git in use.** KiCad files are written | KiCad is not installed, so no KiCad has opened these files |
+| 6 Simulation and testing | **Firmware logic runs against invented soil** | The ngspice input is written. ngspice is not installed, so no circuit was simulated |
+| 7 Other specialists | **Built, tested** | Fixed textbook formulas with known answers. On paper only |
+| 8 Voice | **Conversation and reading aloud work** | Reading aloud was tried with a real KokoroTTS server. Speech to text needs a program and a model that are not installed, so it was tested with a stand-in |
+| 9 Desktop and hardware | **Approval engine built, tested with stand-ins** | No board was ever connected, loaded or listened to |
+| 10 Production readiness | **Backup and restore, tested** | No installer, no automatic updates, no sandbox |
+
+"Built, tested" means on this computer. Nothing was built, powered or measured. See the [limitations](LIMITATIONS_REGISTER.md).
 
 ## Phase 1 acceptance
 
@@ -36,15 +38,15 @@
 | Failures are handled | Tested with a scripted model: bad answers, model down, stop, restart, retry |
 | Plan quality with a cloud model | Tested live through FreeLLMAPI: `glm-5.3-flash` wrote 14 requirements, 15 tasks and 8 risks in 155 seconds, with a firmware task, pump protection and an audit. Read by hand, not checked by an engineer |
 
-## Phase 3, first half: the irrigation project
+## Phase 3: the irrigation project
 
 | Criterion | Result |
 |---|---|
 | Parts with quoted datasheet lines | Tested live: 23 of 23 facts found in the makers' documents |
-| Checked circuit | Tested with 21 circuits damaged on purpose, each one caught. Rules on paper only, no simulator |
+| Checked circuit | Tested with 32 circuits damaged on purpose, each one caught. Rules on paper only, no simulator |
 | You approve before firmware starts | Tested: a restart, a stray start, an old approval and a rejection all stay blocked |
 | Firmware compiles | Tested live with PlatformIO for ESP32. Never run on a board |
-| Logic tests | 17 tests, compiled and run on this PC |
+| Logic tests | 26 tests, compiled and run on this PC |
 | Whole chain | Run live twice through FreeLLMAPI in about 5 minutes, the second time by clicking in the browser |
 | Independent audit | Tested, including changed files, moved pins and a reversed diode |
 
@@ -52,11 +54,13 @@ Only soil moisture, a small I2C screen and a 5 V pump on an ESP32 are supported.
 
 ## Next milestone
 
-The other five specialists of phase 3 (Invention Architect, Systems, Software, Simulation, Documentation), or more parts and firmware blocks for the five that exist. You choose.
+1. **You, at the bench:** build the watering circuit and do the bench test list. This is the first real proof.
+2. Install KiCad and ngspice, then let them check what Dagsmith writes.
+3. Install speech to text.
+4. More parts and firmware blocks, so projects other than watering reach compiled firmware.
 
 ## Decisions needed from you
 
-1. **Main AI model.** Done: FreeLLMAPI, `glm-5.3-flash` for the planner and `gpt-oss-120b` as default and spare.
-2. **First demonstration.** Irrigation first, then the robotic arm, is advised.
-3. **KiCad install**, before the PCB work in phase 5. It is a large download.
-4. **Wokwi account and token**, if you want ESP32 circuit simulation in phase 6.
+1. KiCad and ngspice: both are free, KiCad is a large download.
+2. `faster-whisper` and a speech model, for talking to Dagsmith.
+3. A paid model key, if the free gateway's limits are too slow.

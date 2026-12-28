@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0, 29 December 2026
+
+- New name: Dagsmith. Keys saved under the old name still work.
+- New screens: command center, project workspace, agent center, engineering workspace, assistant, knowledge, safety center, settings. See [Frontend](FRONTEND.md).
+- All 20 specialists: concepts, systems, PC software, simulation, documents, eight calculators, procurement and debugging joined the first five.
+- Knowledge: add documents, search them, and get answers with exact quotes.
+- Conversation, typed or spoken. Answers can be read aloud by your own KokoroTTS server.
+- Safety Center: a physical action needs your approval for exact files, port and board. It lasts ten minutes and works once.
+- Backup and restore.
+- A project's files can be read in the app.
+- When a model provider says how long to wait, background work waits. Answers that were cut off get more room.
+- The audit names every calculation that failed and counts the requirements that nothing covers.
+
+Fixed after two independent reviews:
+
+- After any restart the pump could start at once and forget STOP and LOCKED. It now rests first, or stays off.
+- A loose sensor wire could read as dry soil. A resistor now pulls it to zero, which counts as a fault.
+- The 2 A fuse might not open on a short with this supply. It is 1 A now.
+- Runs cut off by a sensor fault did not count as failed, and noise could pass for wetter soil.
+- The bench test list was in the wrong order and mixed USB with the 5 V supply.
+- Files placed in a project could run or be compiled during a build, and Git settings in a project could run a program.
+- "Stop" ignored hardware work, could be lost in a race, and a new plan could silently drop a waiting decision.
+- Firmware could be approved for a board without passed logic tests.
+- More kinds of keys are removed from logs and messages.
+
+Fixed after two more independent reviews, of the new screens and the code behind them:
+
+- "Stop" did not reach a task that waited for a rate limit. It kept asking the model, and a new plan hung behind it.
+- One question could wait for rate limits for over an hour. Now 15 minutes in all, whichever model answers.
+- The audit said "all checks passed" next to a calculation that failed.
+- An archived project could be planned, and work in it was invisible.
+- Text for a program on this computer, such as KokoroTTS or Ollama, could go through a system proxy.
+- The file view followed a linked top folder out of the project.
+- Speech to text waited for KokoroTTS, which it does not need.
+- The keyboard lost its place after a dialog or a change of page. Input borders and hints were too faint.
+
 ## 0.3.0, 29 December 2026
 
 - Five specialists: Research Scientist, Electronics, Embedded, Test and Auditor.

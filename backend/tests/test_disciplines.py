@@ -123,7 +123,7 @@ def ctx(client, dbs, monkeypatch, tmp_path):
     c = Context(dbs, None, "electrical_engineer", "Lamp", "A 60 W lamp on a 12 V battery", {"EngineeringPlan": {"requirements": [{"id": "R1", "text": "The wire carries 10 A", "acceptance": "a"}]}}, folder=tmp_path)
     c.answers, c.asked = [], []
 
-    def complete(db, role, messages, system="", max_tokens=0, task_id=None):
+    def complete(db, role, messages, system="", max_tokens=0, task_id=None, patience=None):
         c.asked.append(system + messages[-1]["content"])
         return providers.Completion(text=json.dumps(c.answers.pop(0)), provider="Fake", model="m", tokens_in=1, tokens_out=1, cost_usd=None)
     monkeypatch.setattr(providers, "complete", complete)

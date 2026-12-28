@@ -1,4 +1,6 @@
-import { List, words } from '../ui'
+import { RANK, tally } from '../components/Proof'
+import { FoldedList, Table } from '../components/Table'
+import { Badge, List, words, type Tone } from '../ui'
 
 type Verdict = 'pass' | 'warn' | 'fail'
 type Quantity = { label: string; value: number | null; unit: string }
@@ -23,34 +25,20 @@ export type Diagnosis = {
   opinion_note: string; warnings: string[]
 }
 
-const MARK: Record<Verdict, [string, string]> = { pass: ['OK on paper', 'text-good'], warn: ['Small margin', 'text-warn'], fail: ['Problem', 'text-bad'] }
+const MARK: Record<Verdict, [string, Tone]> = { pass: ['OK on paper', 'good'], warn: ['Small margin', 'warn'], fail: ['Problem', 'bad'] }
 
 export const CalculationView = ({ c }: { c: Calculation }) => (
   <div className="space-y-6">
     <List title="Warnings" tone="text-warn" items={c.warnings} />
     {c.calculations.map((d, i) => (
       <section key={i} className="space-y-3 border-t border-line pt-4">
-        <h3 className="font-semibold">{d.name}: {d.about} <span className={MARK[d.verdict][1]}>{MARK[d.verdict][0]}</span></h3>
-        <p className="break-words font-mono">{d.formula}</p>
-        <List title="Result" items={d.results.map((r) => <>{r.label}: <b>{r.value === null ? 'no solution' : `${r.value} ${r.unit}`}</b></>)} />
-        <List title="Checks" items={d.checks.map((k) => (
-          <><span className={`font-medium ${MARK[k.verdict][1]}`}>{MARK[k.verdict][0]}.</span> {k.value} is {k.is} {k.unit}. {words(k.limit)}: {k.rule} {k.limit_is} {k.unit}.
-            {k.margin_percent !== null && <span className="text-dim"> Margin {k.margin_percent}%.</span>}</>
-        ))} />
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <caption className="text-left font-semibold">Inputs</caption>
-            <thead className="text-dim"><tr>{['Input', 'Value', 'Basis', 'From'].map((h) => <th key={h} scope="col" className="py-1 pr-4 font-medium">{h}</th>)}</tr></thead>
-            <tbody>{d.inputs.map((x) => (
-              <tr key={x.name} className="border-t border-line align-top">
-                <th scope="row" className="py-1.5 pr-4 font-normal">{x.label}</th>
-                <td className="whitespace-nowrap py-1.5 pr-4">{x.value} {x.unit}</td>
-                <td className={`py-1.5 pr-4 ${x.basis === 'assumed' ? 'text-warn' : ''}`}>{words(x.basis)}</td>
-                <td className="py-1.5 text-dim">{x.source}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
+        <h3 className="font-semibold">{d.name}: {d.about} <Badge tone={MARK[d.verdict][1]}>{MARK[d.verdict][0]}</Badge></h3>
+        <p className="code break-words">{d.formula}</p>
+        <Table caption="Result" head={['Quantity', 'Value']} rows={d.results.map((r) => [r.label, <b>{r.value === null ? 'no solution' : `${r.value} ${r.unit}`}</b>])} />
+        <Table caption={`Checks: ${tally(d.checks.map((k) => k.verdict))}`} head={['Result', 'Value', 'Is', 'Limit', 'Margin']} rows={[...d.checks].sort((a, b) => RANK[a.verdict] - RANK[b.verdict]).map((k) => [
+          <Badge tone={MARK[k.verdict][1]}>{MARK[k.verdict][0]}</Badge>, k.value, `${k.is} ${k.unit}`, `${words(k.limit)}: ${k.rule} ${k.limit_is} ${k.unit}`, k.margin_percent === null ? '' : `${k.margin_percent}%`])} />
+        <Table caption="Inputs" head={['Input', 'Value', 'Basis', 'From']} rows={d.inputs.map((x) => [
+          x.label, `${x.value} ${x.unit}`, <span className={x.basis === 'assumed' ? 'text-warn' : ''}>{words(x.basis)}</span>, <span className="text-dim">{x.source}</span>])} />
         <p className={d.sensitivity.flips ? 'font-medium text-warn' : 'text-dim'}>
           {d.sensitivity.text}.{d.sensitivity.not_moved.length > 0 && ` Could not be moved: ${d.sensitivity.not_moved.join(', ')}.`}
         </p>
@@ -65,24 +53,11 @@ export const CalculationView = ({ c }: { c: Calculation }) => (
 export const ProcurementView = ({ c }: { c: Procurement }) => (
   <div className="space-y-4">
     <List title="Before you order" tone="text-warn" items={c.warnings} />
-    <div className="overflow-x-auto">
-      <table className="w-full text-left">
-        <caption className="text-left font-semibold">Parts to get</caption>
-        <thead className="text-dim"><tr>{['Part', 'Needed', 'Spares', 'Price', 'Stock'].map((h) => <th key={h} scope="col" className="py-1 pr-4 font-medium">{h}</th>)}</tr></thead>
-        <tbody>{c.items.map((x) => (
-          <tr key={x.refs.join()} className="border-t border-line align-top">
-            <th scope="row" className="py-1.5 pr-4 font-normal">
-              <b>{x.name}</b> <span className="text-dim">{x.refs.join(', ')}. {x.note}</span>
-              {x.pages.map((p) => <a key={p} href={p} target="_blank" rel="noreferrer" className="block break-all text-accent hover:underline">{p}</a>)}
-            </th>
-            <td className="py-1.5 pr-4">{x.needed}</td>
-            <td className="py-1.5 pr-4">{x.spares}{x.spares_why && <span className="text-dim"> {x.spares_why}</span>}</td>
-            <td className="py-1.5 pr-4 text-dim">{x.price}</td>
-            <td className="py-1.5 text-dim">{x.stock}</td>
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
+    <Table caption="Parts to get" head={['Reference', 'Part', 'Source', 'Needed', 'Spares', 'Buy', 'Price', 'Stock']} rows={c.items.map((x) => [
+      <span className="font-mono text-xs">{x.refs.join(', ')}</span>,
+      <><b>{x.name}</b> <span className="block text-dim">{x.note}</span></>,
+      x.pages.length ? x.pages.map((p) => <a key={p} href={p} target="_blank" rel="noreferrer" className="link block min-w-40 break-all">{p}</a>) : <span className="text-dim">None recorded</span>,
+      x.needed, <>{x.spares}{x.spares_why && <span className="text-dim"> {x.spares_why}</span>}</>, x.buy, <span className="text-dim">{x.price}</span>, <span className="text-dim">{x.stock}</span>])} />
   </div>
 )
 
@@ -94,7 +69,7 @@ export const DiagnosisView = ({ c }: { c: Diagnosis }) => (
         {c.causes.map((x) => (
           <li key={x.id} className="space-y-2 border-t border-line pt-3">
             <h3 className="font-semibold">{x.rank}. {x.cause} <span className="font-normal text-dim">({x.strength})</span></h3>
-            <List title="Evidence" items={x.evidence} />
+            <FoldedList title="Evidence" items={x.evidence} />
             <p><b>Measure next:</b> {x.next}.</p>
             <p><b>What it tells you:</b> {x.tells}.</p>
           </li>

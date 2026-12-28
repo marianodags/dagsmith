@@ -22,6 +22,8 @@ test('lists, asks, uploads and deletes only after a yes', async () => {
   fireEvent.change(screen.getByLabelText(/^Question/), { target: { value: 'How much current?' } })
   fireEvent.click(screen.getByText('Ask'))
   await screen.findByText('pump.pdf, page 4')
+  screen.getByText('What the model concluded')
+  screen.getByText('Exact words from the document')
   screen.getByText('1 statement was left out: no matching quote.')
 
   fireEvent.change(screen.getByLabelText(/^File/), { target: { files: [new File([''], 'a.txt')] } })
@@ -29,11 +31,34 @@ test('lists, asks, uploads and deletes only after a yes', async () => {
   await screen.findByText('This file is empty')
   expect(sent.at(-1)![1].body).toBeInstanceOf(FormData)
 
-  const answer = vi.fn(() => false)
-  vi.stubGlobal('confirm', answer)
   fireEvent.click(screen.getByLabelText('Delete scan.pdf'))
+  fireEvent.click(screen.getByText('Cancel'))
   expect(sent.some(([, i]) => i.method === 'DELETE')).toBe(false)
-  answer.mockReturnValue(true)
   fireEvent.click(screen.getByLabelText('Delete scan.pdf'))
+  fireEvent.click(screen.getByText('Delete document'))
   await waitFor(() => expect(sent.some(([u, i]) => u === '/api/knowledge/documents/d1' && i.method === 'DELETE')).toBe(true))
+})
+
+test('filters the list, and searches only in the chosen project', async () => {
+  const urls: string[] = []
+  const hit = { chunk_id: 3, document_id: 'd2', title: 'pump.md', page: null, quote: 'uses 500 mA', text: 'The pump uses 500 mA at 5 V.', score: 1 }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    urls.push(url)
+    return Response.json(url.endsWith('/documents') ? [doc, { ...doc, id: 'd2', project_id: 'p1', title: 'pump.md', kind: 'md', pages: null, status: 'ready', note: '' }]
+      : url.includes('/search') ? [hit] : [{ id: 'p1', name: 'Waterer' }])
+  }))
+  render(<Knowledge />)
+  await screen.findByText('2 of 2 documents')
+  fireEvent.change(screen.getByLabelText('Belongs to'), { target: { value: 'shared' } })
+  expect(screen.queryByText('pump.md')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Belongs to'), { target: { value: 'p1' } })
+  fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'md' } })
+  screen.getByText('1 of 2 documents')
+  screen.getByText('Can be searched')
+
+  fireEvent.change(screen.getByLabelText('Search your documents'), { target: { value: 'pump' } })
+  fireEvent.change(screen.getByLabelText(/^Search in/), { target: { value: 'p1' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await screen.findByText('“uses 500 mA”')
+  expect(urls.at(-1)).toBe('/api/knowledge/search?q=pump&project_id=p1')
 })

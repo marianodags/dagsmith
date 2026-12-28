@@ -68,7 +68,7 @@ def says(monkeypatch, *statements):
     """A model that returns these (text, chunk_id, quote) and keeps what it was sent."""
     seen = []
 
-    def complete(db, role, messages, system="", max_tokens=0, task_id=None):
+    def complete(db, role, messages, system="", max_tokens=0, task_id=None, patience=None):
         seen.append((role, system, messages))
         body = {"statements": [dict(zip(("text", "chunk_id", "quote"), x)) for x in statements]}
         return providers.Completion(text=json.dumps(body), provider="Fake", model="m", tokens_in=1, tokens_out=1, cost_usd=None)

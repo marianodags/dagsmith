@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Concepts, Documents, Software, Systems } from './pages/DesignViews'
 import type { Calculation, Diagnosis, Procurement } from './pages/DisciplineViews'
 import type { Simulation } from './pages/SimulationViews'
@@ -60,20 +60,42 @@ export async function call<T>(path: string, method = 'GET', body?: unknown): Pro
 }
 
 export function useLoad<T>(path: string) {
-  const [state, set] = useState<{ data?: T; error?: string }>({})
-  const reload = useCallback(
-    () => call<T>(path).then((data) => set({ data }), (e: Error) => set((s) => ({ ...s, error: e.message }))),
-    [path],
-  )
+  const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path })
+  const last = useRef(0)
+  const reload = useCallback(async () => {
+    const mine = ++last.current // only the newest request may answer
+    try {
+      const data = await call<T>(path)
+      if (mine === last.current) set({ path, data })
+    } catch (e) {
+      if (mine === last.current) set((s) => ({ ...(s.path === path ? s : { path }), error: (e as Error).message }))
+    }
+  }, [path])
   useEffect(() => void reload(), [reload])
-  return { ...state, reload }
+  const { data, error } = state.path === path ? state : { path } as typeof state // never show one address's data under another
+  return { data, error, reload }
+}
+
+/** Runs when `value` becomes different, not the first time. For data that must follow the shared work. */
+export function useOnChange(value: string, run: () => unknown) {
+  const seen = useRef(value), latest = useRef(run)
+  latest.current = run
+  useEffect(() => {
+    if (seen.current === value) return
+    seen.current = value
+    void latest.current()
+  }, [value])
 }
 
 export type TaskStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'blocked' | 'cancelled'
 export type Task = {
   id: string; key: string; agent: string; title: string; description: string; acceptance: string
-  status: TaskStatus; attempts: number; note: string; needs: string[]
+  status: TaskStatus; attempts: number; note: string; needs: string[]; started_at: string | null; finished_at: string | null
 }
+/** A result without its content, from `/work`. The content is in `/projects/<id>/artifacts`. */
+export type Result = { id: string; task_id: string; type: Artifact['type']; version: number; author: string; state: string; created_at: string; needs_decision: boolean }
+export type ProjectWork = { id: string; name: string; status: Status; updated_at: string; tasks: Task[]; results: Result[] }
+export type ProjectFile = { path: string; bytes: number }
 export type Agent = { id: string; name: string; discipline: string; role: string; ready: boolean; phase: number }
 export type Brief = {
   goal: string; kind: string; disciplines: string[]; constraints: string[]; assumptions: string[]; open_questions: string[]; safety: string[]
@@ -101,7 +123,7 @@ export type Firmware = {
   build: { tool: string; seconds: number; ram: [number, number] | null; flash: [number, number] | null; binary: string; binary_bytes: number; binary_sha256: string }
 }
 export type Tests = { logic_tests: { name: string; passed: boolean }[]; bench_tests: { do: string; expect: string; result: string }[]; not_tested: string[] }
-export type Audit = { checks: Check[]; requirements: { id: string; text: string; verdict: string; reason: string }[]; concerns: string[]; conclusion: string }
+export type Audit = { checks: Check[]; requirements: { id: string; text: string; verdict: string; reason: string }[]; calculations_failed?: string[]; concerns: string[]; conclusion: string }
 export type Artifact = {
   id: string; task_id: string; version: number; author: string; model: string; state: string; created_at: string
   needs_decision: boolean; decision: { approved: boolean; reason: string; at: string } | null

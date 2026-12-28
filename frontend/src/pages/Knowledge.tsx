@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { call, TOKEN, useLoad, type Project } from '../api'
-import { Field, Panel, Problem, useAction, when } from '../ui'
+import { Badge, Confirm, Empty, Field, Loading, Page, Panel, Problem, useAction, useNotify, when } from '../ui'
 
 type Doc = {
   id: string; project_id: string | null; title: string; kind: string; size: number; pages: number | null
@@ -13,14 +13,17 @@ type Answer = {
 }
 
 const MAX_MB = 30
+const KIND: Record<string, string> = { pdf: 'PDF', txt: 'Text', md: 'Markdown' }
 const size = (bytes: number) => (bytes < 1e6 ? `${Math.ceil(bytes / 1000)} kB` : `${(bytes / 1e6).toFixed(1)} MB`)
+
+const scope = (projectId: string) => (projectId ? `project_id=${encodeURIComponent(projectId)}` : '')
 
 /** `call` only sends JSON, so a file goes out on its own. */
 async function upload(file: File, projectId: string) {
   if (file.size > MAX_MB * 1e6) throw new Error(`This file is larger than ${MAX_MB} MB`)
   const body = new FormData()
   body.append('file', file)
-  const r = await fetch(`/api/knowledge/documents${projectId && `?project_id=${encodeURIComponent(projectId)}`}`, {
+  const r = await fetch(`/api/knowledge/documents${projectId && `?${scope(projectId)}`}`, {
     method: 'POST', body, headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}` },
   }).catch(() => { throw new Error('The upload was cut off. Check that Dagsmith is running, then try again.') })
   const data = await r.json().catch(() => undefined)
@@ -28,17 +31,25 @@ async function upload(file: File, projectId: string) {
   return data as Doc
 }
 
+function Scope({ label, all, hint, projects }: { label: string; all: string; hint?: string; projects?: Project[] }) {
+  return (
+    <Field label={label} hint={hint}><select name="project" defaultValue="">
+      <option value="">{all}</option>
+      {projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+  )
+}
+
 function Quote({ title, page, quote }: { title: string; page: number | null; quote: string }) {
   return (
     <figure>
-      <blockquote className="whitespace-pre-line break-words border-l-2 border-accent pl-3">“{quote}”</blockquote>
+      <p className="label">Exact words from the document</p>
+      <blockquote className="mt-1 whitespace-pre-line break-words border-l-2 border-accent pl-3">“{quote}”</blockquote>
       <figcaption className="mt-1 break-words text-dim">{title}{page && `, page ${page}`}</figcaption>
     </figure>
   )
 }
 
-function Upload({ changed }: { changed: () => Promise<unknown> }) {
-  const projects = useLoad<Project[]>('/projects')
+function Upload({ projects, changed }: { projects?: Project[]; changed: () => Promise<unknown> }) {
   const [added, setAdded] = useState<Doc>()
   const [files, setFiles] = useState(0) // a new key empties the file box
   const { busy, error, submit } = useAction()
@@ -52,85 +63,135 @@ function Upload({ changed }: { changed: () => Promise<unknown> }) {
     <form onSubmit={add} className="space-y-3">
       <Field label="File" hint={`PDF, TXT or Markdown, up to ${MAX_MB} MB. It stays on this computer.`}>
         <input key={files} name="file" type="file" required accept=".pdf,.txt,.md,.markdown" /></Field>
-      <Field label="For"><select name="project" defaultValue="">
-        <option value="">All projects</option>
-        {projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-      <Problem>{error ?? projects.error}</Problem>
+      <Scope label="For" all="All projects" projects={projects} />
+      <Problem>{error}</Problem>
       <button className="btn-main" disabled={busy}>{busy ? 'Reading the file…' : 'Add to library'}</button>
-      {added && <p role="status" className={added.note ? 'text-warn' : 'text-good'}>{added.title} was added. {added.note}</p>}
+      {added && <p role="status" className={`break-words ${added.note ? 'text-warn' : 'text-good'}`}>{added.title} was added. {added.note}</p>}
     </form>
   )
 }
 
-function DocRow({ doc, changed }: { doc: Doc; changed: () => Promise<unknown> }) {
-  const { busy, error, run } = useAction()
-  return (
-    <li className="space-y-2 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="break-words font-medium">{doc.title}</p>
-          <p className="text-dim">{[doc.pages && `${doc.pages} ${doc.pages === 1 ? 'page' : 'pages'}`, size(doc.size), when(doc.created_at)].filter(Boolean).join(', ')}</p>
-          {doc.note && <p className="text-warn">{doc.note}</p>}
-        </div>
-        <button className="btn" disabled={busy} aria-label={`Delete ${doc.title}`}
-          onClick={() => confirm(`Delete ${doc.title} from the library? This cannot be undone.`) && run(async () => { await call(`/knowledge/documents/${doc.id}`, 'DELETE'); await changed() })}>Delete</button>
-      </div>
-      <Problem>{error}</Problem>
-    </li>
-  )
-}
-
-function Search() {
+function Search({ projects }: { projects?: Project[] }) {
   const [hits, setHits] = useState<Hit[]>()
   const { busy, error, submit } = useAction()
   return (
     <div className="space-y-4">
-      <form className="flex gap-2" onSubmit={submit(async (f) => { setHits(undefined); setHits(await call(`/knowledge/search?q=${encodeURIComponent(f.q)}`)) })}>
-        <input name="q" type="search" required maxLength={1000} aria-label="Search your documents" placeholder="AO3400A gate voltage" />
-        <button className="btn shrink-0" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
+      <form className="space-y-3" onSubmit={submit(async (f) => { setHits(undefined); setHits(await call(`/knowledge/search?q=${encodeURIComponent(f.q)}${f.project && `&${scope(f.project)}`}`)) })}>
+        <div className="flex gap-2">
+          <input name="q" type="search" required maxLength={1000} aria-label="Search your documents" placeholder="AO3400A gate voltage" />
+          <button className="btn shrink-0" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
+        </div>
+        <Scope label="Search in" all="The whole library" hint="A project also includes the documents for all projects" projects={projects} />
       </form>
       <Problem>{error}</Problem>
-      <div role="status">{hits?.length === 0 && <p className="text-dim">Nothing found. Try fewer or other words.</p>}</div>
-      <ul className="space-y-4">{hits?.map((h) => <li key={h.chunk_id}><Quote {...h} /></li>)}</ul>
+      <div role="status">{hits && <p className="text-dim">{hits.length ? `${hits.length} ${hits.length === 1 ? 'passage' : 'passages'}, the best match first. No model is used.` : 'Nothing found. Try fewer or other words.'}</p>}</div>
+      <ul className="space-y-4">{hits?.map((h) => (
+        <li key={h.chunk_id} className="space-y-1"><Quote {...h} />
+          <details><summary className="w-fit text-dim hover:text-text">Show the whole passage</summary><p className="mt-1 whitespace-pre-line break-words">{h.text}</p></details></li>
+      ))}</ul>
     </div>
   )
 }
 
-function Ask() {
+function Ask({ projects }: { projects?: Project[] }) {
   const [result, setResult] = useState<Answer>()
   const { busy, error, submit } = useAction()
   return (
     <div className="space-y-4">
-      <form className="space-y-3" onSubmit={submit(async (f) => { setResult(undefined); setResult(await call('/knowledge/ask', 'POST', { question: f.question })) })}>
+      <form className="space-y-3" onSubmit={submit(async (f) => {
+        setResult(undefined)
+        setResult(await call(`/knowledge/ask${f.project && `?${scope(f.project)}`}`, 'POST', { question: f.question }))
+      })}>
         <Field label="Question" hint="The passages that match are sent to the AI model you chose in Settings"><textarea name="question" rows={3} required maxLength={2000} /></Field>
+        <Scope label="Answer from" all="The whole library" hint="A project also includes the documents for all projects" projects={projects} />
         <button className="btn-main" disabled={busy}>{busy ? 'Reading…' : 'Ask'}</button>
       </form>
       <Problem>{error}</Problem>
       <div role="status" className="space-y-3">
         {result && !result.found && <p className="text-warn">{result.answer}</p>}
-        {result?.sources.map((s, i) => <div key={i} className="space-y-2"><p className="break-words font-medium">{s.statement}</p><Quote {...s} /></div>)}
-        {result?.found && <p className="text-dim">Written by {result.model}. Dagsmith checked that each quote is in the document, not that the statement is right.</p>}
+        {result?.sources.map((s, i) => (
+          <div key={i} className="space-y-2 rounded-md border border-line p-3">
+            <div className="border-l-2 border-teal pl-3"><p className="text-xs font-medium text-teal">What the model concluded</p><p className="break-words">{s.statement}</p></div>
+            <Quote {...s} />
+          </div>
+        ))}
+        {result?.found && <p className="break-words text-dim">Written by {result.model}. Dagsmith checked that each quote is in the document, not that the statement is right.</p>}
         {!!result?.dropped && <p className="text-dim">{result.dropped} {result.dropped === 1 ? 'statement was' : 'statements were'} left out: no matching quote.</p>}
       </div>
     </div>
   )
 }
 
+const SHARED = 'shared'
+
+function Library({ docs, projects, changed }: { docs: Doc[]; projects?: Project[]; changed: () => Promise<unknown> }) {
+  const [name, setName] = useState('')
+  const [project, setProject] = useState('')
+  const [kind, setKind] = useState('')
+  const [asked, setAsked] = useState<Doc>()
+  const { busy, error, run } = useAction()
+  const say = useNotify()
+  const owner = (d: Doc) => (d.project_id ? projects?.find((p) => p.id === d.project_id)?.name ?? 'Another project' : 'All projects')
+  const shown = docs.filter((d) => d.title.toLowerCase().includes(name.trim().toLowerCase()) && (!kind || d.kind === kind) && (!project || (d.project_id ?? SHARED) === project))
+  const remove = (d: Doc) => {
+    setAsked(undefined)
+    void run(async () => { await call(`/knowledge/documents/${d.id}`, 'DELETE'); say(`${d.title} was deleted`, 'good'); await changed() })
+  }
+  if (!docs.length) return <Empty>No documents yet. Add a datasheet, a manual or your own notes. Dagsmith can then search them and quote from them.</Empty>
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Name contains"><input type="search" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="Belongs to"><select value={project} onChange={(e) => setProject(e.target.value)}>
+          <option value="">Any project</option><option value={SHARED}>Shared by all projects</option>
+          {projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+        <Field label="Kind"><select value={kind} onChange={(e) => setKind(e.target.value)}>
+          <option value="">Any kind</option>{Object.entries(KIND).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
+      </div>
+      <Problem>{error}</Problem>
+      <p role="status" className="text-xs text-dim">{shown.length} of {docs.length} {docs.length === 1 ? 'document' : 'documents'}</p>
+      {shown.length > 0 && <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Documents">
+        <table className="w-full min-w-[46rem] text-left">
+          <thead className="label border-b border-line"><tr>
+            <th className="py-2 pr-4 font-medium">Name</th><th className="pr-4 font-medium">Project</th><th className="pr-4 font-medium">Kind</th><th className="pr-4 text-right font-medium">Pages</th>
+            <th className="pr-4 text-right font-medium">Size</th><th className="pr-4 font-medium">Status</th><th className="pr-4 font-medium">Added</th><th><span className="sr-only">Action</span></th></tr></thead>
+          <tbody className="divide-y divide-line/60">{shown.map((d) => (
+            <tr key={d.id} className="align-top">
+              <td className="max-w-80 py-2 pr-4"><p className="break-words font-medium">{d.title}</p>{d.note && <p className="text-warn">{d.note}</p>}</td>
+              <td className="max-w-48 break-words py-2 pr-4">{owner(d)}</td>
+              <td className="py-2 pr-4">{KIND[d.kind] ?? d.kind}</td>
+              <td className="py-2 pr-4 text-right font-mono text-xs leading-6">{d.pages ?? '–'}</td>
+              <td className="py-2 pr-4 text-right font-mono text-xs leading-6 whitespace-nowrap">{size(d.size)}</td>
+              <td className="py-2 pr-4">{d.status === 'ready' ? <Badge tone="good">Can be searched</Badge> : <Badge tone="warn" open>No text to search</Badge>}</td>
+              <td className="py-2 pr-4 whitespace-nowrap text-dim">{when(d.created_at)}</td>
+              <td className="py-1.5 text-right"><button type="button" className="btn-quiet" disabled={busy} aria-label={`Delete ${d.title}`} onClick={() => setAsked(d)}>Delete</button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>}
+      {asked && <Confirm title="Delete this document?" yes="Delete document" danger onYes={() => remove(asked)} onNo={() => setAsked(undefined)}>
+        {asked.title} leaves the library and can no longer be searched or quoted. This cannot be undone.</Confirm>}
+    </div>
+  )
+}
+
 export function Knowledge() {
   const docs = useLoad<Doc[]>('/knowledge/documents')
+  const projects = useLoad<Project[]>('/projects')
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Knowledge</h1>
-      <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Panel title="Search"><Search /></Panel>
-        <Panel title="Ask your documents"><Ask /></Panel>
-        <Panel title="Add a document"><Upload changed={docs.reload} /></Panel>
-        <Panel title="Your documents">
-          <Problem>{docs.error}</Problem>
-          {docs.data?.length === 0 && <p className="text-dim">No documents yet.</p>}
-          <ul className="divide-y divide-line">{docs.data?.map((d) => <DocRow key={d.id} doc={d} changed={docs.reload} />)}</ul>
-        </Panel>
+    <Page title="Knowledge" about="Your own documents, kept on this computer. Reusable components and lessons learned have no store of their own yet.">
+      <Problem retry={() => void projects.reload()}>{projects.error}</Problem>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Panel title="Search"><Search projects={projects.data} /></Panel>
+        <Panel title="Ask your documents"><Ask projects={projects.data} /></Panel>
       </div>
-    </div>
+      <div className="grid items-start gap-4 min-[1440px]:grid-cols-[minmax(0,1fr)_20rem]">
+        <Panel title="Your documents">
+          <Problem retry={() => void docs.reload()}>{docs.error}</Problem>
+          {docs.data ? <Library docs={docs.data} projects={projects.data} changed={docs.reload} /> : !docs.error && <Loading what="Loading documents" />}
+        </Panel>
+        <Panel title="Add a document"><Upload projects={projects.data} changed={docs.reload} /></Panel>
+      </div>
+    </Page>
   )
 }

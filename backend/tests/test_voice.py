@@ -4,6 +4,7 @@ import sys
 import wave
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -99,3 +100,25 @@ def test_engine_failure_is_reported(web, whisper, monkeypatch):
     monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel", broken)
     r = web.post("/voice/transcribe", content=wav())
     assert r.status_code == 500 and "RuntimeError" in r.json()["detail"] and "secret" not in r.json()["detail"]
+
+
+def test_reading_aloud_uses_only_your_own_kokoro(web, monkeypatch):
+    sent = []
+
+    def post(url, json, timeout, trust_env):
+        assert trust_env is False  # no system proxy
+        sent.append((url, json))
+        return httpx.Response(200, content=b"sound", headers={"content-type": "audio/mpeg"})
+    monkeypatch.setattr(voice.httpx, "post", post)
+    r = web.post("/voice/speak", json={"text": "Hello"})
+    assert r.content == b"sound" and r.headers["content-type"] == "audio/mpeg"
+    assert sent[0][0].startswith("http://127.0.0.1:") and sent[0][1]["voice"] == "am_liam"
+    monkeypatch.setattr(voice.httpx, "post", lambda *a, **k: httpx.Response(200, text="<html>", headers={"content-type": "text/html"}))
+    assert web.post("/voice/speak", json={"text": "Hello"}).status_code == 502
+
+    def down(*a, **k):
+        raise httpx.ConnectError("no")
+    monkeypatch.setattr(voice.httpx, "post", down)
+    monkeypatch.setattr(voice.httpx, "get", down)
+    r = web.post("/voice/speak", json={"text": "Hello"})
+    assert r.status_code == 409 and "KokoroTTS is not running" in r.json()["detail"] and web.get("/voice/status").json()["speaks"] is False

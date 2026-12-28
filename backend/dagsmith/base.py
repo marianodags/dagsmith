@@ -44,20 +44,31 @@ class Context:
     model: str = "fixed rules, no AI model"
     project_id: str | None = None
     folder: Path | None = None
+    alive: Callable[[], bool] = lambda: True  # False once the task was stopped
     save: Callable[[str, dict[str, str]], str] | None = None  # writes files into the project folder and commits
 
     def ask(self, schema: type[T], system: str, request: str, max_tokens: int = 6000) -> T:
         """Get an answer that fits the schema. A bad answer is sent back with the reason, twice at most."""
         rules = f"{system}\n\nReply with one JSON object and nothing else. It must fit this JSON Schema:\n{json.dumps(schema.model_json_schema())}"
         messages = [{"role": "user", "content": request}]
+        patience, limit = providers.Patience(self.alive), max_tokens
         for _ in range(3):
-            answer = providers.complete(self.db, self.agent, messages, rules, max_tokens, self.task_id)
+            try:
+                answer = providers.complete(self.db, self.agent, messages, rules, limit, self.task_id, patience)
+            except providers.ProviderError as e:
+                if limit == max_tokens or isinstance(e, providers.Stopped):
+                    raise
+                limit = max_tokens  # this model may not take the raised limit
+                answer = providers.complete(self.db, self.agent, messages, rules, limit, self.task_id, patience)
             self.model = f"{answer.provider}: {answer.model}"
             text = re.sub(r"(?s)<think>.*?</think>", "", answer.text)
             try:
                 return schema.model_validate_json(text[text.find("{"): text.rfind("}") + 1])
             except ValidationError as e:
                 problem = "; ".join(f"{'.'.join(map(str, x['loc'])) or 'answer'}: {x['msg']}" for x in e.errors()[:5])
+                # Empty or an open bracket: cut off at the limit, so the same limit would cut it again.
+                if not text.strip() or ("{" in text and ("EOF while parsing" in problem or "}" not in text)):
+                    limit, problem = max(limit, min(2 * limit, 16_000)), f"{problem}. It was cut off, so write shorter texts"
                 messages += [{"role": "assistant", "content": answer.text or "(empty)"},
                              {"role": "user", "content": f"That did not fit: {problem}. Send the whole corrected JSON object."}]
         raise AgentError(f"{self.model} gave three answers that did not fit. Last problem: {problem}")

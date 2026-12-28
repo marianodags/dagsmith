@@ -32,9 +32,16 @@ def latest_round(db: Session, project_id: str) -> list[EngineeringTask]:
                            .order_by(EngineeringTask.position)))
 
 
+def _open(db: Session, project_id: str) -> None:
+    """An archived project does no work: nobody would see it."""
+    if db.scalar(select(Project.status).where(Project.id == project_id)) == ProjectStatus.ARCHIVED:
+        raise Conflict("This project is archived. Set it active first")
+
+
 def begin(db: Session, project: Project) -> None:
     """Start a new round: understand the idea, then plan it."""
     with _lock:  # two quick clicks must not start two rounds
+        _open(db, project.id)
         old = latest_round(db, project.id)
         if any(t.status in ACTIVE for t in old):
             raise Conflict("Dagsmith is already working on this project")
@@ -62,6 +69,7 @@ def cancel(db: Session, project: Project) -> None:
 
 def retry(db: Session, task: EngineeringTask) -> None:
     with _lock:
+        _open(db, task.project_id)
         rows = latest_round(db, task.project_id)
         if task.id not in {t.id for t in rows} or task.status not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
             raise Conflict("Only a failed or stopped task from the latest plan can be tried again")
@@ -84,6 +92,7 @@ def _revive(db: Session, rows: list[EngineeringTask], first: EngineeringTask) ->
 def decide(db: Session, artifact: Artifact, approve: bool, reason: str) -> None:
     """Your decision on one exact version. Nothing that builds on it starts before a yes."""
     with _lock:
+        _open(db, artifact.project_id)
         rows = latest_round(db, artifact.project_id)
         task = next((t for t in rows if t.id == artifact.task_id), None)
         newest = db.scalar(select(func.max(Artifact.version)).where(Artifact.project_id == artifact.project_id, Artifact.type == artifact.type))
@@ -151,14 +160,17 @@ def _claim(project_id: str) -> list[tuple[str, int]]:
             for t in rows:
                 if t.status != TaskStatus.PENDING:
                     continue
-                bad = [by_id[n] for n in needs[t.id] if by_id[n].status in (TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.CANCELLED)]
+                over = (TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.CANCELLED)
+                # Nothing is built from a calculation, so a missing one holds nobody up. The audit names it.
+                before = [by_id[n] for n in needs[t.id] if not (by_id[n].status in over and AGENTS[by_id[n].agent].output.endswith("Calculation"))]
+                bad = [n for n in before if n.status in over]
                 gates = [by_id[n] for n in needs[t.id] if by_id[n].status == TaskStatus.SUCCEEDED and AGENTS[by_id[n].agent].gate and not decided.get(n)]
                 if gates:
                     t.status, changed = TaskStatus.BLOCKED, True
                     t.note = f"{'You rejected' if gates[0].id in decided else 'Waiting for your approval'}: {gates[0].title}"
                 elif bad:
                     t.status, t.note, changed = TaskStatus.BLOCKED, f"Waiting for: {bad[0].title}", True
-                elif all(by_id[n].status == TaskStatus.SUCCEEDED for n in needs[t.id]):
+                elif all(n.status == TaskStatus.SUCCEEDED for n in before):
                     t.status, t.started_at, t.finished_at, t.attempts, changed = TaskStatus.RUNNING, now(), None, t.attempts + 1, True
                     ready.append((t.id, t.attempts))
         db.commit()
@@ -187,13 +199,18 @@ def _work(project_id: str) -> None:
             _working.discard(project_id)
 
 
+def _alive(task_id: str, attempt: int) -> bool:
+    with Session(database.engine) as db:
+        return db.execute(select(EngineeringTask.status, EngineeringTask.attempts).where(EngineeringTask.id == task_id)).one() == (TaskStatus.RUNNING, attempt)
+
+
 def _execute(task_id: str, attempt: int) -> None:
     with Session(database.engine) as db:
         task = db.get(EngineeringTask, task_id)
         project = db.get(Project, task.project_id)
         agent, project_id, title = AGENTS[task.agent], project.id, task.title
         ctx = Context(db, task_id, agent.id, project.name, project.description, _current_artifacts(db, task),
-                      project_id=project_id, folder=projects.workspace(project), save=lambda message, files: projects.save(project, message, files))
+                      project_id=project_id, folder=projects.workspace(project), alive=lambda: _alive(task_id, attempt), save=lambda message, files: projects.save(project, message, files))
         db.commit()  # hold no database lock during a long model call
         try:
             result = agent.run(ctx)

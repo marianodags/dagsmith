@@ -10,30 +10,26 @@
 
 ## Shape
 
-One modular program (a modular monolith). Solid boxes exist; dashed boxes are planned.
+One modular program (a modular monolith).
 
 ```mermaid
 flowchart TB
-  UI[React dashboard] --> API[FastAPI, this computer only]
-  Voice[Voice, phase 8]:::plan -.-> Core
-  API --> Projects[Projects and Git folders]
-  API --> Prov[AI provider layer]
-  API --> Caps[Tool discovery]
+  UI[React command center] --> API[FastAPI, this computer only]
+  API --> Talk[Assistant and voice]
+  API --> Lib[Knowledge library]
   API --> Core[Dagsmith Core: orchestrator]
-  Core --> CoreAgents[Intent engine and planner]
-  CoreAgents --> Prov
-  Core --> DB
-  Core --> Projects
-  Core -.-> Agents[Specialist agents, phases 3 and 7]:::plan
-  Agents -.-> Prov
-  Agents -.-> Tools[Tool adapters, phase 5]:::plan
-  Tools -.-> Safe
-  Caps --> Safe[Safety runner and audit]
-  Projects --> Safe
-  Projects --> DB[(SQLite)]
-  Prov --> DB
-  Safe --> OS[Installed programs]
-  classDef plan stroke-dasharray: 5 5
+  API --> HW[Hardware and approvals]
+  Talk --> Core
+  Talk --> Prov[AI provider layer]
+  Talk --> Speech[KokoroTTS, faster-whisper]
+  Core --> Agents[22 agents]
+  Agents --> Prov
+  Agents --> Safe[Safety runner and audit]
+  HW --> Safe
+  Core --> Projects[Projects and Git folders]
+  Core --> DB[(SQLite)]
+  Lib --> DB
+  Safe --> OS[PlatformIO, Zig, Git, esptool]
 ```
 
 ## Folders
@@ -41,18 +37,27 @@ flowchart TB
 ```
 backend/dagsmith/
   main.py          HTTP API
-  db.py            tables and migration start
-  core.py          orchestrator: tasks, retry, cancel, restart
+  db.py            shared tables and migration start
+  core.py          orchestrator: tasks, decisions, retry, cancel, restart
   agents.py        agent registry, intent engine, planner, safety topics
-  projects.py      project records and folders
-  providers.py     AI providers, keys, retries, fallback, usage
+  base.py          what an agent gets and gives back
+  research, circuit, firmware, quality, architects, software, simulation, eda,
+  documentation, disciplines, calculators, troubleshooting    the specialists
+  assistant.py     conversation, a closed list of intents
+  voice.py         speech to text, reading aloud
+  knowledge.py     documents, search, quoted answers
+  approvals.py     one-time approvals for physical work
+  hardware.py      boards, loading firmware, listening, bench results
+  providers.py     AI providers, keys, retries, waiting, fallback, usage
+  projects.py      project records, folders, files
   capabilities.py  installed tool discovery
+  backup.py        backup and restore
   safety.py        operation classes, audit, the only program runner
   migrations/      Alembic
-backend/tests/     frontend/src/     docs/     data/     projects/
+backend/tests/     frontend/src/     docs/     data/     projects/     backups/
 ```
 
-Planned additions: `agents/` split into one file per specialist when they arrive, `tools/` one file per adapter, `knowledge.py`, `voice.py`.
+The screens are described in [Frontend](FRONTEND.md).
 
 ## Decision log
 
@@ -66,4 +71,6 @@ Planned additions: `agents/` split into one file per specialist when they arrive
 | D6 | GPL and LGPL tools run only as separate programs | Keeps their licences away from our code | Rule |
 | D8 | Safety topics come from fixed rules, not from the model | A model can forget one | Built |
 | D9 | After a restart, interrupted work waits for you | Resuming by itself could spend money unseen | Built |
-| D7 | No vector database at first | SQLite plus NumPy is enough for one person's library | Planned, phase 4 |
+| D7 | No vector database | SQLite full-text search is enough for one person's library | Built |
+| D10 | One read-only route, `/work`, for everything that is going on | The screens would otherwise ask twice per project every few seconds | Built |
+| D11 | Your own KokoroTTS for reading aloud, with no other voice | You chose it | Built |
