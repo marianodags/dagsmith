@@ -1,0 +1,11 @@
+.venv/
+.venv-tools/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+/data/
+/projects/
+/backups/
+graphify-out/
+.env

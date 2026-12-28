@@ -1,0 +1,108 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { call, takeToken } from './api'
+import { App } from './App'
+
+const project = { id: 'p1', name: 'Arm', description: 'Follow my hand', status: 'IDEA', disciplines: [], folder: 'C:/x', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }
+const answers: Record<string, unknown> = {
+  '/api/overview': { projects: {}, system: { os: 'Windows', python: '3', disk_free_gb: 9 }, default_model: null, ai_usage: { calls: 0, tokens_in: 0, tokens_out: 0, cost_usd: null, calls_without_price: 0 } },
+  '/api/projects': [project], '/api/projects/p1': project, '/api/projects/p1/tasks': [], '/api/projects/p1/artifacts': [],
+  '/api/agents': [{ id: 'planner', name: 'Engineering Planner', discipline: 'Core', role: 'Plans', ready: true, phase: 2 }, { id: 'embedded_engineer', name: 'Embedded Engineer', discipline: 'Embedded', role: 'Firmware', ready: false, phase: 3 }], '/api/events?limit=8': [], '/api/events?project_id=p1': [], '/api/settings': { operator_name: '' },
+  '/api/providers': [{ id: 'o', name: 'Ollama', kind: 'ollama', base_url: 'http://127.0.0.1:11434/v1', key_source: 'none' }],
+  '/api/backups': { folder: 'C:/b', files: [] }, '/api/models': [], '/api/providers/o/models': ['qwen'],
+  '/api/capabilities': [{ id: 'kicad', name: 'KiCad CLI', area: 'Electronics', purpose: 'PCB', status: 'missing', version: '', path: '', help: 'winget install KiCad.KiCad' }],
+}
+const fetchMock = vi.fn(async (url: string, init?: RequestInit) =>
+  init?.method === 'POST' && url === '/api/projects' ? Response.json(project, { status: 201 }) : Response.json(answers[url] ?? { detail: 'Not found' }, { status: url in answers ? 200 : 404 }))
+
+beforeEach(() => { vi.stubGlobal('fetch', fetchMock); fetchMock.mockClear(); localStorage.clear(); location.hash = '' })
+afterEach(cleanup)
+
+test('token leaves the address bar and is sent with requests', async () => {
+  location.hash = '#token=abc'
+  takeToken()
+  expect(location.hash).toBe('#/')
+  await call('/projects')
+  expect(fetchMock.mock.lastCall?.[1]?.headers).toMatchObject({ Authorization: 'Bearer abc' })
+})
+
+test('server errors reach the user in plain words', async () => {
+  await expect(call('/nope')).rejects.toThrow('Not found')
+  fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await expect(call('/projects')).rejects.toThrow('JARVIS is not running')
+})
+
+test('creating a project sends the form and opens the project', async () => {
+  render(<App />)
+  expect(await screen.findByText('Choose a model')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Arm' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+  expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy()
+  const post = fetchMock.mock.calls.find((c) => c[1]?.method === 'POST')
+  expect(JSON.parse(post![1]!.body as string)).toEqual({ name: 'Arm', description: '' })
+})
+
+test('missing tools are shown as not installed, with help', async () => {
+  location.hash = '#/settings'
+  render(<App />)
+  expect(await screen.findByText('Not installed')).toBeTruthy()
+  expect(screen.getByText('winget install KiCad.KiCad')).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Test model' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('a plan shows task states, safety points and a retry button', async () => {
+  const task = { id: 't', key: 'T1', agent: 'embedded_engineer', title: 'Write firmware', description: '', acceptance: 'It builds', status: 'failed', attempts: 1, note: 'Model is down', needs: ['plan'] }
+  const brief = { id: 'a', type: 'InventionBrief', version: 1, author: 'intent_engine', model: 'Fake: m', state: 'proposed', created_at: project.created_at,
+    content: { goal: 'Follow a hand', kind: 'invention', disciplines: [], constraints: [], assumptions: [], open_questions: ['How big?'], safety: ['Moving parts: needs guards'] } }
+  fetchMock.mockImplementation(async (url: string) => Response.json(url.endsWith('/tasks') ? [task] : url.endsWith('/artifacts') ? [brief] : (answers[url] ?? null)))
+  location.hash = '#/projects/p1'
+  render(<App />)
+  expect(await screen.findByText('Model is down')).toBeTruthy()
+  expect(await screen.findByText('Moving parts: needs guards')).toBeTruthy()
+  expect(screen.getByText('How big?')).toBeTruthy()
+  expect(screen.getByText(/nothing in it has been tested/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === '/api/tasks/t/retry' && i?.method === 'POST')).toBe(true))
+})
+
+test('saving sends only changed fields', async () => {
+  fetchMock.mockImplementation(async (url: string) => Response.json(answers[url] ?? null))
+  location.hash = '#/projects/p1'
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'Two arms' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, i]) => i?.method === 'PATCH')).toBe(true))
+  expect(JSON.parse(fetchMock.mock.calls.find(([, i]) => i?.method === 'PATCH')![1]!.body as string)).toEqual({ description: 'Two arms' })
+})
+
+test('Ollama does not ask for a key, other providers do', async () => {
+  const ollama = (answers['/api/providers'] as object[])[0]
+  fetchMock.mockImplementation(async (url: string) => Response.json(url === '/api/providers' ? [ollama, { ...ollama, id: 'f', name: 'Free', kind: 'openai_compatible' }] : (answers[url] ?? [])))
+  location.hash = '#/settings'
+  render(<App />)
+  expect(await screen.findByLabelText('API key for Free')).toBeTruthy()
+  expect(screen.queryByLabelText('API key for Ollama')).toBeNull()
+})
+
+test('a circuit asks for your decision and sends it', async () => {
+  const task = { id: 'c', key: 'T2', agent: 'electronics_engineer', title: 'Draw the circuit', description: '', acceptance: '', status: 'succeeded', attempts: 1, note: '', needs: ['plan'] }
+  const circuit = { id: 'a1', task_id: 'c', type: 'CircuitDesign', version: 1, author: 'electronics_engineer', model: 'fixed rules, no AI model', state: 'static_checked', created_at: project.created_at,
+    needs_decision: true, decision: null as unknown, content: { components: [{ ref: 'Q1', name: 'Transistor' }], wiring: [{ net: 'GATE', joins: ['Q1 G', 'R1 2'] }], warnings: ['Never connect both supplies'], not_covered: ['Battery'],
+      checks: [{ name: 'Good rule', result: 'pass', detail: 'x' }, { name: 'Look here', result: 'warn', detail: 'y' }] } }
+  const old = { ...circuit, id: 'a0', task_id: 'gone', content: { ...circuit.content, warnings: ['Old warning'] } }
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { circuit.needs_decision = false; circuit.decision = { approved: true, reason: 'Fine', at: project.created_at } }
+    return Response.json(url.endsWith('/tasks') ? [task] : url.endsWith('/artifacts') ? [circuit, old] : (answers[url] ?? null))
+  })
+  location.hash = '#/projects/p1'
+  render(<App />)
+  expect(await screen.findByText('Your decision is needed')).toBeTruthy()
+  expect(screen.getByText('Q1 G, R1 2')).toBeTruthy()
+  expect(screen.getByText(/Not simulated, not built/)).toBeTruthy()
+  expect(screen.queryByText('Old warning')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Fine' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Approve this circuit' }))
+  expect(await screen.findByText(/You approved this/)).toBeTruthy()
+  const post = fetchMock.mock.calls.find(([u, i]) => u === '/api/artifacts/a1/decision' && i?.method === 'POST')
+  expect(JSON.parse(post![1]!.body as string)).toEqual({ approve: true, reason: 'Fine' })
+})

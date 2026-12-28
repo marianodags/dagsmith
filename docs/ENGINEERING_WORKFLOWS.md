@@ -1,0 +1,25 @@
+# Engineering workflows
+
+**Built:** intake, planning, and for small ESP32 watering projects: research, circuit, your approval, firmware, logic tests and audit. The status follows planning, approval and rejection; you set the others by hand.
+
+Idea → brief → plan → parts → circuit → **you approve** → firmware → tests → audit. After a no, change the description and plan again.
+
+| Phase | Output | Status shown |
+|---|---|---|
+| 1 Intake | InventionBrief, first requirements | IDEA |
+| 2 Research | ResearchReport, DatasheetReference | RESEARCHING |
+| 3 Feasibility | Options, cost, risks | FEASIBILITY_REVIEW |
+| 4 Architecture | SystemArchitecture, interfaces | PLANNING |
+| 5 Detailed design | Circuit, mechanical, firmware, BOM | DESIGNING |
+| 6 Digital prototype | Real builds and simulations | IMPLEMENTING, SIMULATING, TESTING |
+| 7 Iteration | Diagnosis and new versions | REVISING |
+| 8 Review | Independent audit, traceability | TESTING |
+| 9 Physical preparation | Assembly, wiring, safety checks | AWAITING_APPROVAL |
+| 10 Closeout | Final documents and package | COMPLETED |
+
+Rules: phase 5 needs human approval of the circuit before firmware starts. Iteration stops after a set number of tries and becomes BLOCKED with the reason. A missing tool makes a step `blocked`, never `passed`.
+
+## Demonstrations
+
+1. **Smart irrigation** (first prompt): ESP32, soil sensor, OLED, pump. Small, one discipline. Best first end-to-end test.
+2. **Gesture-controlled robotic arm** (second prompt): adds mechanical, vision and robotics. The main demonstration.

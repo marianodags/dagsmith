@@ -1,0 +1,191 @@
+"""The soil simulation really compiles and runs when the tool environment is there. ngspice is not installed, so its answers are faked."""
+import re
+
+import pytest
+from test_eda import cap
+from test_specialists import built, ctx, needs_tools, part, report  # noqa: F401 (fixtures)
+
+from jarvis import capabilities, circuit, eda, simulation
+from jarvis.base import AgentError
+from jarvis.firmware import BASE, Limits, config_h, sha256
+from jarvis.safety import ToolResult
+
+PINS = {"PIN_SOIL": 34, "PIN_PUMP": 26, "PIN_SDA": 21, "PIN_SCL": 22}
+CONTROL = (BASE / "include/control.h").read_text("utf-8")
+
+
+def headers(control=CONTROL, **limits):
+    chosen = Limits(**({"dry_percent": 30, "wet_percent": 45, "max_run_seconds": 20, "rest_minutes": 10, "why": "w"} | limits))
+    return {"control.h": control, "config.h": config_h(PINS, chosen)}
+
+
+def scenario(made, name):
+    return next(s for s in made["scenarios"] if s["id"] == name)
+
+
+# --- firmware logic ---
+
+@needs_tools
+def test_the_real_logic_runs_and_the_report_is_honest(built, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(eda, "find", lambda tool: cap(tool=tool))
+    monkeypatch.setattr(simulation, "TOOLS_PY", capabilities.TOOLS_PY)
+    done = simulation.run(built)
+    made = done.content
+    assert done.state == "logic_simulated" and [s["id"] for s in made["scenarios"]] == list(simulation.SCENARIOS)
+    assert all(p["passed"] for s in made["scenarios"] for p in s["properties"]) and all(0 < len(s["series"]) <= 201 for s in made["scenarios"])
+    for s in made["scenarios"]:
+        assert sum(p["pump_s"] for p in s["series"]) == pytest.approx(s["pump_s"], abs=1) and s["longest_s"] <= 20
+    assert scenario(made, "pump_blocked")["end"] == "LOCKED" and scenario(made, "sensor_unplugged")["series"][-1]["reading"] is None
+    assert "invented soil" in made["simulated_logic"] and "not a simulation of the circuit" in made["simulated_logic"] and len(made["assumptions"]) == 11
+    assert not any("locked during normal watering" in f for f in made["findings"])  # slow but useful watering goes on
+    assert made["circuit"]["status"] == "not_run" and made["circuit"]["help"] and made["kicad"]["status"] == "not_checked"
+    assert set(done.files) == {"simulation/pump_switch.cir", "electronics/kicad/circuit.kicad_sch", "electronics/kicad/circuit.net"}
+
+
+@needs_tools
+@pytest.mark.parametrize("old,new,rule", [
+    ("now - startedAt < cfg.maxRunMs", "now - startedAt < cfg.maxRunMs + 1000", "longer than the limit"),
+    ("now - startedAt < cfg.maxRunMs", "now < startedAt + cfg.maxRunMs", "clock starts over"),
+    ("now - stoppedAt < cfg.restMs", "now - stoppedAt < cfg.restMs / 2", "rests long enough"),
+    ("failedRuns >= cfg.maxFailedRuns", "failedRuns > cfg.maxFailedRuns", "too many failed runs"),
+    ("if (percent < 0) {", "if (percent < -1) {", "cannot be trusted"),
+    ("percent <= cfg.dryPercent", "percent < cfg.wetPercent", "only when the soil reads dry"),
+    ("percent <= cfg.dryPercent", "false", "waters when the soil gets dry")])
+def test_broken_logic_is_caught(ctx, old, new, rule):  # noqa: F811
+    assert old in CONTROL
+    with pytest.raises(AgentError, match=rule):
+        simulation.simulate(ctx, headers(CONTROL.replace(old, new)))
+
+
+@needs_tools
+def test_runs_too_short_to_help_are_reported(ctx):  # noqa: F811
+    made = simulation.simulate(ctx, headers(max_run_seconds=2))  # adds 0.7% a run, less than the 2% that counts
+    assert scenario(made, "normal")["end"] == "LOCKED"
+    assert "locked during normal watering" in simulation.findings(made, {"max_run_seconds": 2, "wet_percent": 45})[0]
+
+
+@needs_tools
+def test_limits_that_fit_the_soil_do_not_lock(ctx):  # noqa: F811
+    made = simulation.simulate(ctx, headers(wet_percent=35, max_run_seconds=60))
+    assert scenario(made, "normal")["end"] != "LOCKED" and scenario(made, "normal")["runs"] > 3
+    found = simulation.findings(made, {"max_run_seconds": 60, "wet_percent": 35})
+    assert not any("normal watering" in f for f in found) and any("leak is not detected" in f for f in found)
+
+
+def test_edited_firmware_is_never_run(built):  # noqa: F811
+    built.tool = lambda *a, **k: pytest.fail("it ran")
+    file = built.folder / "firmware/include/control.h"
+    file.write_text("int system(const char*);")
+    with pytest.raises(AgentError, match="changed after the build"):
+        simulation.run(built)
+    built.artifacts["FirmwarePackage"]["files"]["firmware/include/control.h"] = sha256(file.read_bytes())
+    with pytest.raises(AgentError, match="not JARVIS's own version"):
+        simulation.run(built)
+    del built.artifacts["FirmwarePackage"]["files"]["firmware/include/config.h"]
+    with pytest.raises(AgentError, match="not the ones that were built"):
+        simulation.run(built)
+
+
+def test_no_compiler_is_said_plainly(ctx, monkeypatch, tmp_path):  # noqa: F811
+    monkeypatch.setattr(simulation, "TOOLS_PY", tmp_path / "none")
+    with pytest.raises(AgentError, match="not installed"):
+        simulation.simulate(ctx, headers())
+
+
+@pytest.mark.parametrize("ran", [
+    ToolResult(exit_code=0, output=""), ToolResult(exit_code=0, output="RESULT OK"), ToolResult(exit_code=0, output="", timed_out=True), ToolResult(exit_code=0, output="SCENARIO other\nRESULT OK"),
+    ToolResult(exit_code=0, output="PASS before any scenario"), ToolResult(exit_code=0, output="SCENARIO normal\nP a b c d"), ToolResult(exit_code=0, output="SCENARIO normal\nSTAT nonsense"),
+    ToolResult(exit_code=1, output="SCENARIO normal\nFAIL x\nRESULT FAILED")])
+def test_strange_output_is_not_a_result(ran):
+    with pytest.raises(AgentError):
+        simulation.parse(ran)
+
+
+# --- circuit ---
+
+GOOD = """Note: fake
+Index   time            v(low)
+0       0.000000e+00    5.000000e+00
+  Measurements for Transient Analysis
+vds_peak            =  5.431200e+00 at=  6.000100e-03
+vds_on              =  6.800000e-02
+pin_max             =  1.790000e-02 at=  1.000010e-03
+pin_min             =  -1.650000e-02 at=  6.000020e-03
+"""
+
+
+@pytest.fixture
+def spice(ctx, monkeypatch):  # noqa: F811
+    ctx.artifacts |= {"ResearchReport": report(), "CircuitDesign": circuit.build(report())}
+    monkeypatch.setattr(eda, "find", lambda tool: cap("available", "C:/x/ngspice.exe", tool))
+    ctx.answer = ToolResult(exit_code=0, output=GOOD)
+
+    def tool(what, exe, args, safety_class, timeout, cwd):
+        assert args == ["-n", "-b", "pump_switch.cir"] and (cwd / args[-1]).is_file()
+        return ctx.answer
+    ctx.tool = tool
+    return ctx
+
+
+def test_ngspice_results_are_checked_against_limits(spice):
+    made, _ = simulation.pump_switch(spice)
+    assert made["status"] == "ran" and "generic" in made["summary"] and made["values"]["vds_peak"] == 5.4312 and [c["result"] for c in made["checks"]] == ["pass"] * 3
+
+
+@pytest.mark.parametrize("old,new,why", [("5.431200e+00", "5.4e+02", "voltage peak"), ("-1.65", "-6.5", "gate takes"), ("6.800000e-02", "4.9", "turns on fully")])
+def test_a_bad_circuit_result_fails_the_task(spice, old, new, why):
+    spice.answer = ToolResult(exit_code=0, output=GOOD.replace(old, new))
+    with pytest.raises(AgentError, match=why):
+        simulation.pump_switch(spice)
+
+
+@pytest.mark.parametrize("answer", [
+    ToolResult(exit_code=1, output="Error: no such model"), ToolResult(exit_code=0, output=""), ToolResult(exit_code=0, output=GOOD, timed_out=True),
+    ToolResult(exit_code=0, output=GOOD.replace("5.431200e+00", "nan")), ToolResult(exit_code=0, output=GOOD.replace("vds_peak            =", "Error: measure vds_peak failed")),
+    ToolResult(exit_code=0, output=GOOD + "vds_peak = 1.0\n"), ToolResult(exit_code=0, output=GOOD.replace("6.800000e-02", "6.8e999"))])
+def test_a_failed_or_strange_ngspice_run_shows_nothing(spice, answer):
+    spice.answer = answer
+    made, _ = simulation.pump_switch(spice)
+    assert made["status"] == "error" and made["checks"] == [] and made["values"] == {} and "shows nothing" in made["summary"]
+
+
+def test_a_tool_that_cannot_start_does_not_lose_the_logic_result(spice):
+    def broken(*a, **k):
+        raise AgentError("ngspice pump switch could not start")
+    spice.tool = broken
+    assert simulation.pump_switch(spice)[0]["status"] == "error"
+
+
+def test_the_netlist_follows_the_wiring():
+    text, assumptions = simulation.spice(circuit.build(report()), report())
+    rows = {x.split()[0]: x.split()[1:] for x in text.splitlines()}
+    plus = rows["RM1"][0]
+    assert rows["DD1"] == ["low", plus, "GENERIC_SCHOTTKY"] and rows["LM1"][1] == "low" and rows["MQ1"][0] == "low" and rows["MQ1"][2] == "0"
+    assert rows["RR1"][:2] == [rows["Vpin"][1], rows["MQ1"][1]] and rows["RR1"][2] == "180" and rows["RS1"][1] == plus and rows["RF1"][1] == rows["RS1"][0]
+    assert rows["RM1"][2] == "3.33333" and rows["CC1"][2] == "470u" and "RR3" not in rows and assumptions
+    flipped = circuit.build(report())
+    part(flipped, "D1")["pins"].update(K="PUMP_LOW", A="PUMP_5V")
+    assert f"DD1 {plus} low GENERIC_SCHOTTKY" in simulation.spice(flipped, report())[0]
+
+
+def test_nothing_from_the_circuit_can_become_a_command():
+    c = circuit.build(report())
+    for x in c["components"]:
+        x["name"] = x["name"] + "\n.control\nshell calc\n.endc"
+        x["pins"] = {p: {"GATE": "shell", "PUMP_LOW": ".control"}.get(n, n) for p, n in x["pins"].items()}
+    text, _ = simulation.spice(c, report())
+    assert not re.search(r"(?i)control|shell|include|\.lib|calc", text)
+    for damage in (lambda c: part(c, "R1").update(ohm="1\n.control"), lambda c: part(c, "R1").update(ohm=float("nan")), lambda c: part(c, "R1").update(ohm=-1),
+                   lambda c: part(c, "Q1")["pins"].update(G="a\nshell"), lambda c: part(c, "D1").update(ref="D1\n.control"), lambda c: part(c, "C1").update(name="Capacitor")):
+        c = circuit.build(report())
+        damage(c)
+        with pytest.raises(AgentError):
+            simulation.spice(c, report())
+
+
+def test_the_console_build_of_ngspice_is_preferred(spice, monkeypatch, tmp_path):
+    (tmp_path / "ngspice_con.exe").write_bytes(b"")
+    monkeypatch.setattr(eda, "find", lambda tool: cap("error", str(tmp_path / "ngspice.exe"), tool))
+    used = []
+    spice.tool = lambda what, exe, *a, **k: used.append(exe) or spice.answer
+    assert simulation.pump_switch(spice)[0]["status"] == "ran" and used == [tmp_path / "ngspice_con.exe"]

@@ -1,0 +1,105 @@
+import { useState } from 'react'
+import type { Check } from '../api'
+import { Field, List } from '../ui'
+
+type Point = { t_s: number; moisture: number; reading: number | null; pump_s: number }
+type Assumption = { name: string; value: number | string; unit: string; meaning?: string }
+type Scenario = {
+  id: string; title: string; hours: number; runs: number; pump_s: number; longest_s: number; water_ml: number; end: string
+  series: Point[]; properties: { name: string; passed: boolean }[]
+}
+type CircuitRun = {
+  status: 'ran' | 'not_run' | 'error'; tool: string; summary: string; help: string
+  checks: Check[]; assumptions: Assumption[]; not_modelled: string[]
+}
+export type Eda = {
+  files: string[]; status: 'checked' | 'problems' | 'not_checked' | 'error'; tool: string; summary: string; help: string
+  violations: { severity: string; type: string; text: string; where: string[] }[]; limits: string[]
+}
+export type Simulation = {
+  simulated_logic: string; findings: string[]; scenarios: Scenario[]; assumptions: Assumption[]; not_simulated: string[]
+  circuit: CircuitRun; kicad: Eda
+}
+
+const W = 600
+const span = (s: number) => (s >= 7200 ? `${+(s / 3600).toFixed(1)} h` : s >= 120 ? `${+(s / 60).toFixed(1)} min` : `${+s.toFixed(1)} s`)
+
+/** Two strips on one time axis: moisture as a line, pump seconds as bars. */
+function Chart({ s }: { s: Scenario }) {
+  const end = s.series[s.series.length - 1].t_s
+  const most = Math.max(...s.series.map((p) => p.pump_s), 0.1)
+  const x = (t: number) => (t / end) * W
+  const width = Math.max(W / s.series.length, 2)
+  return (
+    <figure>
+      <svg viewBox={`0 0 ${W} 170`} className="w-full rounded border border-line bg-ink" role="img"
+        aria-label={`${s.title}: invented soil moisture over ${span(end)}. The pump ran ${s.runs} times, ${s.pump_s} seconds in all, and it ended ${s.end.toLowerCase()}.`}>
+        {[0, 50, 100].map((v) => <line key={v} x1={0} x2={W} y1={110 - v} y2={110 - v} className="stroke-line" strokeWidth={1} />)}
+        {[0, 50, 100].map((v) => <text key={v} x={4} y={v === 100 ? 20 : 107 - v} className="fill-dim text-[10px]">{v}%</text>)}
+        <polyline points={s.series.map((p) => `${x(p.t_s)},${110 - p.moisture}`).join(' ')} className="fill-none stroke-accent" strokeWidth={2} />
+        <line x1={0} x2={W} y1={160} y2={160} className="stroke-line" strokeWidth={1} />
+        {s.series.filter((p) => p.pump_s > 0).map((p) => (
+          <rect key={p.t_s} x={x(p.t_s) - width} y={160 - (p.pump_s / most) * 35} width={width} height={(p.pump_s / most) * 35} className="fill-warn">
+            <title>{`Pump on ${p.pump_s} s before ${span(p.t_s)}`}</title>
+          </rect>
+        ))}
+      </svg>
+      <figcaption className="mt-1 text-dim">
+        <span className="text-accent">Line</span>: invented soil moisture. <span className="text-warn">Bars</span>: when the pump ran. From 0 to {span(end)}.
+      </figcaption>
+    </figure>
+  )
+}
+
+const Assumptions = ({ items }: { items: Assumption[] }) => (
+  <details>
+    <summary className="cursor-pointer font-semibold">Assumptions, all invented ({items.length})</summary>
+    <ul className="mt-1 list-disc space-y-1 pl-5">{items.map((a) => <li key={a.name}>{a.meaning ?? a.name}: {a.value} {a.unit}</li>)}</ul>
+  </details>
+)
+
+const Help = ({ children }: { children: string }) => (children ? <p className="text-dim">To add it: <span className="break-words font-mono">{children}</span></p> : null)
+
+export function EdaView({ c }: { c: Eda }) {
+  return (
+    <div className="space-y-2">
+      <h3 className="font-semibold">KiCad files</h3>
+      <p className={c.status === 'checked' ? '' : 'text-warn'}>{c.summary}</p>
+      <Help>{c.help}</Help>
+      <List title="Files in the project folder" items={c.files.map((f) => <span className="break-all font-mono">{f}</span>)} />
+      <List title={`What ${c.tool} says`} tone="text-warn" items={c.violations.map((v) => <><b>{v.severity}</b> {v.text}. <span className="text-dim">{v.where.join(', ')}</span></>)} />
+      <List title="Limits" items={c.limits} />
+    </div>
+  )
+}
+
+export function SimulationView({ c }: { c: Simulation }) {
+  const [id, setId] = useState(c.scenarios[0].id)
+  const s = c.scenarios.find((x) => x.id === id) ?? c.scenarios[0]
+  return (
+    <div className="space-y-5">
+      <div className="space-y-4">
+        <h3 className="font-semibold">Firmware logic with invented soil</h3>
+        <p className="rounded border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
+        <List title="Look at this" tone="text-warn" items={c.findings} />
+        <Field label="Situation">
+          <select value={s.id} onChange={(e) => setId(e.target.value)}>{c.scenarios.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select>
+        </Field>
+        <Chart s={s} />
+        <p>The pump ran {s.runs} times, {span(s.longest_s)} at most, {span(s.pump_s)} in all, and moved {s.water_ml} mL. It ended: {s.end.toLowerCase()}.</p>
+        <List title="Rules in this situation" items={s.properties.map((p) => <><span className={p.passed ? 'text-good' : 'text-bad'}>{p.passed ? 'Held' : 'Broken'}.</span> {p.name}</>)} />
+        <Assumptions items={c.assumptions} />
+        <List title="Not simulated" tone="text-warn" items={c.not_simulated} />
+      </div>
+      <div className="space-y-2">
+        <h3 className="font-semibold">Pump switch circuit</h3>
+        <p className={c.circuit.status === 'ran' ? '' : 'text-warn'}>{c.circuit.summary}</p>
+        <Help>{c.circuit.help}</Help>
+        <List title={`Checks by ${c.circuit.tool}`} items={c.circuit.checks.map((x) => <>{x.name}. <span className="text-dim">{x.detail}</span></>)} />
+        <Assumptions items={c.circuit.assumptions} />
+        <List title="Not in this model" items={c.circuit.not_modelled} />
+      </div>
+      <EdaView c={c.kicad} />
+    </div>
+  )
+}

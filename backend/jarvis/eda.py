@@ -1,0 +1,137 @@
+"""KiCad files written straight from the checked wiring, and KiCad's own rule check when KiCad is installed.
+
+No model writes any of this, and there is no board layout.
+"""
+import json
+import re
+import tempfile
+import uuid
+from pathlib import Path
+
+from . import capabilities
+from .base import AgentError, Context
+from .safety import SafetyClass
+
+FOLDER = "electronics/kicad"
+GRID = 2.54
+TYPES = {  # everything else is passive
+    ("supply", "+"): "power_out", ("supply", "-"): "power_out", ("controller", "5V"): "power_in", ("controller", "GND"): "power_in",
+    ("controller", "3V3"): "power_out", ("sensor", "VCC"): "power_in", ("sensor", "GND"): "power_in", ("sensor", "AOUT"): "output",
+    ("display", "VIN"): "power_in", ("display", "GND"): "power_in", ("display", "DATA"): "bidirectional", ("display", "CLK"): "input", ("mosfet", "G"): "input"}
+
+
+def find(tool_id: str) -> capabilities.Capability:
+    return capabilities.check(next(t for t in capabilities.TOOLS if t.id == tool_id))
+
+
+def parts_of(circuit: dict) -> list[dict]:
+    """The components, only if every name in them is safe to write into another program's file."""
+    parts = circuit["components"]
+    refs = [c["ref"] for c in parts]
+    bad = [r for r in refs if not re.fullmatch(r"[A-Z]{1,3}\d{1,3}", r)]
+    bad += [x for c in parts for pin in c["pins"].items() for x in pin if not re.fullmatch(r"[\w+.-]{1,30}", x, re.ASCII)]
+    if bad or not parts or len(set(refs)) != len(refs):
+        raise AgentError(f"The circuit has names that cannot be exported: {', '.join(map(repr, bad))[:300] or 'none, or the same one twice'}")
+    return parts
+
+
+def _q(text: str) -> str:
+    text = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", text).split())
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _id(*key: str) -> str:
+    return f'(uuid "{uuid.uuid5(uuid.NAMESPACE_URL, "jarvis:" + "/".join(key))}")'
+
+
+def _type(c: dict, pin: str) -> str:
+    return "bidirectional" if pin.startswith("GPIO") else TYPES.get((c["kind"], pin), "passive")
+
+
+def netlist(circuit: dict) -> str:
+    parts, nets = parts_of(circuit), {}
+    for c in parts:
+        for pin, net in c["pins"].items():
+            nets.setdefault(net, []).append((c, pin))
+    comps = "".join(f'    (comp (ref {_q(c["ref"])})\n      (value {_q(c["name"])})\n      (libsource (lib "jarvis") (part {_q(c["ref"])}) (description "")))\n' for c in parts)
+    joined = "".join(f'    (net (code "{i}") (name {_q(net)})' + "".join(f'\n      (node (ref {_q(c["ref"])}) (pin {_q(p)}) (pintype "{_type(c, p)}"))' for c, p in ends) + ")\n"
+                     for i, (net, ends) in enumerate(nets.items(), 1))
+    return f'(export (version "E")\n  (design (source "circuit.kicad_sch") (tool "JARVIS"))\n  (components\n{comps}  )\n  (nets\n{joined}  )\n)\n'
+
+
+FONT = "(effects (font (size 1.27 1.27)))"
+HIDDEN = "(effects (font (size 1.27 1.27)) (hide yes))"
+
+
+def _property(key: str, value: str, x: float, y: float, hidden=False) -> str:
+    return f"(property {_q(key)} {_q(value)} (at {x:g} {y:g} 0) {HIDDEN if hidden else FONT})"
+
+
+def schematic(circuit: dict) -> str:
+    """One sheet. Every pin ends on a global label with the name of its net, so there are no wires to draw wrong."""
+    symbols, placed, labels = [], [], []
+    root = _id("root")
+    path = "/" + root.split('"')[1]
+    for i, c in enumerate(parts_of(circuit)):
+        ref, pins = c["ref"], list(c["pins"].items())
+        left = (len(pins) + 1) // 2
+        top = GRID * (left // 2)  # symbol coordinates point up, sheet coordinates point down
+        half, end = 4 * GRID, 5 * GRID
+        cx, cy = 50.8 + 101.6 * (i % 4), 40.64 + 50.8 * (i // 4)
+        above, below = top + 2 * GRID, top - GRID * (left + 1)
+        drawn = []
+        for n, (pin, net) in enumerate(pins):
+            side, y = (-1, top - GRID * n) if n < left else (1, top - GRID * (n - left))
+            drawn.append(f"(pin {_type(c, pin)} line (at {side * end:g} {y:g} {0 if side < 0 else 180}) (length {GRID}) (name {_q(pin)} {FONT}) (number {_q(pin)} {FONT}))")
+            labels.append(f"(global_label {_q(net)} (shape passive) (at {round(cx + side * end, 2):g} {round(cy - y, 2):g} {180 if side < 0 else 0}) "
+                          f"(effects (font (size 1.27 1.27)) (justify {'right' if side < 0 else 'left'})) {_id(ref, pin, 'label')})")
+        flags = "(exclude_from_sim no) (in_bom yes) (on_board yes)"
+        symbols.append(
+            f'(symbol "jarvis:{ref}" (pin_numbers hide) (pin_names (offset 0.508)) {flags}\n      '
+            + " ".join([_property("Reference", re.sub(r"\d", "", ref), 0, above), _property("Value", c["name"], 0, below), _property("Footprint", "", 0, 0, True), _property("Datasheet", "", 0, 0, True)])
+            + f'\n      (symbol "{ref}_0_1" (rectangle (start {-half:g} {top + GRID:g}) (end {half:g} {below + GRID:g}) (stroke (width 0.254) (type default)) (fill (type background))))'
+            + f'\n      (symbol "{ref}_1_1"\n        ' + "\n        ".join(drawn) + "))")
+        placed.append(
+            f'(symbol (lib_id "jarvis:{ref}") (at {round(cx, 2):g} {round(cy, 2):g} 0) (unit 1) {flags} (dnp no) {_id(ref)}\n    '
+            + "\n    ".join([_property("Reference", ref, cx, cy - above), _property("Value", c["name"], cx, cy - below), _property("Footprint", "", cx, cy, True), _property("Datasheet", "", cx, cy, True),
+                              *(f"(pin {_q(pin)} {_id(ref, pin)})" for pin, _ in pins)])
+            + f'\n    (instances (project "circuit" (path "{path}" (reference "{ref}") (unit 1)))))')
+    body = "\n  ".join(['(paper "A3")', '(title_block (title "Wiring from JARVIS") (comment 1 "Not a board layout. Pin numbers are pin names, and no footprints are chosen."))',
+                        "(lib_symbols\n    " + "\n    ".join(symbols) + "\n  )", *labels, *placed, '(sheet_instances (path "/" (page "1")))'])
+    return f'(kicad_sch (version 20231120) (generator "jarvis") (generator_version "8.0")\n  {root}\n  {body}\n)\n'
+
+
+def parse_erc(text: str) -> list[dict]:
+    """Violations from kicad-cli's JSON report. Anything that is not such a report is an error, never a clean result."""
+    try:
+        return [{"severity": str(v["severity"])[:20], "type": str(v["type"])[:80], "text": str(v["description"])[:300],
+                 "where": [str(i["description"])[:200] for i in v["items"][:5]]} for sheet in json.loads(text)["sheets"] for v in sheet["violations"]][:200]
+    except (ValueError, KeyError, TypeError) as e:
+        raise AgentError("KiCad's report could not be read") from e
+
+
+def export(ctx: Context) -> tuple[dict, dict[str, str]]:
+    """The report, and the files to save. KiCad checks a copy in a temporary folder."""
+    circuit = ctx.artifacts["CircuitDesign"]
+    files = {f"{FOLDER}/circuit.kicad_sch": schematic(circuit), f"{FOLDER}/circuit.net": netlist(circuit)}
+    report = {"files": list(files), "status": "not_checked", "tool": "", "violations": [], "help": "",
+              "limits": ["There is no board layout. JARVIS does not make one.", "No footprints are chosen, and pin numbers are pin names. Set both before you draw a board.",
+                         "This is a drawing of the checked wiring, not a design to send to a factory."]}
+    kicad = find("kicad")
+    if kicad.status != "available":
+        why = "KiCad is not installed" if kicad.status == "missing" else "KiCad was found but does not start"
+        return report | {"summary": f"The files were written, but no KiCad program has opened or checked them. {why}.", "help": kicad.help}, files
+    try:
+        with tempfile.TemporaryDirectory(prefix="jarvis-kicad-") as temp:
+            (Path(temp) / "circuit.kicad_sch").write_text(files[f"{FOLDER}/circuit.kicad_sch"], "utf-8", newline="\n")
+            ran = ctx.tool("KiCad rule check", kicad.path, ["sch", "erc", "--format", "json", "--severity-all", "--output", "erc.json", "circuit.kicad_sch"],
+                           SafetyClass.SOFTWARE_EXECUTION, 120, cwd=Path(temp))
+            made = Path(temp) / "erc.json"
+            if not ran.ok or not made.is_file():
+                raise AgentError("It took over 2 minutes" if ran.timed_out else ran.output.strip()[-300:] or "It wrote no report")
+            found = parse_erc(made.read_text("utf-8", "replace"))
+    except AgentError as e:
+        return report | {"status": "error", "summary": f"The files were written, but KiCad's check did not work: {e}"}, files
+    errors = sum(v["severity"] == "error" for v in found)
+    return report | {"status": "problems" if errors else "checked", "tool": f"KiCad {kicad.version}".strip(), "violations": found,
+                     "summary": f"KiCad's electrical rule check ran on the schematic: {errors} errors, {len(found) - errors} other notes."}, files

@@ -1,0 +1,489 @@
+"""HTTP API and static frontend. Listens on this computer only."""
+import secrets
+import time
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import assistant, backup, capabilities, config, core, hardware, knowledge, projects, providers, voice
+from .db import (AICall, AIProvider, Artifact, AuditLog, Decision, EngineeringTask, ModelConfiguration, Project, ProjectStatus, ProviderKind,
+                 Setting, TaskDependency, migrate, session)
+from .safety import SafetyClass, audit
+
+DB = Annotated[Session, Depends(session)]
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300), AfterValidator(providers.check_url)]
+
+
+def require_token(authorization: Annotated[str, Header()] = ""):
+    if not secrets.compare_digest(authorization.encode(), f"Bearer {config.api_token()}".encode()):
+        raise HTTPException(401, "Open JARVIS with the link printed in its terminal window")
+
+
+@asynccontextmanager
+async def lifespan(_):
+    migrate()
+    core.recover()
+    yield
+
+
+app = FastAPI(title="JARVIS Engineering Laboratory", lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
+
+
+@app.exception_handler(providers.ProviderError)
+def provider_failed(_, e: providers.ProviderError):
+    return JSONResponse({"detail": str(e)}, 502)
+
+
+# --- health and overview ---
+
+@app.get("/api/health")
+def health(db: DB):
+    db.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+_caps: tuple[float, list[capabilities.Capability]] = (0, [])
+
+
+@api.get("/capabilities")
+def get_capabilities(refresh: bool = False) -> list[capabilities.Capability]:
+    global _caps
+    if refresh or not _caps[1] or time.monotonic() - _caps[0] > 600:
+        _caps = (time.monotonic(), capabilities.discover())
+    return _caps[1]
+
+
+class EventOut(BaseModel):
+    id: int
+    at: str
+    action: str
+    safety_class: str
+    outcome: str
+    detail: str
+    project_id: str | None
+
+
+def iso(value) -> str:  # SQLite drops the zone; every stored time is UTC
+    return value.isoformat().removesuffix("+00:00") + "Z"
+
+
+@api.get("/events")
+def events(db: DB, project_id: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 30) -> list[EventOut]:
+    query = select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)
+    if project_id:
+        query = query.where(AuditLog.project_id == project_id)
+    return [EventOut(id=e.id, at=iso(e.at), action=e.action, safety_class=e.safety_class, outcome=e.outcome, detail=e.detail,
+                     project_id=e.project_id) for e in db.scalars(query)]
+
+
+@api.get("/overview")
+def overview(db: DB):
+    counts = dict(db.execute(select(Project.status, func.count()).group_by(Project.status)).all())
+    calls, tin, tout, cost, unpriced = db.execute(select(
+        func.count(), func.coalesce(func.sum(AICall.tokens_in), 0), func.coalesce(func.sum(AICall.tokens_out), 0),
+        func.sum(AICall.cost_usd), func.count().filter(AICall.ok, AICall.cost_usd.is_(None)))).one()
+    default = db.get(ModelConfiguration, "default")
+    return {"projects": counts, "system": capabilities.system(),
+            "default_model": f"{default.provider.name}: {default.model}" if default else None,
+            "ai_usage": {"calls": calls, "tokens_in": tin, "tokens_out": tout, "cost_usd": cost, "calls_without_price": unpriced}}
+
+
+# --- projects ---
+
+@app.exception_handler(core.Conflict)
+def conflict(_, e: core.Conflict):
+    return JSONResponse({"detail": str(e)}, 409)
+
+
+class ProjectIn(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    description: str = Field("", max_length=20_000)
+    disciplines: list[Name] = Field([], max_length=20)
+
+
+class ProjectPatch(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
+    description: str | None = Field(None, max_length=20_000)
+    disciplines: list[Name] | None = Field(None, max_length=20)
+    status: ProjectStatus | None = None
+
+
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    status: ProjectStatus
+    disciplines: list[str]
+    folder: str
+    created_at: str
+    updated_at: str
+
+
+def project_out(p: Project) -> ProjectOut:
+    return ProjectOut(id=p.id, name=p.name, description=p.description, status=p.status, disciplines=p.disciplines,
+                      folder=str(projects.workspace(p)), created_at=iso(p.created_at), updated_at=iso(p.updated_at))
+
+
+def find_project(project_id: str, db: DB) -> Project:
+    if not (p := db.get(Project, project_id)):
+        raise HTTPException(404, "Project not found")
+    return p
+
+
+FoundProject = Annotated[Project, Depends(find_project)]
+
+
+@api.get("/projects")
+def list_projects(db: DB, archived: bool = False) -> list[ProjectOut]:
+    query = select(Project).order_by(Project.updated_at.desc())
+    if not archived:
+        query = query.where(Project.status != ProjectStatus.ARCHIVED)
+    return [project_out(p) for p in db.scalars(query)]
+
+
+@api.post("/projects", status_code=201)
+def create_project(body: ProjectIn, db: DB) -> ProjectOut:
+    return project_out(projects.create(db, body.name, body.description, body.disciplines))
+
+
+@api.get("/projects/{project_id}")
+def get_project(p: FoundProject) -> ProjectOut:
+    return project_out(p)
+
+
+@api.patch("/projects/{project_id}")
+def patch_project(p: FoundProject, body: ProjectPatch, db: DB) -> ProjectOut:
+    if not projects.workspace(p).is_dir():
+        raise HTTPException(409, "The project folder is missing. Restore it, then try again")
+    changes = body.model_dump(exclude_none=True)
+    for field, value in changes.items():
+        setattr(p, field, value)
+    db.flush()
+    note = projects.save(p, f"Update {', '.join(changes) or 'nothing'}")
+    audit(db, "project.update", SafetyClass.FILE_MODIFICATION, "ok", f"{', '.join(changes)}: {note}", p.id)
+    db.commit()
+    return project_out(p)
+
+
+# --- JARVIS Core ---
+
+class AgentOut(BaseModel):
+    id: str
+    name: str
+    discipline: str
+    role: str
+    ready: bool
+    phase: int
+
+
+class TaskOut(BaseModel):
+    id: str
+    key: str
+    agent: str
+    title: str
+    description: str
+    acceptance: str
+    status: str
+    attempts: int
+    note: str
+    needs: list[str]
+
+
+class DecisionOut(BaseModel):
+    approved: bool
+    reason: str
+    at: str
+
+
+class ArtifactOut(BaseModel):
+    id: str
+    task_id: str
+    type: str
+    version: int
+    author: str
+    model: str
+    state: str
+    content: dict
+    created_at: str
+    needs_decision: bool  # you must say yes before the next specialist starts
+    decision: DecisionOut | None
+
+
+@api.get("/agents")
+def agents() -> list[AgentOut]:
+    return [AgentOut(id=a.id, name=a.name, discipline=a.discipline, role=a.role, ready=a.run is not None, phase=a.phase) for a in core.AGENTS.values()]
+
+
+@api.get("/projects/{project_id}/tasks")
+def tasks(p: FoundProject, db: DB) -> list[TaskOut]:
+    rows = core.latest_round(db, p.id)
+    keys = {t.id: t.key for t in rows}
+    needs: dict[str, list[str]] = {}
+    for d in db.scalars(select(TaskDependency).where(TaskDependency.task_id.in_(keys))):
+        needs.setdefault(d.task_id, []).append(keys[d.needs_id])
+    return [TaskOut(needs=needs.get(t.id, []), **{f: getattr(t, f) for f in TaskOut.model_fields if f != "needs"}) for t in rows]
+
+
+@api.get("/projects/{project_id}/artifacts")
+def artifacts(p: FoundProject, db: DB) -> list[ArtifactOut]:
+    """Every version, newest first."""
+    rows = db.scalars(select(Artifact).where(Artifact.project_id == p.id).order_by(Artifact.created_at.desc(), Artifact.version.desc()))
+    rows = list(rows)
+    made = {d.artifact_id: DecisionOut(approved=d.approved, reason=d.reason, at=iso(d.at))
+            for d in db.scalars(select(Decision).join(Artifact, Artifact.id == Decision.artifact_id).where(Artifact.project_id == p.id))}
+    current = {t.id for t in core.latest_round(db, p.id) if core.AGENTS[t.agent].gate}
+    return [ArtifactOut(created_at=iso(a.created_at), decision=made.get(a.id), needs_decision=a.task_id in current and a.id not in made,
+                        **{f: getattr(a, f) for f in ("id", "task_id", "type", "version", "author", "model", "state", "content")}) for a in rows]
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+
+
+@api.post("/artifacts/{artifact_id}/decision", status_code=202)
+def decide(artifact_id: str, body: DecisionIn, db: DB):
+    if not (a := db.get(Artifact, artifact_id)):
+        raise HTTPException(404, "Document not found")
+    core.decide(db, a, body.approve, body.reason)
+
+
+@api.post("/projects/{project_id}/plan", status_code=202)
+def plan(p: FoundProject, db: DB):
+    if not projects.workspace(p).is_dir():
+        raise HTTPException(409, "The project folder is missing. Restore it, then try again")
+    if not db.get(ModelConfiguration, "default"):
+        raise HTTPException(409, "Choose a default model in Settings first")
+    core.begin(db, p)
+
+
+@api.post("/projects/{project_id}/cancel", status_code=202)
+def cancel(p: FoundProject, db: DB):
+    core.cancel(db, p)
+
+
+@api.post("/tasks/{task_id}/retry", status_code=202)
+def retry(task_id: str, db: DB):
+    if not (t := db.get(EngineeringTask, task_id)):
+        raise HTTPException(404, "Task not found")
+    core.retry(db, t)
+
+
+# --- AI providers and models ---
+
+class ProviderIn(BaseModel):
+    name: Name
+    kind: ProviderKind
+    base_url: Url
+    api_key: SecretStr | None = Field(None, max_length=1000)
+
+
+class ProviderPatch(BaseModel):
+    name: Name | None = None
+    base_url: Url | None = None
+    api_key: SecretStr | None = Field(None, max_length=1000)  # empty text removes the stored key
+
+
+class ProviderOut(BaseModel):
+    id: str
+    name: str
+    kind: ProviderKind
+    base_url: str
+    key_source: str  # keychain | environment | none
+
+
+def provider_out(p: AIProvider) -> ProviderOut:
+    return ProviderOut(id=p.id, name=p.name, kind=p.kind, base_url=p.base_url, key_source=providers.get_key(p)[1])
+
+
+def find_provider(provider_id: str, db: DB) -> AIProvider:
+    if not (p := db.get(AIProvider, provider_id)):
+        raise HTTPException(404, "Provider not found")
+    return p
+
+
+FoundProvider = Annotated[AIProvider, Depends(find_provider)]
+
+
+def store_key(provider_id: str, key: SecretStr) -> None:
+    try:
+        if value := key.get_secret_value().strip():
+            providers.set_key(provider_id, value)
+        else:
+            providers.delete_key(provider_id)
+    except providers.KeyringError as e:
+        raise HTTPException(500, "The system keychain refused to store the key. Use an environment variable") from e
+
+
+@api.get("/providers")
+def list_providers(db: DB) -> list[ProviderOut]:
+    return [provider_out(p) for p in db.scalars(select(AIProvider).order_by(AIProvider.name))]
+
+
+@api.post("/providers", status_code=201)
+def create_provider(body: ProviderIn, db: DB) -> ProviderOut:
+    p = AIProvider(name=body.name, kind=body.kind, base_url=body.base_url)
+    db.add(p)
+    try:
+        db.flush()
+    except IntegrityError as e:
+        raise HTTPException(409, "A provider with this name already exists") from e
+    if body.api_key:
+        store_key(p.id, body.api_key)
+    audit(db, "provider.create", SafetyClass.FILE_MODIFICATION, "ok", p.name)
+    db.commit()
+    return provider_out(p)
+
+
+@api.patch("/providers/{provider_id}")
+def patch_provider(p: FoundProvider, body: ProviderPatch, db: DB) -> ProviderOut:
+    moved = body.base_url and body.base_url != p.base_url
+    p.name, p.base_url = body.name or p.name, body.base_url or p.base_url
+    try:
+        db.flush()
+    except IntegrityError as e:
+        raise HTTPException(409, "A provider with this name already exists") from e
+    if body.api_key is not None:
+        store_key(p.id, body.api_key)
+    elif moved:
+        providers.delete_key(p.id)  # a key saved for one address must not be sent to another
+    audit(db, "provider.update", SafetyClass.FILE_MODIFICATION, "ok", p.name)
+    db.commit()
+    return provider_out(p)
+
+
+@api.delete("/providers/{provider_id}", status_code=204)
+def delete_provider(p: FoundProvider, db: DB):
+    if db.scalar(select(ModelConfiguration).where(ModelConfiguration.provider_id == p.id).limit(1)):
+        raise HTTPException(409, "A model role still uses this provider. Change that role first")
+    provider_id = p.id
+    db.delete(p)
+    audit(db, "provider.delete", SafetyClass.FILE_MODIFICATION, "ok", p.name)
+    db.commit()
+    providers.delete_key(provider_id)
+
+
+@api.get("/providers/{provider_id}/models")
+def provider_models(p: FoundProvider) -> list[str]:
+    return providers.list_models(p)
+
+
+class ModelIn(BaseModel):
+    provider_id: str
+    model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    timeout_s: int = Field(300, ge=5, le=1800)
+    max_retries: int = Field(2, ge=0, le=5)
+    price_in: float | None = Field(None, ge=0)
+    price_out: float | None = Field(None, ge=0)
+
+
+class ModelOut(ModelIn):
+    model_config = ConfigDict(from_attributes=True)
+    role: str
+
+
+Role = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,59}$")]
+
+
+@api.get("/models")
+def list_model_configs(db: DB) -> list[ModelOut]:
+    return db.scalars(select(ModelConfiguration).order_by(ModelConfiguration.role)).all()
+
+
+@api.put("/models/{role}")
+def put_model(role: Role, body: ModelIn, db: DB) -> ModelOut:
+    if not db.get(AIProvider, body.provider_id):
+        raise HTTPException(422, "Choose an existing provider")
+    cfg = db.merge(ModelConfiguration(role=role, **body.model_dump()))
+    audit(db, "model.set", SafetyClass.FILE_MODIFICATION, "ok", f"{role}: {body.model}")
+    db.commit()
+    return cfg
+
+
+@api.delete("/models/{role}", status_code=204)
+def delete_model(role: Role, db: DB):
+    if not (cfg := db.get(ModelConfiguration, role)):
+        raise HTTPException(404, "Role not found")
+    db.delete(cfg)
+    audit(db, "model.delete", SafetyClass.FILE_MODIFICATION, "ok", role)
+    db.commit()
+
+
+@api.post("/models/{role}/test")
+def test_model(role: Role, db: DB) -> providers.Completion:
+    """A real, very small request, so a green result means the model answered."""
+    return providers.complete(db, role, [{"role": "user", "content": "Reply with the single word READY."}], max_tokens=512)
+
+
+# --- settings ---
+
+class Settings(BaseModel):
+    operator_name: str = Field("", max_length=80)
+
+
+@api.get("/settings")
+def get_settings(db: DB) -> Settings:
+    return Settings(**{s.key: s.value for s in db.scalars(select(Setting)) if s.key in Settings.model_fields})
+
+
+@api.put("/settings")
+def put_settings(body: Settings, db: DB) -> Settings:
+    for key, value in body.model_dump().items():
+        db.merge(Setting(key=key, value=value))
+    audit(db, "settings.update", SafetyClass.FILE_MODIFICATION, "ok")
+    db.commit()
+    return body
+
+
+# --- backups ---
+
+class BackupOut(BaseModel):
+    name: str
+    bytes: int
+
+
+def backup_out(f) -> BackupOut:
+    return BackupOut(name=f.name, bytes=f.stat().st_size)
+
+
+@api.get("/backups")
+def backups():
+    return {"folder": str(backup.FOLDER), "files": [backup_out(f) for f in backup.existing()]}
+
+
+@api.post("/backups", status_code=201)
+def make_backup(db: DB) -> BackupOut:
+    try:
+        made = backup.create()
+    except (OSError, RuntimeError) as e:
+        raise HTTPException(500, f"No backup was made. {e}") from e
+    audit(db, "backup.create", SafetyClass.FILE_MODIFICATION, "ok", made.name)
+    db.commit()
+    return backup_out(made)
+
+
+for part in (assistant, voice, knowledge, hardware):
+    api.include_router(part.router)
+app.include_router(api)
+
+
+class Frontend(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"  # ask every time, or an updated JARVIS keeps showing its old screens
+        return response
+
+
+if config.FRONTEND.is_dir():
+    app.mount("/", Frontend(directory=config.FRONTEND, html=True))

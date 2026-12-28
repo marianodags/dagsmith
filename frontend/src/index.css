@@ -1,0 +1,30 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink: #0a1120;
+  --color-panel: #101a2e;
+  --color-raised: #17243d;
+  --color-line: #263653;
+  --color-text: #e3eaf5;
+  --color-dim: #94a5c0;
+  --color-accent: #38bdd8;
+  --color-good: #4ccf9b;
+  --color-warn: #f0b757;
+  --color-bad: #f58282;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', Consolas, monospace;
+}
+
+@layer base {
+  body { @apply bg-ink text-text font-sans text-sm; }
+  button, select { @apply cursor-pointer; }
+  button:disabled { @apply cursor-not-allowed opacity-50; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  input, select, textarea { @apply w-full rounded border border-line bg-ink px-3 py-2 text-text placeholder:text-dim; }
+}
+
+@layer components {
+  .btn { @apply rounded border border-line bg-raised px-3 py-2 font-medium hover:border-accent; }
+  .btn-main { @apply rounded bg-accent px-3 py-2 font-semibold text-ink hover:brightness-110; }
+  .panel { @apply rounded-lg border border-line bg-panel p-4; }
+}

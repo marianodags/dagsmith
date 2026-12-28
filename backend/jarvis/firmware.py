@@ -1,0 +1,94 @@
+"""Embedded Engineer: sets up the tested firmware base for this circuit and compiles it with PlatformIO.
+
+The model chooses watering limits only, inside hard bounds. It writes no code. Nothing here can load firmware onto a board.
+"""
+import hashlib
+import re
+import threading
+import time
+from pathlib import Path
+
+from pydantic import BaseModel, Field, model_validator
+
+from . import config
+from .base import HONESTY, AgentError, Context, Result, Text
+from .capabilities import TOOLS_PY
+from .safety import SafetyClass
+
+BASE = Path(__file__).parent / "firmware_base"
+TEMPLATE = ["include/control.h", "src/main.cpp", "test/test_control.cpp"]
+PLATFORM, LIBRARIES = "espressif32@9.0.0", ["adafruit/Adafruit SSD1306@2.5.18", "adafruit/Adafruit GFX Library@2.0.1", "adafruit/Adafruit BusIO@1.17.4"]
+_building = threading.Lock()  # one compile at a time, it uses every core
+
+
+class Limits(BaseModel):
+    dry_percent: int = Field(ge=10, le=60, description="Start watering at or below this moisture")
+    wet_percent: int = Field(ge=15, le=90, description="Stop watering at or above this moisture, at least 5 above dry_percent")
+    max_run_seconds: int = Field(ge=2, le=120, description="Longest single pump run")
+    rest_minutes: int = Field(ge=1, le=240, description="Pause between runs so water can soak in")
+    why: Text = Field(description="Short reason, naming what is a guess")
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.wet_percent < self.dry_percent + 5:
+            raise ValueError("wet_percent must be at least 5 above dry_percent")
+        return self
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def pin_of(circuit: dict, net: str) -> int | None:
+    controller = next(c for c in circuit["components"] if c["kind"] == "controller")
+    return next((int(p[4:]) for p, n in controller["pins"].items() if n == net and p.startswith("GPIO")), None)
+
+
+def config_h(pins: dict[str, int | None], limits: Limits) -> str:
+    oled = pins["PIN_SDA"] is not None
+    rows = {**{k: v for k, v in pins.items() if v is not None}, "HAS_OLED": int(oled), "DRY_PERCENT": limits.dry_percent, "WET_PERCENT": limits.wet_percent,
+            "MAX_RUN_MS": f"{limits.max_run_seconds * 1000}UL", "REST_MS": f"{limits.rest_minutes * 60_000}UL", "MAX_FAILED_RUNS": 3}
+    return "// Made by JARVIS from the approved circuit.\n#pragma once\n" + "".join(f"#define {k} {v}\n" for k, v in rows.items())
+
+
+def platformio_ini(oled: bool) -> str:
+    libs = "lib_deps =\n" + "".join(f"  {x}\n" for x in LIBRARIES) if oled else ""
+    return f"[env:esp32dev]\nplatform = {PLATFORM}\nboard = esp32dev\nframework = arduino\nmonitor_speed = 115200\n{libs}"
+
+
+def write_firmware(ctx: Context) -> Result:
+    circuit = ctx.artifacts["CircuitDesign"]
+    pins = {"PIN_SOIL": pin_of(circuit, "SOIL"), "PIN_PUMP": pin_of(circuit, "PUMP_CTRL"), "PIN_SDA": pin_of(circuit, "SDA"), "PIN_SCL": pin_of(circuit, "SCL")}
+    if pins["PIN_SOIL"] is None or pins["PIN_PUMP"] is None:
+        raise AgentError("JARVIS only has tested firmware for watering: it needs both the soil sensor and the pump")
+    if not TOOLS_PY.exists():
+        raise AgentError("PlatformIO is not installed. The README shows how to add the tool environment")
+    limits = ctx.ask(Limits, f"{HONESTY} Choose safe starting limits for an automatic plant waterer. Follow any limit the requirements give. "
+                     "The pump moves about 100 mL per minute. When unsure, water less.", ctx.brief())
+    files = {f"firmware/{f}": (BASE / f).read_text("utf-8") for f in TEMPLATE}
+    files |= {"firmware/include/config.h": config_h(pins, limits), "firmware/platformio.ini": platformio_ini(pins["PIN_SDA"] is not None),
+              "firmware/.gitignore": ".pio/\n"}
+    with _building:
+        ctx.save("Write firmware", files)
+        folder = ctx.folder / "firmware"
+        binary = folder / ".pio/build/esp32dev/firmware.bin"
+        binary.unlink(missing_ok=True)  # an old file must never pass for this build
+        started = time.monotonic()
+        built = ctx.tool("PlatformIO build", TOOLS_PY, ["-m", "platformio", "run"], SafetyClass.BUILD_OPERATION, 1800, cwd=folder,
+                         env={"PLATFORMIO_BUILD_CACHE_DIR": str(config.DATA / "pio-cache"), "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"})
+        seconds = round(time.monotonic() - started)
+        if not built.ok or not binary.exists():
+            errors = re.findall(r"(?im)^.*\berror\b.*$", built.output)
+            raise AgentError("The firmware did not compile. " + ("It took over 30 minutes" if built.timed_out else " | ".join(errors[:4])[:800] or built.output[-500:]))
+        image = binary.read_bytes()
+        images = {f.name: sha256(f.read_bytes()) for f in sorted(binary.parent.glob("*.bin"))}
+    size = {k: [int(x) for x in m.groups()] if (m := re.search(rf"{k}:.*used (\d+) bytes from (\d+)", built.output)) else None for k in ("RAM", "Flash")}
+    return Result({
+        "board": "esp32dev", "platform": PLATFORM, "libraries": LIBRARIES if pins["PIN_SDA"] is not None else [],
+        "pins": {k: v for k, v in pins.items() if v is not None}, "limits": limits.model_dump(),
+        "files": {k: sha256(v.encode()) for k, v in files.items()},
+        "build": {"tool": "PlatformIO", "exit_code": built.exit_code, "seconds": seconds, "ram": size["RAM"], "flash": size["Flash"],
+                  "binary": "firmware/.pio/build/esp32dev/firmware.bin", "binary_bytes": len(image), "binary_sha256": sha256(image), "images": images},
+        "notes": ["The pump stays off until you calibrate: send DRY with the sensor in dry soil, WET in wet soil, then RUN.",
+                  "Compiled only. It has never run on a board."],
+    }, "compiled")

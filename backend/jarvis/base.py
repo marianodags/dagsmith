@@ -1,0 +1,95 @@
+"""What every agent is made of: its definition, what it may see and how it asks a model or runs a tool."""
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Annotated, TypeVar
+
+from pydantic import BaseModel, StringConstraints, ValidationError
+from sqlalchemy.orm import Session
+
+from . import providers
+from .safety import SafetyClass, ToolResult, audit, run_tool
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+T = TypeVar("T", bound=BaseModel)
+
+HONESTY = ("You work in JARVIS, a personal engineering laboratory. Be concrete and realistic. Never invent part numbers, "
+           "specifications, prices or test results. Write short plain sentences.")
+
+
+class AgentError(Exception):
+    pass
+
+
+@dataclass
+class Result:
+    """What a specialist hands over. `state` says how far the work was really checked."""
+    content: dict
+    state: str = "proposed"
+    files: dict[str, str] = field(default_factory=dict)  # path in the project folder: text
+
+
+@dataclass
+class Context:
+    """Everything one agent may see: the project, this round's artifacts, its own model and its tools."""
+    db: Session
+    task_id: str
+    agent: str
+    name: str
+    description: str
+    artifacts: dict[str, dict] = field(default_factory=dict)
+    model: str = "fixed rules, no AI model"
+    project_id: str | None = None
+    folder: Path | None = None
+    save: Callable[[str, dict[str, str]], str] | None = None  # writes files into the project folder and commits
+
+    def ask(self, schema: type[T], system: str, request: str, max_tokens: int = 6000) -> T:
+        """Get an answer that fits the schema. A bad answer is sent back with the reason, twice at most."""
+        rules = f"{system}\n\nReply with one JSON object and nothing else. It must fit this JSON Schema:\n{json.dumps(schema.model_json_schema())}"
+        messages = [{"role": "user", "content": request}]
+        for _ in range(3):
+            answer = providers.complete(self.db, self.agent, messages, rules, max_tokens, self.task_id)
+            self.model = f"{answer.provider}: {answer.model}"
+            text = re.sub(r"(?s)<think>.*?</think>", "", answer.text)
+            try:
+                return schema.model_validate_json(text[text.find("{"): text.rfind("}") + 1])
+            except ValidationError as e:
+                problem = "; ".join(f"{'.'.join(map(str, x['loc'])) or 'answer'}: {x['msg']}" for x in e.errors()[:5])
+                messages += [{"role": "assistant", "content": answer.text or "(empty)"},
+                             {"role": "user", "content": f"That did not fit: {problem}. Send the whole corrected JSON object."}]
+        raise AgentError(f"{self.model} gave three answers that did not fit. Last problem: {problem}")
+
+    def tool(self, what: str, exe: str | Path, args: list[str], safety_class: SafetyClass, timeout: float, **options) -> ToolResult:
+        """Run a program and leave a record of it."""
+        try:
+            result = run_tool(exe, args, safety_class=safety_class, timeout=timeout, **options)
+        except OSError as e:
+            raise AgentError(f"{what} could not start: {e}") from e
+        outcome = "timed out" if result.timed_out else f"exit code {result.exit_code}"
+        audit(self.db, "tool.run", safety_class, "ok" if result.ok else "failed", f"{what}: {outcome}", self.project_id)
+        self.db.commit()
+        return result
+
+    def brief(self) -> str:
+        """The project in words, for a prompt."""
+        plan = self.artifacts.get("EngineeringPlan", {})
+        return (f"Project: {self.name}\n\nIdea:\n{self.description or self.name}\n\nRequirements:\n"
+                f"{json.dumps(plan.get('requirements', []), ensure_ascii=False)}")
+
+
+@dataclass(frozen=True)
+class Agent:
+    id: str
+    name: str
+    discipline: str
+    role: str
+    phase: int
+    output: str = ""  # artifact type
+    file: str = ""  # where the artifact is saved in the project folder
+    run: Callable[[Context], BaseModel | Result] | None = None
+    inputs: tuple[str, ...] = ()  # artifact types it cannot work without
+    uses: tuple[str, ...] = ()  # artifact types it waits for when the plan makes them
+    gate: bool = False  # you must approve its result before anyone builds on it
