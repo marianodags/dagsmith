@@ -8,7 +8,9 @@ static void check(const char *name, bool ok) {
   printf("%s %s\n", ok ? "PASS" : "FAIL", name);
   if (!ok) failures++;
 }
-static const ControlConfig CFG = {DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS};
+static const ControlConfig CFG = {DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS, MAX_DAY_MS};
+static const ControlConfig NO_DAY_LIMIT = {DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS, UINT32_MAX};
+static const uint32_t DAY = 24 * 3600000UL;
 static const uint32_t STEP = 200;
 
 int main() {
@@ -40,7 +42,7 @@ int main() {
     check("a person can clear the lock, rest still applies", !p.update(t + 1, 0) && p.update(t + REST_MS, 0));
   }
   {
-    PumpControl p(CFG);  // a big pot: every run helps a little, none reaches the wet limit
+    PumpControl p(NO_DAY_LIMIT);  // a big pot: every run helps a little, none reaches the wet limit
     uint32_t t = 0;
     bool ran = true;
     for (int i = 0; i < MAX_FAILED_RUNS + 2; i++) {
@@ -69,10 +71,39 @@ int main() {
   }
   {
     PumpControl on(CFG), off(CFG);
-    on.boot(true, 0);
-    off.boot(false, 0);
+    on.boot(true, 0, 0);
+    off.boot(false, 0, 0);
     check("rests first after a restart", !on.update(0, 0) && !on.update(REST_MS - 1, 0) && on.update(REST_MS, 0) && on.automatic());
     check("a stopped pump stays off after a restart", !off.update(0, 0) && !off.update(2 * REST_MS, 0) && !off.automatic());
+  }
+  {
+    // A leak: every run looks useful, but the soil is dry again soon after.
+    ControlConfig cfg = CFG;
+    cfg.restMs = 60000;
+    PumpControl p(cfg);
+    uint32_t t = 0, on = 0;
+    for (; t < DAY && p.state() != PumpState::Locked; t += STEP)
+      if (p.update(t, p.state() == PumpState::Resting ? dry + MIN_RISE : dry)) on += STEP;
+    check("a leak locks the pump at the daily limit", p.state() == PumpState::Locked && p.dayLimitReached() && on <= MAX_DAY_MS);
+    check("the daily limit stays locked the next day", !p.update(t + 2 * DAY, 0) && !p.automatic());
+    p.resume(t + 2 * DAY);
+    check("a person starts the day's count again", p.dayMs() == 0 && p.update(t + 2 * DAY + cfg.restMs, 0));
+  }
+  {
+    PumpControl p(CFG), full(CFG);
+    p.boot(true, 0, MAX_DAY_MS - STEP);
+    full.boot(true, 0, MAX_DAY_MS);
+    p.update(0, 0);
+    check("pumping before a restart still counts", p.update(REST_MS, 0) && !p.update(REST_MS + STEP, 0) && p.state() == PumpState::Locked);
+    check("a restart cannot clear a full day", !full.update(0, 0) && full.state() == PumpState::Locked);
+  }
+  {
+    PumpControl p(CFG);
+    p.boot(true, 0, MAX_DAY_MS - STEP);
+    p.update(DAY - 1, wet);
+    const uint32_t before = p.dayMs();
+    p.update(DAY + 3600000UL, wet);
+    check("pumping counts for a full day, then is forgotten", before == MAX_DAY_MS - STEP && p.dayMs() == 0);
   }
   {
     PumpControl p(CFG);
@@ -110,7 +141,7 @@ int main() {
   }
   {
     // Made-up soil: gains water while the pump runs, dries slowly. Checks the loop, not real soil.
-    PumpControl p(CFG);
+    PumpControl p(NO_DAY_LIMIT);
     double soil = wet;
     uint32_t on = 0, runs = 0, longest = 0;
     bool was = false, bounded = true;

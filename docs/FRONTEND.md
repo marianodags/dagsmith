@@ -55,6 +55,15 @@ Classes: `btn`, `btn-main`, `btn-quiet`, `panel`, `link`, `label`, `code`. Motio
 
 `components/Proof.tsx` shows how far a result got: generated, checked by rules or sources, compiled, simulated, tested on this computer, audited on paper, physically verified. It marks only the step that the result's own `state` reached. No state of the backend leads to "physically verified". A new state must be added there, or it shows as generated.
 
+## 3D pictures
+
+`components/hologram/` shows the circuit's parts and replays the simulation, with [Three.js](https://threejs.org) (MIT). It loads only when a page needs it.
+
+- `stage.ts`: camera, turning, zoom, clicks, and freeing everything at the end. It draws only while something moves or changed.
+- `parts.ts`: one symbol per kind of part. A new kind needs a model there, until then it is a box.
+- `CircuitHologram.tsx`, `SimulationHologram.tsx`: the two pictures. Both show only what the data says, and give the same facts as text and form controls. Without WebGL the text and controls stay.
+- When the system asks for less motion, nothing moves until you press Play.
+
 ## API used
 
 | Page | Routes under `/api` |

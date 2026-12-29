@@ -11,7 +11,7 @@ from dagsmith import capabilities, circuit, firmware, providers, quality, resear
 from dagsmith.base import AgentError, Context
 from dagsmith.safety import ToolResult
 
-LIMITS = {"dry_percent": 30, "wet_percent": 45, "max_run_seconds": 20, "rest_minutes": 10, "why": "A guess"}
+LIMITS = {"dry_percent": 30, "wet_percent": 45, "max_run_seconds": 20, "rest_minutes": 10, "max_daily_seconds": 300, "why": "A guess"}
 needs_tools = pytest.mark.skipif(not capabilities.TOOLS_PY.exists(), reason="tool environment not installed")
 
 
@@ -143,6 +143,16 @@ def test_a_plan_for_another_voltage_is_flagged_before_approval():
     assert ask("A 5 V pump")["result"] == "pass" and circuit.plan_mismatch({})["result"] == "pass"
 
 
+def test_a_moisture_project_without_a_sensor_never_reaches_your_approval(ctx):
+    ctx.artifacts["ResearchReport"] = report(("controller", "pump", "mosfet", "diode"))
+    assert circuit.design(ctx).state == "static_checked"  # this plan does not name moisture
+    ctx.artifacts["EngineeringPlan"]["requirements"][0]["text"] = "Pump runs when soil moisture is low"
+    with pytest.raises(AgentError, match="R1 need soil moisture, but no sensor was chosen.*SEN0193"):
+        circuit.design(ctx)
+    ctx.artifacts["ResearchReport"] = report()
+    assert circuit.design(ctx).state == "static_checked"
+
+
 # --- firmware, tests, audit ---
 
 @pytest.fixture
@@ -169,12 +179,12 @@ def test_firmware_follows_the_circuit(built):
     header = (built.folder / "firmware/include/config.h").read_text()
     assert dict(re.findall(r"#define (\w+) (\w+)", header)) == {
         "PIN_SOIL": "34", "PIN_PUMP": "26", "PIN_SDA": "21", "PIN_SCL": "22", "HAS_OLED": "1", "DRY_PERCENT": "30", "WET_PERCENT": "45",
-        "MAX_RUN_MS": "20000UL", "REST_MS": "600000UL", "MAX_FAILED_RUNS": "3"}
+        "MAX_RUN_MS": "20000UL", "REST_MS": "600000UL", "MAX_FAILED_RUNS": "3", "MAX_DAY_MS": "300000UL"}
     assert made["build"]["ram"] == [24992, 327680] and made["build"]["binary_sha256"] == firmware.sha256(b"image")
     assert quality._on_disk(built.folder, made["files"]) == []
 
 
-@pytest.mark.parametrize("bad", [{"max_run_seconds": 3600}, {"wet_percent": 31}, {"dry_percent": 95}])
+@pytest.mark.parametrize("bad", [{"max_run_seconds": 3600}, {"wet_percent": 31}, {"dry_percent": 95}, {"max_daily_seconds": 79}, {"max_daily_seconds": 3600}])
 def test_unsafe_limits_are_sent_back(ctx, monkeypatch, bad):
     ctx.answers[:] = [{**LIMITS, **bad}, LIMITS]
     assert ctx.ask(firmware.Limits, "s", "r").max_run_seconds == 20 and len(ctx.asked) == 2
@@ -185,6 +195,15 @@ def test_an_answer_that_was_cut_off_gets_more_room(ctx):
     assert ctx.ask(firmware.Limits, "s", "r").max_run_seconds == 20 and ctx.limits == [6000, 12000]
     ctx.answers[:], ctx.limits[:] = ["I cannot do that", LIMITS], []
     assert ctx.ask(firmware.Limits, "s", "r") and ctx.limits == [6000, 6000]  # a refusal was not cut off
+
+
+def test_thinking_aloud_before_the_answer_is_read_past(ctx, monkeypatch):
+    ctx.answers[:] = ['Let me see: if (dry) { pump(); } and {"a": 1}.\n' + json.dumps(LIMITS) + "\nDone {ok}."]
+    assert ctx.ask(firmware.Limits, "s", "r").max_run_seconds == 20
+    complete = providers.complete  # cut off inside the thinking: braces, but no answer yet
+    monkeypatch.setattr(providers, "complete", lambda *a, **k: complete(*a, **k).model_copy(update={"tokens_out": 6000}))
+    ctx.answers[:], ctx.limits[:] = ["First, void loop() { run(); } so", LIMITS], []
+    assert ctx.ask(firmware.Limits, "s", "r") and ctx.limits == [6000, 12000]
 
 
 def test_a_model_that_refuses_the_raised_limit_is_asked_with_the_old_one(ctx, monkeypatch):
@@ -232,7 +251,7 @@ def test_firmware_needs_a_pump(ctx):
 @needs_tools
 def test_logic_tests_really_run_then_the_audit_agrees(built, monkeypatch):
     done = quality.run_tests(built)
-    assert done.state == "logic_tested" and len(done.content["logic_tests"]) == 26 and all(t["passed"] for t in done.content["logic_tests"])
+    assert done.state == "logic_tested" and len(done.content["logic_tests"]) == 32 and all(t["passed"] for t in done.content["logic_tests"])
     assert {b["result"] for b in done.content["bench_tests"]} == {"not done"}
     built.artifacts["TestReport"] = done.content
     built.artifacts["EngineeringPlan"]["tasks"] = [{"agent": "electrical_engineer"}, {"agent": "energy_engineer"}, {"agent": "embedded_engineer"}]
@@ -240,7 +259,7 @@ def test_logic_tests_really_run_then_the_audit_agrees(built, monkeypatch):
         {"value": "Fuse rating", "rule": "at most", "is": 2.0, "limit_is": 1.0, "unit": "A", "verdict": "fail"}, {"verdict": "pass"}]}]}
     built.answers[:] = [{"requirements": [{"id": "R1", "verdict": "needs_physical_test", "reason": "r"}, {"id": "R9", "verdict": "covered", "reason": "made up"}], "concerns": []}]
     audit = quality.review(built)
-    assert audit.state == "audited_on_paper" and "1 of 2 requirements are not covered or not reviewed. Nothing is physically verified" in audit.content["conclusion"]
+    assert audit.state == "audited_on_paper" and "1 of 2 requirements are not covered, not proven or not reviewed. Nothing is physically verified" in audit.content["conclusion"]
     assert audit.content["calculations_failed"] == ["Fuse size, pump line: Fuse rating is 2.0 A, but must be at most 1.0 A", "The energy calculations are planned but were not made"]
     assert "Calculations that failed or are missing: 2" in audit.content["conclusion"]
     assert [(r["id"], r["verdict"]) for r in audit.content["requirements"]] == [("R1", "needs_physical_test"), ("R2", "not_reviewed")]
@@ -279,6 +298,27 @@ def test_the_auditor_catches_tampering(built):
     found = " ".join(c["name"] for c in quality.audit_facts(built.folder, {**clean, "TestReport": tests}) if c["result"] == "fail")
     for word in ("pins match", "Flyback", "hand switch", "adds up", "recorded one", "were compiled", "tested code"):
         assert word in found, word
+
+
+def test_covered_needs_a_real_quote_from_the_real_files(built):
+    rows = [{"id": f"R{i}", "text": f"Requirement {i} zebra", "acceptance": "a"} for i in range(1, 7)]
+    built.artifacts["EngineeringPlan"] = {"summary": "A giraffe promise", "requirements": rows, "risks": [{"risk": "Leak.", "mitigation": "A giraffe promise"}]}
+    main = "file firmware/src/main.cpp"
+    built.answers[:] = [{"concerns": [], "requirements": [
+        {"id": "R1", "verdict": "covered", "reason": "r", "source": main, "quote": "raw=%d moisture=%d%%\n state=%s"},
+        {"id": "R2", "verdict": "covered", "reason": "code review confirms", "source": main, "quote": "elapsed_seconds,moisture,state"},
+        {"id": "R3", "verdict": "partly", "reason": "code review confirms"},
+        {"id": "R4", "verdict": "covered", "reason": "r", "source": "wiring", "quote": "Serial.printf(\"raw=%d"},
+        {"id": "R5", "verdict": "covered", "reason": "r", "source": main, "quote": "int"},
+        {"id": "R6", "verdict": "not_covered", "reason": "nothing does it"}]}]
+    made = quality.review(built).content
+    assert [r["verdict"] for r in made["requirements"]] == ["covered", "not_proven", "not_proven", "not_proven", "not_proven", "not_covered"]
+    assert made["requirements"][0]["quote"] and "quote" not in made["requirements"][1] and "5 of 6 requirements" in made["conclusion"]
+    shown = quality.evidence(built.folder, built.artifacts, made["checks"])
+    assert "analogRead" in shown[main] and "zebra" not in str(shown) and "giraffe" not in str(shown)  # a plan cannot prove itself
+    assert "hand switch" in shown["document Safety sheet"].lower()
+    (built.folder / "firmware/src/main.cpp").write_text("// changed")
+    assert main not in quality.evidence(built.folder, built.artifacts, [])
 
 
 def test_the_auditor_needs_work_to_audit(ctx):

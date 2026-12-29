@@ -231,7 +231,7 @@ def approval_out(db: Session, a: PhysicalApproval) -> ApprovalOut:
     times = {k: _iso(getattr(a, k)) for k in ("created_at", "expires_at", "decided_at", "used_at")}
     report = db.scalar(select(Artifact).where(Artifact.project_id == a.project_id, Artifact.type == "AuditReport").order_by(Artifact.version.desc()).limit(1))
     audited = report.content if report else {}
-    concerns = [*(f"Calculation: {c}" for c in audited.get("calculations_failed", [])), *audited.get("concerns", []), *(f"Not covered: {r['text']}" for r in audited.get("requirements", []) if r["verdict"] == "not_covered")]
+    concerns = [*(f"Calculation: {c}" for c in audited.get("calculations_failed", [])), *audited.get("concerns", []), *(f"{r['verdict'].replace('_', ' ').capitalize()}: {r['text']}" for r in audited.get("requirements", []) if r["verdict"] in ("not_covered", "not_proven"))]
     special = {"concerns": concerns, "project_name": db.get(Project, a.project_id).name, "firmware_version": db.get(Artifact, a.firmware_id).version,
                "circuit_version": db.get(Artifact, a.circuit_id).version, "outcome": "expired" if a.outcome in approvals.LIVE and approvals.expired(a) else a.outcome}
     return ApprovalOut(**times, **special, **{f: getattr(a, f) for f in ApprovalOut.model_fields if f not in times and f not in special})

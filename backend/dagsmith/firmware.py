@@ -27,12 +27,15 @@ class Limits(BaseModel):
     wet_percent: int = Field(ge=15, le=90, description="Stop watering at or above this moisture, at least 5 above dry_percent")
     max_run_seconds: int = Field(ge=2, le=120, description="Longest single pump run")
     rest_minutes: int = Field(ge=1, le=240, description="Pause between runs so water can soak in")
+    max_daily_seconds: int = Field(ge=8, le=600, description="Most pumping in 24 hours, at least 4 times max_run_seconds. Then the pump locks until a person looks, so a leak cannot run on")
     why: Text = Field(description="Short reason, naming what is a guess")
 
     @model_validator(mode="after")
     def ordered(self):
         if self.wet_percent < self.dry_percent + 5:
             raise ValueError("wet_percent must be at least 5 above dry_percent")
+        if self.max_daily_seconds < 4 * self.max_run_seconds:  # three failed runs must lock first, with their own reason
+            raise ValueError("max_daily_seconds must be at least 4 times max_run_seconds")
         return self
 
 
@@ -48,7 +51,8 @@ def pin_of(circuit: dict, net: str) -> int | None:
 def config_h(pins: dict[str, int | None], limits: Limits) -> str:
     oled = pins["PIN_SDA"] is not None
     rows = {**{k: v for k, v in pins.items() if v is not None}, "HAS_OLED": int(oled), "DRY_PERCENT": limits.dry_percent, "WET_PERCENT": limits.wet_percent,
-            "MAX_RUN_MS": f"{limits.max_run_seconds * 1000}UL", "REST_MS": f"{limits.rest_minutes * 60_000}UL", "MAX_FAILED_RUNS": 3}
+            "MAX_RUN_MS": f"{limits.max_run_seconds * 1000}UL", "REST_MS": f"{limits.rest_minutes * 60_000}UL", "MAX_FAILED_RUNS": 3,
+            "MAX_DAY_MS": f"{limits.max_daily_seconds * 1000}UL"}
     return "// Made by Dagsmith from the approved circuit.\n#pragma once\n" + "".join(f"#define {k} {v}\n" for k, v in rows.items())
 
 
@@ -65,7 +69,8 @@ def write_firmware(ctx: Context) -> Result:
     if not TOOLS_PY.exists():
         raise AgentError("PlatformIO is not installed. The README shows how to add the tool environment")
     limits = ctx.ask(Limits, f"{HONESTY} Choose safe starting limits for an automatic plant waterer. Follow any limit the requirements give. "
-                     "The pump moves about 100 mL per minute. When unsure, water less.", ctx.brief())
+                     "The pump moves about 100 mL per minute. When unsure, water less. "
+                     "The daily limit must allow one watering from dry to wet and still not flood one pot.", ctx.brief())
     files = {f"firmware/{f}": (BASE / f).read_text("utf-8") for f in TEMPLATE}
     files |= {"firmware/include/config.h": config_h(pins, limits), "firmware/platformio.ini": platformio_ini(pins["PIN_SDA"] is not None),
               "firmware/.gitignore": ".pio/\n"}
@@ -105,5 +110,7 @@ def write_firmware(ctx: Context) -> Result:
                   "binary": "firmware/.pio/build/esp32dev/firmware.bin", "binary_bytes": len(image), "binary_sha256": sha256(image), "images": images},
         "notes": ["The pump stays off until you calibrate and start it: send DRY with the sensor in dry soil, WET in wet soil, then RUN.",
                   "After RUN it also goes on by itself after a restart or a power cut, always with the rest time first. STOP and LOCKED are remembered.",
+                  f"It locks after {limits.max_daily_seconds} seconds of pumping in 24 hours. Look for a leak before you send RUN: RUN starts that count again.",
+                  "Pumping before a restart counts as just now, so many restarts in a day can lock it early.",
                   "Compiled only. It has never run on a board."],
     }, "compiled")

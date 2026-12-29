@@ -174,10 +174,19 @@ def plan_mismatch(plan: dict) -> dict:
             "detail": f"The plan names a higher voltage in {', '.join(asks)}, but this circuit and its pump run on 5 V" if asks else "Nothing above 5 V in the plan"}
 
 
+def sensor_missing(plan: dict, parts: list[dict]) -> dict:
+    """The other rules check the parts that are there. This one checks for the part everything else depends on."""
+    asks = [r["id"] for r in plan.get("requirements", []) if re.search(r"moisture", f"{r['text']} {r['acceptance']}", re.I)]
+    lost = asks and not any(c["kind"] == "sensor" for c in parts)
+    return {"name": "What the plan measures has a sensor", "result": "fail" if lost else "pass",
+            "detail": f"{', '.join(asks)} need soil moisture, but no sensor was chosen. Dagsmith knows one, the capacitive DFRobot SEN0193. "
+                      "Name it in the project description, then plan again" if lost else "Nothing the plan measures is left out"}
+
+
 def design(ctx: Context) -> Result:
     research = ctx.artifacts["ResearchReport"]
-    circuit = build(research)
-    checks = [*check(circuit, research), plan_mismatch(ctx.artifacts.get("EngineeringPlan", {}))]
+    circuit, plan = build(research), ctx.artifacts.get("EngineeringPlan", {})
+    checks = [*check(circuit, research), plan_mismatch(plan), sensor_missing(plan, circuit["components"])]
     if failed := [f"{c['name']}: {c['detail']}" for c in checks if c["result"] == "fail"]:
         raise AgentError("The circuit broke a design rule. " + "; ".join(failed))
     parts = circuit["components"]

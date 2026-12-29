@@ -62,7 +62,7 @@ def parse(ran) -> dict:
     failed = [f"{s['title']}: {p['name']}" for s in found.values() for p in s["properties"] if not p["passed"]]
     if failed:
         raise AgentError("The firmware logic broke its own rules in the simulation. " + "; ".join(failed))
-    complete = list(found) == list(SCENARIOS) and all(len(s["properties"]) >= 7 and s["series"] and "end" in s for s in found.values()) and assumptions
+    complete = list(found) == list(SCENARIOS) and all(len(s["properties"]) >= 8 and s["series"] and "end" in s for s in found.values()) and assumptions
     if not ran.ok or not complete or not ran.output.rstrip().endswith("RESULT OK"):
         raise AgentError("The simulation took too long" if ran.timed_out else f"The simulation did not finish: {ran.output[-300:] or 'no result'}")
     return {"assumptions": assumptions, "scenarios": list(found.values())}
@@ -75,9 +75,11 @@ def findings(logic: dict, limits: dict) -> list[str]:
     if s["normal"]["end"] == "LOCKED":
         gain = limits["max_run_seconds"] * a["pump_flow"] / 60 / a["range_water"] * 100
         out.append(f"The pump locked during normal watering, after {s['normal']['runs']} runs. In this soil a {limits['max_run_seconds']} s run adds about {gain:.1f}% moisture, "
-                   f"and the firmware counts a run as failed when the soil is not at least 2% wetter after the rest. Measure your pump and pot, then choose limits that fit.")
+                   f"and the firmware counts a run as failed when the soil is not at least 2% wetter after the rest. Measure your pump and pot, then choose limits that fit. It also locks after {limits['max_daily_seconds']} s of pumping in 24 hours.")
     out.append(f"With a sensor stuck on dry, {s['sensor_stuck_dry']['water_ml']} mL was pumped before the lock. Check that your pot can hold that.")
-    if s["fast_drying"]["end"] != "LOCKED":
+    if s["fast_drying"]["end"] == "LOCKED":
+        out.append(f"With a leak, {s['fast_drying']['water_ml']} mL was pumped before the lock. Use a tray or a tank that is small enough for that.")
+    else:
         out.append(f"A leak is not detected: {s['fast_drying']['water_ml']} mL was pumped in {s['fast_drying']['hours']:g} hours, and it did not lock.")
     return out
 

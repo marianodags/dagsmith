@@ -119,11 +119,11 @@ export type Circuit = {
 }
 export type Firmware = {
   board: string; pins: Record<string, number>; notes: string[]
-  limits: { dry_percent: number; wet_percent: number; max_run_seconds: number; rest_minutes: number; why: string }
+  limits: { dry_percent: number; wet_percent: number; max_run_seconds: number; rest_minutes: number; max_daily_seconds?: number; why: string }
   build: { tool: string; seconds: number; ram: [number, number] | null; flash: [number, number] | null; binary: string; binary_bytes: number; binary_sha256: string }
 }
 export type Tests = { logic_tests: { name: string; passed: boolean }[]; bench_tests: { do: string; expect: string; result: string }[]; not_tested: string[] }
-export type Audit = { checks: Check[]; requirements: { id: string; text: string; verdict: string; reason: string }[]; calculations_failed?: string[]; concerns: string[]; conclusion: string }
+export type Audit = { checks: Check[]; requirements: { id: string; text: string; verdict: string; reason: string; source?: string; quote?: string }[]; calculations_failed?: string[]; concerns: string[]; conclusion: string }
 export type Artifact = {
   id: string; task_id: string; version: number; author: string; model: string; state: string; created_at: string
   needs_decision: boolean; decision: { approved: boolean; reason: string; at: string } | null

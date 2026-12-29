@@ -13,7 +13,7 @@ bool displayReady = false;
 
 Preferences store;
 Calibration cal;
-PumpControl pump({DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS});
+PumpControl pump({DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS, MAX_DAY_MS});
 SoilFilter soil;
 bool savedAutomatic = false;
 char line[16];
@@ -38,6 +38,13 @@ void saveMode() {
   if (pump.automatic() == savedAutomatic) return;
   savedAutomatic = pump.automatic();
   if (!store.putBool("AUTO", savedAutomatic)) Serial.println("This could not be saved. After a restart it is forgotten");
+  if (pump.dayLimitReached()) Serial.println("Locked: the pumping time for 24 hours is used up. Look for a leak, then send RUN");
+}
+
+// Remembers the day's pumping time. A run that starts is saved as a full one, so a power cut in it cannot hide it.
+void saveDay() {
+  const uint32_t ms = pump.dayMs() + (pump.state() == PumpState::Watering ? MAX_RUN_MS : 0);
+  if (!store.putUInt("DAY", ms)) Serial.println("The day's pumping time could not be saved");
 }
 
 void runCommand(const char *cmd) {
@@ -47,6 +54,7 @@ void runCommand(const char *cmd) {
     Serial.println("Pump stopped until RUN");
   } else if (!strcmp(cmd, "RUN")) {
     pump.resume(millis());
+    saveDay();
     Serial.println("Automatic watering on, after the rest time");
   } else if (!strcmp(cmd, "DRY") || !strcmp(cmd, "WET")) {
     pump.stop();  // no watering while the readings change
@@ -108,7 +116,7 @@ void setup() {
   if (!displayReady) Serial.println("Display not found, continuing without it");
 #endif
   savedAutomatic = store.getBool("AUTO", false);
-  pump.boot(savedAutomatic, millis());
+  pump.boot(savedAutomatic, millis(), store.getUInt("DAY", 0));
   Serial.println(savedAutomatic ? "Restarted. Watering goes on after the rest time" : "Pump stopped until RUN");
   enableLoopWDT();  // restarts the board, with the pump off, if the program hangs
 }
@@ -116,13 +124,18 @@ void setup() {
 void loop() {
   static uint32_t lastRead = 0, lastReport = 0;
   static int raw = 0, percent = -1;
+  static bool wasOn = false;
   readSerial();
   const uint32_t now = millis();
   if (now - lastRead >= 200) {
     lastRead = now;
     raw = readRaw();
     percent = soil.percent(raw, cal);
-    setPump(pump.update(now, percent));
+    const bool on = pump.update(now, percent);
+    if (!on) setPump(false);
+    if (on != wasOn) saveDay();  // before the pump starts: its start is when the power is most likely to fail
+    wasOn = on;
+    setPump(on);
   }
   saveMode();
   if (now - lastReport >= 1000) {

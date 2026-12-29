@@ -15,7 +15,7 @@ CONTROL = (BASE / "include/control.h").read_text("utf-8")
 
 
 def headers(control=CONTROL, **limits):
-    chosen = Limits(**({"dry_percent": 30, "wet_percent": 45, "max_run_seconds": 20, "rest_minutes": 10, "why": "w"} | limits))
+    chosen = Limits(**({"dry_percent": 30, "wet_percent": 45, "max_run_seconds": 20, "rest_minutes": 10, "max_daily_seconds": 300, "why": "w"} | limits))
     return {"control.h": control, "config.h": config_h(PINS, chosen)}
 
 
@@ -48,28 +48,31 @@ def test_the_real_logic_runs_and_the_report_is_honest(built, monkeypatch):  # no
     ("now - startedAt < cfg.maxRunMs", "now < startedAt + cfg.maxRunMs", "clock starts over"),
     ("now - stoppedAt < cfg.restMs", "now - stoppedAt < cfg.restMs / 2", "rests long enough"),
     ("failedRuns >= cfg.maxFailedRuns", "failedRuns > cfg.maxFailedRuns", "too many failed runs"),
+    ("dayMs_ >= cfg.maxDayMs", "false", "daily limit in any 24 hours"),
+    ("HOURS = 25", "HOURS = 2", "daily limit in any 24 hours"),
     ("if (percent < 0) {", "if (percent < -1) {", "cannot be trusted"),
     ("percent <= cfg.dryPercent", "percent < cfg.wetPercent", "only when the soil reads dry"),
     ("percent <= cfg.dryPercent", "false", "waters when the soil gets dry")])
 def test_broken_logic_is_caught(ctx, old, new, rule):  # noqa: F811
     assert old in CONTROL
     with pytest.raises(AgentError, match=rule):
-        simulation.simulate(ctx, headers(CONTROL.replace(old, new)))
+        simulation.simulate(ctx, headers(CONTROL.replace(old, new), max_run_seconds=30, max_daily_seconds=600))  # so a leak reaches the daily limit, and only by adding up many hours
 
 
 @needs_tools
 def test_runs_too_short_to_help_are_reported(ctx):  # noqa: F811
     made = simulation.simulate(ctx, headers(max_run_seconds=2))  # adds 0.7% a run, less than the 2% that counts
     assert scenario(made, "normal")["end"] == "LOCKED"
-    assert "locked during normal watering" in simulation.findings(made, {"max_run_seconds": 2, "wet_percent": 45})[0]
+    assert "locked during normal watering" in simulation.findings(made, {"max_run_seconds": 2, "wet_percent": 45, "max_daily_seconds": 300})[0]
 
 
 @needs_tools
 def test_limits_that_fit_the_soil_do_not_lock(ctx):  # noqa: F811
     made = simulation.simulate(ctx, headers(wet_percent=35, max_run_seconds=60))
     assert scenario(made, "normal")["end"] != "LOCKED" and scenario(made, "normal")["runs"] > 3
-    found = simulation.findings(made, {"max_run_seconds": 60, "wet_percent": 35})
-    assert not any("normal watering" in f for f in found) and any("leak is not detected" in f for f in found)
+    found = simulation.findings(made, {"max_run_seconds": 60, "wet_percent": 35, "max_daily_seconds": 300})
+    assert not any("normal watering" in f for f in found) and scenario(made, "fast_drying")["end"] == "LOCKED" and scenario(made, "fast_drying")["pump_s"] <= 300
+    assert any(f.startswith("With a leak") for f in found)
 
 
 def test_edited_firmware_is_never_run(built):  # noqa: F811

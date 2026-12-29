@@ -29,7 +29,7 @@ struct Scenario {
 };
 
 struct Outcome {
-  uint32_t longest = 0, onMs = 0, runs = 0, onAfterUnplug = 0;
+  uint32_t worstDay = 0, longest = 0, onMs = 0, runs = 0, onAfterUnplug = 0;
   bool rested = true, startedDry = true, trusted = true, stoppedWet = true, gaveUp = true, tankEmpty = false, unplugged = false;
   double ml = 0;
   PumpState end = PumpState::Idle;
@@ -46,7 +46,7 @@ static void check(bool ok, const char *text) {
 static Outcome play(const Scenario &s, bool print) {
   Calibration cal;
   cal.dryRaw = RAW_DRY, cal.wetRaw = RAW_WET;
-  PumpControl pump({DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS});
+  PumpControl pump({DRY_PERCENT, WET_PERCENT, MAX_RUN_MS, REST_MS, MAX_FAILED_RUNS, MAX_DAY_MS});
   SoilFilter soil;
   Outcome o;
   double water = s.start, sensed = s.start, tank = s.tankMl;  // sensed follows water while it soaks in
@@ -54,6 +54,7 @@ static Outcome play(const Scenario &s, bool print) {
   int failed = 0, startPercent = 0;
   bool was = false, judge = false;
   const uint64_t steps = (uint64_t)(s.hours * HOUR / STEP), bucket = steps / POINTS + 1;
+  std::vector<uint32_t> minutes((size_t)(s.hours * 60) + 1);  // pumping time in each minute
   for (uint64_t i = 0; i < steps; i++) {
     const uint32_t t = (uint32_t)(i * STEP);
     seed = seed * 1103515245u + 12345u;
@@ -79,6 +80,7 @@ static Outcome play(const Scenario &s, bool print) {
       on = 0;
     }
     if (run) {
+      minutes[t / 60000] += STEP;
       on += STEP, o.onMs += STEP, bucketOn += STEP;
       if (on > o.longest) o.longest = on;
       if (percent < 0) o.trusted = false;
@@ -104,6 +106,11 @@ static Outcome play(const Scenario &s, bool print) {
       bucketOn = 0;
     }
   }
+  uint32_t day = 0;
+  for (size_t m = 0; m < minutes.size(); m++) {
+    day += minutes[m] - (m >= 1440 ? minutes[m - 1440] : 0);
+    if (day > o.worstDay) o.worstDay = day;
+  }
   o.end = pump.state(), o.endName = pump.name();
   return o;
 }
@@ -118,6 +125,7 @@ static Outcome show(const Scenario &s) {
   check(o.trusted, "The pump never runs on a reading that cannot be trusted");
   check(o.stoppedWet, "The pump stops as soon as the soil reads wet");
   check(o.gaveUp, "The pump never runs again after too many failed runs");
+  check(o.worstDay <= MAX_DAY_MS, "The pump never runs longer than the daily limit in any 24 hours");
   return o;
 }
 

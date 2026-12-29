@@ -4,7 +4,7 @@ import { Field } from '../ui'
 
 type Pin = { pin: string; net: string }
 const ROW = 24, TRACK = 20, CHAR = 7, PAD = 12
-const isPower = (net: string) => /^(\+|GND$|VCC$|VDD$|VSS$)/.test(net)
+export const isPower = (net: string) => /^(\+|GND$|VCC$|VDD$|VSS$)/.test(net)
 
 /** Lines of at most `max` characters. A longer word is cut, never dropped. */
 function wrap(text: string, max: number) {

@@ -12,6 +12,10 @@
 - A project's files can be read in the app.
 - When a model provider says how long to wait, background work waits. Answers that were cut off get more room.
 - The audit names every calculation that failed and counts the requirements that nothing covers.
+- 3D holograms: turn, zoom and click the circuit's parts, and replay every simulated situation.
+- A model that thinks aloud before its answer is understood, and gets more room when it was cut off.
+- The auditor reads the real firmware, PC program and documents. "Covered" needs an exact quote from them, checked by code. Without one it says "Not proven".
+- The pump has a daily limit. After that much pumping in 24 hours it locks until a person sends RUN, so a leak cannot run on. The count survives restarts.
 
 Fixed after two independent reviews:
 
@@ -30,6 +34,7 @@ Fixed after two more independent reviews, of the new screens and the code behind
 - "Stop" did not reach a task that waited for a rate limit. It kept asking the model, and a new plan hung behind it.
 - One question could wait for rate limits for over an hour. Now 15 minutes in all, whichever model answers.
 - The audit said "all checks passed" next to a calculation that failed.
+- A watering circuit without a soil sensor passed every rule and asked for your approval. It is refused now.
 - An archived project could be planned, and work in it was invisible.
 - Text for a program on this computer, such as KokoroTTS or Ollama, could go through a system proxy.
 - The file view followed a linked top folder out of the project.

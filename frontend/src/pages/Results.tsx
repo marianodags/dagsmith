@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { call, type Artifact, type Audit, type Brief, type Circuit, type Firmware, type Plan, type Research, type Tests } from '../api'
 import { CircuitDiagram } from '../components/CircuitDiagram'
 import { Checks, Proof, PROOF } from '../components/Proof'
@@ -6,7 +6,7 @@ import { Copyable, FoldedList, Table } from '../components/Table'
 import { ConceptView, DocumentsView, SoftwareView, SystemsView } from './DesignViews'
 import { CalculationView, DiagnosisView, ProcurementView } from './DisciplineViews'
 import { SimulationView } from './SimulationViews'
-import { Badge, Facts, Field, List, Panel, Problem, typeName, useAction, when, words, type Tone } from '../ui'
+import { Badge, Facts, Field, List, Loading, Panel, Problem, typeName, useAction, when, words, type Tone } from '../ui'
 
 export const Source = ({ a }: { a: Artifact }) => (
   <p className="text-dim">Version {a.version}, {when(a.created_at)}, written by {a.model}. {PROOF[a.state] ?? words(a.state)}</p>
@@ -56,10 +56,15 @@ const ResearchView = ({ r }: { r: Research }) => (
 /** `part` names the research entry of a part. It is empty when any maker will do, and older results do not have it. */
 const source = (c: Circuit['components'][number] & { part?: string }) => (c.part === undefined ? 'Not recorded' : c.part ? 'Maker page in "Parts and sources"' : 'Any maker')
 
+// three.js is big, so it loads only with a circuit. If that fails, for example after a new build, the diagram is still there.
+const CircuitHologram = lazy(() => import('../components/hologram/CircuitHologram').then((m) => ({ default: m.CircuitHologram }))
+  .catch(() => ({ default: () => <p className="text-dim">The 3D view did not load. The diagram and the wiring table below show the same connections.</p> })))
+
 const CircuitView = ({ c }: { c: Circuit }) => (
   <div className="space-y-5">
     <List title="Warnings" tone="text-warn" items={c.warnings} />
     <List title={MISSING} tone="text-warn" items={c.not_covered} />
+    <Suspense fallback={<Loading what="Loading the 3D view" />}><CircuitHologram circuit={c} /></Suspense>
     <CircuitDiagram circuit={c} />
     <div className="grid items-start gap-5 xl:grid-cols-2">
       <Table caption="Wiring" head={['Wire', 'Join these pins']} rows={c.wiring.map((w) => [<Id>{w.net}</Id>, <span className="font-mono text-xs">{w.joins.join(', ')}</span>])} />
@@ -73,7 +78,7 @@ const share = (x: [number, number] | null) => (x ? `${((100 * x[0]) / x[1]).toFi
 
 const FirmwareView = ({ f }: { f: Firmware }) => (
   <div className="space-y-4">
-    <p>Starts watering at {f.limits.dry_percent}% moisture, stops at {f.limits.wet_percent}%. The pump runs {f.limits.max_run_seconds} seconds at most, then rests {f.limits.rest_minutes} minutes.</p>
+    <p>Starts watering at {f.limits.dry_percent}% moisture, stops at {f.limits.wet_percent}%. The pump runs {f.limits.max_run_seconds} seconds at most, then rests {f.limits.rest_minutes} minutes.{f.limits.max_daily_seconds && ` It locks after ${f.limits.max_daily_seconds} seconds of pumping in 24 hours.`}</p>
     <p className="text-dim">Why, in the AI model's opinion: {f.limits.why}</p>
     <List title="Before first use" tone="text-warn" items={f.notes} />
     <div className="grid items-start gap-5 lg:grid-cols-2">
@@ -100,7 +105,7 @@ const TestsView = ({ t }: { t: Tests }) => (
 
 const VERDICT: Record<string, [string, Tone]> = {
   covered: ['Covered on paper', 'good'], partly: ['Partly', 'warn'], not_covered: ['Not covered', 'bad'],
-  needs_physical_test: ['Needs a real test', 'warn'], not_reviewed: ['Not reviewed', 'dim'],
+  needs_physical_test: ['Needs a real test', 'warn'], not_reviewed: ['Not reviewed', 'dim'], not_proven: ['Not proven', 'bad'],
 }
 
 const AuditView = ({ a }: { a: Audit }) => (
@@ -110,7 +115,7 @@ const AuditView = ({ a }: { a: Audit }) => (
     {a.requirements.length > 0 && (
       <Table caption="Requirements, in the AI model's opinion" head={['ID', 'Requirement', 'Verdict', 'Reason']} rows={a.requirements.map((r) => {
         const [label, tone] = VERDICT[r.verdict] ?? [r.verdict, 'dim']
-        return [<Id>{r.id}</Id>, r.text, <Badge tone={tone}>{label}</Badge>, <span className="text-dim">{r.reason}</span>]
+        return [<Id>{r.id}</Id>, r.text, <Badge tone={tone}>{label}</Badge>, <div className="space-y-1 text-dim"><p>{r.reason}</p>{r.quote && <p>From {r.source}: <q className="font-mono text-xs break-words">{r.quote}</q></p>}</div>]
       })} />
     )}
     <List title="Calculations that failed or are missing" tone="text-warn" items={a.calculations_failed ?? []} />

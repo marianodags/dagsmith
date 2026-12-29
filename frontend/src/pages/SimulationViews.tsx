@@ -1,12 +1,15 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { Check } from '../api'
 import { Checks } from '../components/Proof'
 import { Copyable, Table } from '../components/Table'
-import { Badge, Field, List } from '../ui'
+import { Badge, Field, List, Loading } from '../ui'
 
-type Point = { t_s: number; moisture: number; reading: number | null; pump_s: number }
+// On its own, because three.js is large. An app that was rebuilt while this page is open no longer has the old file.
+const SimulationHologram = lazy(() => import('../components/hologram/SimulationHologram').catch(() => ({ default: () => <p className="text-warn">The 3D replay did not load. Reload the page to try again.</p> })))
+
+export type Point = { t_s: number; moisture: number; reading: number | null; pump_s: number }
 type Assumption = { name: string; value: number | string; unit: string; meaning?: string }
-type Scenario = {
+export type Scenario = {
   id: string; title: string; hours: number; runs: number; pump_s: number; longest_s: number; water_ml: number; end: string
   series: Point[]; properties: { name: string; passed: boolean }[]
 }
@@ -24,7 +27,7 @@ export type Simulation = {
 }
 
 const W = 600
-const span = (s: number) => (s >= 7200 ? `${+(s / 3600).toFixed(1)} h` : s >= 120 ? `${+(s / 60).toFixed(1)} min` : `${+s.toFixed(1)} s`)
+export const span = (s: number) => (s >= 7200 ? `${+(s / 3600).toFixed(1)} h` : s >= 120 ? `${+(s / 60).toFixed(1)} min` : `${+s.toFixed(1)} s`)
 
 /** Two strips on one time axis: moisture as a line, pump seconds as bars. */
 function Chart({ s }: { s: Scenario }) {
@@ -91,6 +94,9 @@ export function SimulationView({ c }: { c: Simulation }) {
         <Field label="Situation">
           <select value={s.id} onChange={(e) => setId(e.target.value)}>{c.scenarios.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select>
         </Field>
+        <Suspense fallback={<Loading what="Loading the 3D replay" />}>
+          <SimulationHologram key={s.id} s={s} flow={Number(c.assumptions.find((a) => a.name === 'pump_flow')?.value) || undefined} />
+        </Suspense>
         <Chart s={s} />
         <p>The pump ran {s.runs} times, {span(s.longest_s)} at most, {span(s.pump_s)} in all, and moved {s.water_ml} mL. It ended: {s.end.toLowerCase()}.</p>
         <List title="Rules in this situation" items={s.properties.map((p) => <><span className={p.passed ? 'text-good' : 'text-bad'}>{p.passed ? 'Held' : 'Broken'}.</span> {p.name}</>)} />

@@ -8,6 +8,7 @@ struct ControlConfig {
   uint32_t maxRunMs;      // longest single run
   uint32_t restMs;        // shortest pause between runs, so water can soak in
   int maxFailedRuns;      // runs in a row that did not make the soil wetter before the pump locks
+  uint32_t maxDayMs;      // most pumping in any 24 hours before the pump locks, so a leak cannot run on
 };
 
 // The wiring pulls a loose sensor wire to zero, and a short to 3.3 V reads as full scale. No real soil gives either.
@@ -58,7 +59,12 @@ class PumpControl {
 
   // Call often. Returns true while the pump should run. Unsigned subtraction keeps time correct when millis() wraps.
   bool update(uint32_t now, int percent) {
+    countDay(now);
     if (state_ == PumpState::Stopped || state_ == PumpState::Locked) return false;
+    if (dayLimitReached()) {
+      state_ = PumpState::Locked;
+      return false;
+    }
     if (percent < 0) {
       if (state_ == PumpState::Watering) stoppedAt = now, hasRun = judge = true;  // a cut-off run counts too
       state_ = PumpState::SensorFault;
@@ -100,17 +106,27 @@ class PumpControl {
   void stop() { state_ = PumpState::Stopped; }
 
   // After any restart: rest first if it was watering by itself, else stay off until a person says RUN.
-  void boot(bool wasAutomatic, uint32_t now) { wasAutomatic ? resume(now) : stop(); }
+  // Nobody knows how long the power was off, so the saved pumping time counts as just now.
+  void boot(bool wasAutomatic, uint32_t now, uint32_t savedDayMs) {
+    wasAutomatic ? resume(now) : stop();
+    hours[0] = dayMs_ = savedDayMs;
+  }
   // Kept in flash, so a restart cannot undo a stop or a lock.
   bool automatic() const { return state_ != PumpState::Stopped && state_ != PumpState::Locked; }
 
-  // Only a person clears a stop or a lock. The rest time still counts from this moment.
+  // Pumping time in the last 24 hours, up to 25.
+  uint32_t dayMs() const { return dayMs_; }
+  bool dayLimitReached() const { return dayMs_ >= cfg.maxDayMs; }
+
+  // Only a person clears a stop, a lock or the day's count. The rest time still counts from this moment.
   void resume(uint32_t now) {
     state_ = PumpState::Idle;
     failedRuns = 0;
     judge = false;
     stoppedAt = now;
     hasRun = true;
+    for (uint32_t &h : hours) h = 0;
+    dayMs_ = 0;
   }
 
   PumpState state() const { return state_; }
@@ -126,9 +142,25 @@ class PumpControl {
   }
 
  private:
+  static const uint32_t HOUR_MS = 3600000;
+  static const int HOURS = 25;  // the oldest hour is only partly inside the last 24, so one more is kept
+
+  void countDay(uint32_t now) {
+    while (now - hourStart >= HOUR_MS) {
+      hourStart += HOUR_MS;
+      hour = (hour + 1) % HOURS;
+      dayMs_ -= hours[hour];
+      hours[hour] = 0;
+    }
+    if (state_ == PumpState::Watering) hours[hour] += now - lastUpdate, dayMs_ += now - lastUpdate;
+    lastUpdate = now;
+  }
+
   ControlConfig cfg;
   PumpState state_ = PumpState::Idle;
   uint32_t startedAt = 0, stoppedAt = 0;
   bool hasRun = false, judge = false;
   int failedRuns = 0, startPercent = 0;
+  uint32_t hours[HOURS] = {}, hourStart = 0, lastUpdate = 0, dayMs_ = 0;
+  int hour = 0;
 };

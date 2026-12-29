@@ -34,7 +34,8 @@ def cautions(artifacts: dict) -> list[str]:
 def limits(f: dict) -> list[str]:
     x = f["limits"]
     return [f"Watering starts at {x['dry_percent']}% moisture and stops at {x['wet_percent']}%", f"One pump run lasts at most {x['max_run_seconds']} seconds",
-            f"The pump rests {x['rest_minutes']} minutes between runs", f"Why these limits, in the AI model's opinion: {x['why']}"]
+            f"The pump rests {x['rest_minutes']} minutes between runs",
+            *([f"It locks after {x['max_daily_seconds']} seconds of pumping in 24 hours, until a person sends RUN"] if "max_daily_seconds" in x else []), f"Why these limits, in the AI model's opinion: {x['why']}"]
 
 
 def bench(t: dict) -> list[str]:
@@ -97,7 +98,7 @@ def build(artifacts: dict) -> list[dict]:
             s("PC program tests on this computer", "SoftwarePackage", lambda x: passed(x["tests"]) + [f"Not tested: {n}" for n in x["not_tested"]]),
             s("Gaps found by the Systems Engineer", "SystemsReport", lambda x: x["gaps"]),
             s("Audit", "AuditReport", lambda a: [a["conclusion"], *checks(a)]),
-            s("Requirements, in the AI auditor's opinion", "AuditReport", lambda a: [f"{r['id']}: {r['verdict'].replace('_', ' ')}. {r['reason']}" for r in a["requirements"]]),
+            s("Requirements, in the AI auditor's opinion", "AuditReport", lambda a: [f"{r['id']}: {r['verdict'].replace('_', ' ')}. {r['reason']}" + (f" Quote from {r['source']}: {r['quote']}" if r.get("quote") else "") for r in a["requirements"]]),
             s("Calculations that failed or are missing", "AuditReport", lambda a: a.get("calculations_failed", [])),
             s("Concerns, in the AI auditor's opinion", "AuditReport", lambda a: a["concerns"]),
             s("Tests on the real thing", "TestReport", bench),

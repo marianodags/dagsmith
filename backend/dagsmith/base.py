@@ -24,6 +24,19 @@ class AgentError(Exception):
     pass
 
 
+def objects(text: str) -> list[dict]:
+    """Every whole JSON object in a text, the last one first."""
+    found, at = [], text.find("{")
+    while at >= 0:
+        try:
+            value, end = json.JSONDecoder().raw_decode(text, at)
+            found.insert(0, value)
+        except ValueError:
+            end = at + 1
+        at = text.find("{", end)
+    return found
+
+
 @dataclass
 class Result:
     """What a specialist hands over. `state` says how far the work was really checked."""
@@ -65,9 +78,14 @@ class Context:
             try:
                 return schema.model_validate_json(text[text.find("{"): text.rfind("}") + 1])
             except ValidationError as e:
+                for found in objects(text):  # some models think aloud first, with braces of their own
+                    try:
+                        return schema.model_validate(found)
+                    except ValidationError:
+                        pass
                 problem = "; ".join(f"{'.'.join(map(str, x['loc'])) or 'answer'}: {x['msg']}" for x in e.errors()[:5])
                 # Empty or an open bracket: cut off at the limit, so the same limit would cut it again.
-                if not text.strip() or ("{" in text and ("EOF while parsing" in problem or "}" not in text)):
+                if answer.tokens_out >= limit or not text.strip() or ("{" in text and ("EOF while parsing" in problem or "}" not in text)):
                     limit, problem = max(limit, min(2 * limit, 16_000)), f"{problem}. It was cut off, so write shorter texts"
                 messages += [{"role": "assistant", "content": answer.text or "(empty)"},
                              {"role": "user", "content": f"That did not fit: {problem}. Send the whole corrected JSON object."}]

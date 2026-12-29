@@ -65,7 +65,7 @@ CAUSES = {
               "It changes: the soil around the sensor is simply steady. It does not: the sensor or the analog pin"),
     "rapid_cycling": ("The pump starts again before its rest time could have passed", "Watch the serial output from one pump start to the next, and look for rst: lines between them",
                       "rst: lines: older firmware forgot its rest at a restart, so load the newest. None: the board runs other firmware than this project's, or the log has gaps"),
-    "locked": ("The pump locked after three runs that did not make the soil wet", "Put the pump outlet in a cup, send RUN, wait for the rest time, and measure the voltage across the pump while the state is WATERING",
+    "locked": ("The pump locked: three runs did not make the soil wet, or the pumping time for 24 hours is used up", "Look for a leak and for '24 hours is used up' in the serial output. Then put the pump outlet in a cup, send RUN, wait for the rest time, and measure the voltage across the pump while the state is WATERING",
                "About 5 V and no water: empty tank, blocked tube or a broken pump. No voltage: hand switch, fuse or transistor. Water flows: the sensor is too far from the water, or the run is too short"),
     "stopped": ("Someone sent STOP, DRY or WET, or it was never started. The pump stays off until RUN, also after a restart", "Send RUN, wait for the rest time and watch the state",
                 "It waters again: nothing was broken. It does not: look at the new state"),

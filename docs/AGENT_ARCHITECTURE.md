@@ -35,7 +35,7 @@ States in use now: `proposed`, `sources_checked`, `partly_confirmed`, `static_ch
 | Electronics Engineer (`circuit.py`) | Nothing | Wiring, parts list and design rules |
 | Embedded Engineer (`firmware.py`) | Watering limits, inside hard bounds | Pins from the approved circuit, tested firmware base, real compile |
 | Test Engineer (`quality.py`) | Nothing | Runs Dagsmith's own logic tests; refuses changed code |
-| Independent Auditor (`quality.py`) | An opinion per requirement | Its own rechecks of wiring, pins, sums and file hashes |
+| Independent Auditor (`quality.py`) | An opinion per requirement, with a quote | Its own rechecks of wiring, pins, sums and file hashes, and that each quote is in the real files or results |
 | Invention Architect, Systems Engineer (`architects.py`) | Concepts and scores, links between requirements and design | Weighted sums, power budget, which links really exist |
 | Software Engineer (`software.py`) | Nothing it runs | A tested PC program that logs readings |
 | Simulation Engineer (`simulation.py`, `eda.py`) | Nothing | Runs the real pump logic against invented soil, writes ngspice and KiCad files |
