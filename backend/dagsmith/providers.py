@@ -85,14 +85,20 @@ def check_url(url: str) -> str:
     return url.rstrip("/")
 
 
-def set_key(provider_id: str, key: str) -> None:
-    keyring.set_password(SERVICE, provider_id, key)
+def _place(provider: AIProvider) -> str:
+    """Name in the keychain beside the key: the address it was saved for. A database put back from elsewhere may hold another one."""
+    return f"{provider.id} address"
+
+
+def set_key(provider: AIProvider, key: str) -> None:
+    keyring.set_password(SERVICE, _place(provider), provider.base_url)
+    keyring.set_password(SERVICE, provider.id, key)
 
 
 def delete_key(provider_id: str) -> None:
-    for service in (SERVICE, OLD_SERVICE):
+    for service, name in ((SERVICE, provider_id), (OLD_SERVICE, provider_id), (SERVICE, f"{provider_id} address")):
         try:
-            keyring.delete_password(service, provider_id)
+            keyring.delete_password(service, name)
         except KeyringError:
             pass  # nothing stored; key_source in every answer shows the real state
 
@@ -101,7 +107,11 @@ def get_key(provider: AIProvider) -> tuple[str | None, str]:
     """Returns the key and where it came from. The key itself never goes to the UI."""
     try:
         if key := keyring.get_password(SERVICE, provider.id) or keyring.get_password(OLD_SERVICE, provider.id):
-            return key, "keychain"
+            # Keys saved before 31 December 2026 have no address beside them. They get this one.
+            if not (address := keyring.get_password(SERVICE, _place(provider))):
+                keyring.set_password(SERVICE, _place(provider), address := provider.base_url)
+            if address == provider.base_url:
+                return key, "keychain"
     except KeyringError:
         pass
     # An official key from the environment may only go to that vendor's own host.
@@ -181,7 +191,7 @@ def _catalog(provider: AIProvider, timeout: float) -> list[dict]:
 
 
 _looked: dict[tuple[str, str], float] = {}  # provider and address: when its list was last asked for, also when that failed
-_refreshing = threading.Lock()
+_refreshing: dict[str, threading.Lock] = {}  # one per provider: a slow one holds up only its own questions
 
 
 def refresh(db: Session, provider: AIProvider, timeout: float = 15) -> int:
@@ -194,7 +204,7 @@ def refresh(db: Session, provider: AIProvider, timeout: float = 15) -> int:
 
 
 def _keep_fresh(db: Session, provider: AIProvider, timeout: float) -> None:
-    with _refreshing:  # a second task waits for the list instead of finding none
+    with _refreshing.setdefault(provider.id, threading.Lock()):  # a second task waits for the list instead of finding none
         checked = health.checked_at(db, provider.id)
         if (checked and now() - checked < CATALOG_AGE) or time.monotonic() - _looked.get((provider.id, provider.base_url), float("-inf")) < LOOK_AGAIN_S:
             return
@@ -222,10 +232,11 @@ def _call(provider: AIProvider, model: str, system: str, messages: list[dict], m
         usage = data.get("usage") or {}
         named = data.get("model")
         named = named[:160] if isinstance(named, str) else ""
+        used = lambda key: n if isinstance(n := usage.get(key), int) else 0  # some gateways send null or text
         if provider.kind == ProviderKind.ANTHROPIC:
             text = "".join(b["text"] for b in data["content"] if b["type"] == "text")
-            return text, usage.get("input_tokens", 0), usage.get("output_tokens", 0), named
-        return data["choices"][0]["message"]["content"] or "", usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0), named
+            return text, used("input_tokens"), used("output_tokens"), named
+        return data["choices"][0]["message"]["content"] or "", used("prompt_tokens"), used("completion_tokens"), named
     except (KeyError, IndexError, TypeError, AttributeError) as e:
         raise ProviderError(f"{provider.name} sent an answer Dagsmith cannot read", kind="unreadable") from e
 

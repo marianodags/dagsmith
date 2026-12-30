@@ -1,0 +1,96 @@
+name: CI
+
+# Local equivalents are documented in docs/CI.md and run by check.cmd.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests and migrations (${{ matrix.part }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: core
+            files: tests/test_core.py tests/test_vision.py tests/test_verdicts.py tests/test_design_office.py
+          - part: firmware
+            files: tests/test_microfactory_firmware.py tests/test_approvals.py tests/test_hardware.py tests/test_simulation.py tests/test_specialists.py
+          # Everything else, so a new test file runs without a change here.
+          - part: rest
+            files: --ignore=tests/test_core.py --ignore=tests/test_vision.py --ignore=tests/test_verdicts.py --ignore=tests/test_design_office.py --ignore=tests/test_microfactory_firmware.py --ignore=tests/test_approvals.py --ignore=tests/test_hardware.py --ignore=tests/test_simulation.py --ignore=tests/test_specialists.py
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Syntax check
+        working-directory: backend
+        run: python -m compileall -q dagsmith tests
+      - name: Migration smoke check
+        working-directory: backend
+        env:
+          DAGSMITH_HOME: "${{ runner.temp }}/dagsmith-migration-check"
+        run: python -c "from dagsmith import db; db.migrate(); print('migrations applied')"
+      - name: Backend tests (non-live)
+        working-directory: backend
+        env:
+          PYTHONUTF8: '1'
+        run: python -m pytest -q -m "not live" --junitxml=test-results.xml ${{ matrix.files }}
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: backend-test-results-${{ matrix.part }}
+          path: backend/test-results.xml
+          if-no-files-found: ignore
+
+  frontend:
+    name: Frontend checks and build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Dependency audit
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+      - name: Type check
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test
+      - name: Production build
+        working-directory: frontend
+        run: npm run build

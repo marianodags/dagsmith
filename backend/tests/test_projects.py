@@ -146,3 +146,30 @@ def test_git_starts_with_its_place_spelled_out(p, folder, monkeypatch):
     monkeypatch.setattr(projects, "run_tool", lambda exe, args, **k: seen.append(args) or run_tool(exe, args, **k))
     projects.save(p, "Second")
     assert seen and all(f"--git-dir={folder / '.git'}" in a and f"--work-tree={folder}" in a for a in seen)
+
+
+def test_your_changes_are_not_written_over_while_git_is_locked(p, folder):
+    (folder / "software").mkdir()
+    (folder / "software/note.txt").write_text("mine", encoding="utf-8")
+    (folder / ".git/index.lock").touch()  # what a Git that was ended hard leaves behind
+    with pytest.raises(OSError, match="index.lock"):
+        projects.save(p, "Result", {"software/note.txt": "theirs"})
+    assert (folder / "software/note.txt").read_text("utf-8") == "mine"
+    (folder / ".git/index.lock").unlink()
+    assert projects.save(p, "Result", {"software/note.txt": "theirs"}) == "revision saved"
+    assert git(folder, "show", "HEAD~1:software/note.txt").stdout == "mine"
+
+
+def test_missing_folders_are_no_error_in_the_file_list(p, folder):
+    assert not (folder / "logs").exists()
+    projects.save(p, "One", {"software/a.txt": "a"})
+    assert list(projects.readable(p)) == ["software/a.txt"]
+
+
+def test_a_project_that_could_not_be_made_leaves_no_folder(client, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(projects.sdlc, "initialize", full)  # after Git made its read-only files
+    r = client.post("/api/projects", json={"name": "Never"})
+    assert r.status_code == 500 and "No space left" in r.json()["detail"]
+    assert not list(config.PROJECTS.glob("never-*")) and client.get("/api/projects").json() == []

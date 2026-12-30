@@ -30,6 +30,35 @@ def test_a_judge_that_cannot_fail_proves_nothing(monkeypatch):
     broken("COMMANDS", {**t.COMMANDS, "MOTOR": 1}, "F10")
     broken("SUPPLY", (0, 99_999), "F11")
     broken("ANSWER", 10**9, "F09")
+    broken("EMPTY", 0, "F18")
+
+
+def second_object(at, controller=t.Controller):
+    """A blue object comes while the red one is in work. Whatever happens, no record may be wrong."""
+    r = t.simulate([OBJ(1), OBJ(at, "blue", force=True), OBJ(at + 0.5, "green"), OBJ(at + 0.6)], 25, 1, controller)
+    fell = [(x["t"], x["text"].split()) for x in r["log"] if x["kind"] == "landed"]
+    for x in r["records"]:
+        words = [w for when, w in fell if when <= x["t"]][-1]
+        assert x["sorted"] and words[1] == x["wanted"] == x["bin"] == words[-1], (at, x, words)
+    codes = [f["code"] for f in r["faults"]]
+    assert codes == ["E_SORT"] and len(r["records"]) == 1 or not codes and len(r["records"]) == len(fell) == len(r["items"]) == 4, (at, codes, r["records"], fell)
+    return codes
+
+
+def test_a_second_object_is_never_recorded_as_another_one():
+    """The entry time in steps of 0.05 s. Before this rule every later object lay in the wrong bin and was recorded as sorted."""
+    codes = [second_object(at / 20) for at in range(24, 181)]
+    assert codes == sorted(codes, reverse=True) and 60 < codes.count(["E_SORT"]) < 120  # too early is a fault, and after that all is normal
+
+
+def test_a_beam_that_stays_blocked_in_the_empty_run_is_a_fault():
+    r = t.simulate([OBJ(1), {"at": 3.2, "do": "fault", "fault": "glitch"}, {"at": 8, "do": "fault", "fault": "entry_stuck"}], 25)
+    assert [f["code"] for f in r["faults"]] == ["E_ENTRY_STUCK"] and "ran empty" in r["faults"][0]["text"] and r["faults"][0]["t"] < 17
+    for fault, code in (("stall", "E_STALL"), (None, "E_STOP")):
+        event = {"at": 8, "do": "fault", "fault": fault} if fault else {"at": 8, "do": "stop"}
+        r = t.simulate([OBJ(1), {"at": 3.2, "do": "fault", "fault": "glitch"}, event], 12)
+        before = next(f for f in r["trace"] if f[0] == 7.9)
+        assert before[1] == "EMPTYING" and before[4] and [f["code"] for f in r["faults"]] == [code] and not r["trace"][-1][4]
 
 
 def test_normal_work_sorts_and_records_every_object_once():

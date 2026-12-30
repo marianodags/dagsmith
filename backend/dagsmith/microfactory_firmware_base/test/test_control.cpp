@@ -42,7 +42,7 @@ struct Rig {
   Control c;
   Inputs in;
   uint32_t now, seq = 0, boot = 7, beat = 0;
-  double pulses = 0, x = -1000, factor = 1;  // x: where the object lies, 0 is the entry beam
+  double pulses = 0, x = -1000, y = -1000, factor = 1;  // x and y: where the object and a second one lie, 0 is the entry beam
   bool alive = true, acks = true, turns = true, ghost = false;
   std::string rx, reply = "red", percent = "99";
   std::vector<Heard> got;
@@ -74,11 +74,17 @@ struct Rig {
       const double mm = turns && c.out.duty ? SPEED_MM_S * factor * STEP_MS / 1000.0 : 0;
       pulses += mm * 1e6 / NM_PER_PULSE;
       in.pulses = (uint32_t)pulses;
-      if (x > -1000) {
-        x += x > CAMERA_MM + 200 ? 3 : mm;  // past the end of the belt it falls
-        in.entry = ghost || fabs(x) < OBJECT_MM / 2 ? 1000 : 2800;
-        for (int n = 0; n < BINS; n++) in.bin[n] = x > CAMERA_MM + 200 && x < CAMERA_MM + 206 && c.out.angle == BIN_ANGLES[n] ? 1000 : 2800;
-        if (x >= CAMERA_MM + 206) x = -1000;
+      if (x > -1000 || y > -1000) {
+        in.entry = ghost ? 1000 : 2800;
+        for (int &b : in.bin) b = 2800;
+        for (double *o : {&x, &y}) {
+          if (*o <= -1000) continue;
+          *o += *o > CAMERA_MM + 200 ? 3 : mm;  // past the end of the belt it falls
+          if (fabs(*o) < OBJECT_MM / 2) in.entry = 1000;
+          for (int n = 0; n < BINS; n++)
+            if (*o > CAMERA_MM + 200 && *o < CAMERA_MM + 206 && c.out.angle == BIN_ANGLES[n]) in.bin[n] = 1000;
+          if (*o >= CAMERA_MM + 206) *o = -1000;
+        }
       }
       in.received = rx.data();
       in.receivedLength = rx.size();
@@ -372,6 +378,100 @@ static void sorting() {
   }
 }
 
+static void second() {
+  {
+    bool all = true;
+    int early = 0;
+    for (uint32_t wait = 300; wait <= 8000; wait += 50) {
+      Rig r;
+      r.arm();
+      r.x = 0;
+      r.tick(wait);
+      const bool ready = r.is(State::Ready);
+      r.y = 0;
+      r.tick(ready ? 5000 : 12000);
+      int first = 0, records = r.count(Kind::Status, "COMPLETED");
+      for (const Heard &h : r.got) first += h.kind == Kind::Status && h.field == std::vector<std::string>{"COMPLETED", "1", "red", "red"};
+      const bool good = ready ? first == 1 && records == 2 && r.c.code() == Code::None : first == 1 && records == 1 && r.is(State::Fault, Code::Sort);
+      if (!good) printf("# second object after %lu ms: %s %s, %d records\n", (unsigned long)wait, STATE_NAMES[(int)r.c.state()], CODE_NAMES[(int)r.c.code()], records);
+      all = all && good;
+      early += !ready;
+    }
+    check("a second object that comes too early ends in E_SORT and never gets a record, whenever it comes", all && early > 80);
+  }
+  {
+    Rig r;
+    r.arm();
+    r.x = 0;
+    r.until(State::Completed);
+    r.x = -1000;
+    r.clean();
+    r.tick(BAD_MS + 20);
+    const bool one = r.is(State::Completed);
+    r.in.bin[0] = 1000;  // it rolled off the belt right behind the first one
+    r.tick();
+    check("a bin that sees two objects in a row is a fault, and only the first has a record", one && r.is(State::Fault, Code::Sort) && r.count(Kind::Status, "COMPLETED") == 1);
+  }
+  auto emptying = [](Rig &r) {  // a false pulse, and then the belt runs empty
+    r.arm();
+    r.x = 0;
+    r.until(State::Sorting);
+    r.ghost = true;
+    r.tick(200);
+    r.ghost = false;
+    r.until(State::Emptying);
+    r.x = -1000;
+    r.clean();
+  };
+  {
+    Rig r;
+    emptying(r);
+    const bool still = !r.c.out.duty && r.c.out.angle == ANGLE_UNKNOWN;
+    r.tick(CHUTE_MS + 100);
+    const double from = r.pulses;
+    const bool runs = r.c.out.duty && r.c.out.servo && !r.c.out.lamp;
+    const bool ready = r.until(State::Ready);
+    const double mm = (r.pulses - from) * NM_PER_PULSE / 1e6;
+    check("after a false pulse the chute turns to the unknown bin, the belt runs empty for a full length, and it goes on", still && runs && ready && !r.c.out.duty && mm > EMPTY_MM - 30 && mm < EMPTY_MM + 10);
+    r.x = 0;
+    check("the next object after it is sorted as usual", r.until(State::Completed) && r.until(State::Ready, 1000) && r.c.object() == 2);
+  }
+  {
+    Rig r;
+    emptying(r);
+    r.tick(CHUTE_MS + 3500);
+    r.in.entry = 1000;
+    r.tick(100);
+    r.in.entry = 2800;
+    r.tick(3500);
+    const bool longer = r.is(State::Emptying);
+    check("one more pulse during the empty run starts its length again", longer && r.until(State::Ready, 1000));
+  }
+  {
+    Rig r;
+    emptying(r);
+    r.tick(CHUTE_MS + 100);
+    r.in.entry = 1000;
+    const uint32_t from = r.now;
+    r.until(State::Fault);
+    check("an entry beam that stays blocked ends the empty run with a fault", r.is(State::Fault, Code::EntryStuck) && r.off() && r.now - from <= 2000u * EMPTY_MM / SPEED_MM_S + 200);
+  }
+  {
+    Rig r;
+    emptying(r);
+    r.tick(CHUTE_MS + 500);
+    r.turns = false;
+    r.tick(STALL_MS + 100);
+    Rig s;
+    emptying(s);
+    s.tick(CHUTE_MS + 500);
+    const bool ran = s.c.out.duty > 0;
+    s.in.stopClosed = s.in.railOn = false;
+    s.tick();
+    check("a stuck belt and the emergency stop end the empty run at once", r.is(State::Fault, Code::Stall) && r.off() && ran && s.is(State::EmergencyStop, Code::Stop) && s.off());
+  }
+}
+
 static void transitions() {
   bool all = true;
   for (int from = 0; from < STATES; from++)
@@ -384,10 +484,10 @@ static void transitions() {
       if (!good) printf("# %s to %s\n", STATE_NAMES[from], STATE_NAMES[to]);
       all = all && good;
     }
-  check("all 121 pairs of states: the allowed ones happen, the others are a fault", all);
+  check("all 144 pairs of states: the allowed ones happen, the others are a fault", all);
   int moving = 0;
   for (int from = 0; from < STATES; from++) moving += ALLOWED[from][(int)State::Ready];
-  check("only IDLE and COMPLETED lead to READY", moving == 2 && ALLOWED[0][1] && ALLOWED[(int)State::Completed][1]);
+  check("only IDLE, COMPLETED and EMPTYING lead to READY", moving == 3 && ALLOWED[0][1] && ALLOWED[(int)State::Completed][1] && ALLOWED[(int)State::Emptying][1]);
   bool ends = true;
   for (int to = 0; to < STATES; to++) ends = ends && ALLOWED[(int)State::EmergencyStop][to] == (to == (int)State::Idle);
   check("the emergency stop leads only to IDLE", ends);
@@ -662,6 +762,7 @@ int main(int argc, char **argv) {
   codec();
   link();
   sorting();
+  second();
   transitions();
   faults();
   person();

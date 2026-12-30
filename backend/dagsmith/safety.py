@@ -40,8 +40,10 @@ PROCESS_LIMIT = 256  # a firmware build starts many small programs side by side
 # Child programs get only what they need to start. API keys never reach them.
 SAFE_ENV = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE",
             "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "LANG"}
-_SECRET = re.compile(r"(?i)(\b(?:AIza[\w-]{20,}|(?:gsk|hf|gh[pousr]|github_pat)_\w{8,}|(?:xai|freellmapi)-[\w-]{8,}|AKIA[A-Z0-9]{12,})"
-                     r"|(?:api[ _-]?key|token|password|secret)\s+is\s+[\"']?(?=[^\s\"']*\d)[^\s\"']{6,}|sk-[\w-]{8,}|bearer\s+[\w.~+/=-]{8,}|(?:api[ _-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
+# Keys whose own shape gives them away. "sk-" needs a non-letter before it, or risk-assessment and task-management would lose their end.
+_KEY = r"(?:\b(?:AIza[\w-]{20,}|(?:gsk|hf|gh[pousr]|github_pat)_\w{8,}|(?:xai|freellmapi)-[\w-]{8,}|AKIA[A-Z0-9]{12,})|(?<![a-z])sk-[\w-]{8,})"
+_SECRET = re.compile(rf"(?i)({_KEY}"
+                     r"|(?:api[ _-]?key|token|password|secret)\s+is\s+[\"']?(?=[^\s\"']*\d)[^\s\"']{6,}|bearer\s+[\w.~+/=-]{8,}|(?:api[ _-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
 
 _SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASSWORD", re.I)
 # What touches a board: the ESP flash tools, a serial terminal, inline code that opens a port, an upload target, or a port name.
@@ -80,6 +82,13 @@ def redact(text: str) -> str:
     for value in sorted({v for k, v in os.environ.items() if len(v) >= 8 and _SECRET_NAME.search(k)}, key=len, reverse=True):
         text = text.replace(value, "[redacted]")
     return _SECRET.sub("[redacted]", text)
+
+
+def without_key(text: str) -> str:
+    """For text that is kept in the database, in files and in Git, where a key would stay for ever."""
+    if re.search(rf"(?i){_KEY}", text):
+        raise ValueError("This text holds what looks like a key. Take it out: keys belong in Settings, where the Windows keychain keeps them")
+    return text
 
 
 def touches_board(command: list[str], safety_class: SafetyClass) -> bool:

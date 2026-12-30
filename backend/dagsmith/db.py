@@ -1,15 +1,22 @@
 """Phase 1 tables. Later phases add theirs through new Alembic migrations."""
+import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import JSON, CheckConstraint, DateTime, Double, ForeignKey, Index, String, Text, UniqueConstraint, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from . import config
+from .sdlc_domain import (AdrStatus, ChangeStatus, GateOutcome, LifecycleType, LinkType, MilestoneStatus, Priority, RecordStatus,
+                          ReleaseChannel, RequirementKind, RequirementStatus, RequirementVersionStatus, RiskLevel, RiskStatus,
+                          SoftwareProjectType, StageCode, StageStatus, TestState, TransitionKind, TriggerType, VerificationMethod,
+                          Workstream)
 
 
 class ProjectStatus(StrEnum):
@@ -62,13 +69,18 @@ class Base(DeclarativeBase):
 
 class Project(Base):
     __tablename__ = "projects"
-    __table_args__ = (CheckConstraint(_in("status", ProjectStatus), name="ck_projects_status"),)
+    __table_args__ = (CheckConstraint(_in("status", ProjectStatus), name="ck_projects_status"),
+                      CheckConstraint(_in("lifecycle_type", LifecycleType), name="ck_projects_lifecycle_type"),
+                      CheckConstraint("project_type IS NULL OR " + _in("project_type", SoftwareProjectType),
+                                      name="ck_projects_project_type"))
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     slug: Mapped[str] = mapped_column(String(80), unique=True)
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(24), default=ProjectStatus.IDEA, index=True)
     disciplines: Mapped[list] = mapped_column(JSON, default=list)
+    lifecycle_type: Mapped[str] = mapped_column(String(16), default=LifecycleType.ENGINEERING, server_default="engineering")
+    project_type: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
@@ -167,8 +179,11 @@ class EngineeringTask(Base):
 
 class TaskDependency(Base):
     __tablename__ = "task_dependencies"
+    __table_args__ = (CheckConstraint("kind IN ('technical', 'interface', 'verification', 'release')",
+                                      name="ck_task_dependencies_kind"),)
     task_id: Mapped[str] = mapped_column(ForeignKey("engineering_tasks.id"), primary_key=True)
     needs_id: Mapped[str] = mapped_column(ForeignKey("engineering_tasks.id"), primary_key=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="technical", server_default="technical")
 
 
 class Artifact(Base):
@@ -312,6 +327,256 @@ class MicrofactoryRun(Base):
     result: Mapped[dict] = mapped_column(JSON)
 
 
+class StageVisit(Base):
+    """One entry into a software lifecycle stage. Earlier visits stay as history."""
+    __tablename__ = "stage_visits"
+    __table_args__ = (
+        CheckConstraint(_in("stage_code", StageCode), name="ck_stage_visits_stage_code"),
+        CheckConstraint(_in("workstream", Workstream), name="ck_stage_visits_workstream"),
+        CheckConstraint(_in("status", StageStatus), name="ck_stage_visits_status"),
+        UniqueConstraint("project_id", "stage_code", "workstream", "visit_no", name="uq_stage_visits_no"),
+        Index("ix_stage_visits_project_stage", "project_id", "stage_code"),
+        Index("ix_stage_visits_project_workstream", "project_id", "workstream"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    stage_code: Mapped[str] = mapped_column(String(20))
+    workstream: Mapped[str] = mapped_column(String(16))
+    visit_no: Mapped[int]
+    status: Mapped[str] = mapped_column(String(16), default=StageStatus.PLANNED)
+    entered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    exited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    entered_via_transition_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class StageTransition(Base):
+    """Append-only stage movement. Rollback transitions wait for the deployment subsystem."""
+    __tablename__ = "stage_transitions"
+    __table_args__ = (
+        CheckConstraint(_in("kind", TransitionKind), name="ck_stage_transitions_kind"),
+        CheckConstraint(_in("trigger_type", TriggerType), name="ck_stage_transitions_trigger_type"),
+        Index("ix_stage_transitions_project", "project_id"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    from_visit_id: Mapped[str | None] = mapped_column(ForeignKey("stage_visits.id"))
+    to_visit_id: Mapped[str | None] = mapped_column(ForeignKey("stage_visits.id"))
+    kind: Mapped[str] = mapped_column(String(16))
+    trigger_type: Mapped[str] = mapped_column(String(16), default=TriggerType.HUMAN)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class StageGateResult(Base):
+    """A gate evaluation snapshot. Rows are only ever appended."""
+    __tablename__ = "stage_gate_results"
+    __table_args__ = (
+        CheckConstraint(_in("outcome", GateOutcome), name="ck_stage_gate_results_outcome"),
+        Index("ix_stage_gate_results_visit", "visit_id"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    visit_id: Mapped[str] = mapped_column(ForeignKey("stage_visits.id"))
+    gate_code: Mapped[str] = mapped_column(String(60))
+    outcome: Mapped[str] = mapped_column(String(16))
+    criteria: Mapped[list] = mapped_column(JSON, default=list)
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)
+    evaluator_version: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ProductBrief(Base):
+    """Versioned product scope. A newer version does not erase an earlier baseline."""
+    __tablename__ = "product_briefs"
+    __table_args__ = (CheckConstraint(_in("status", RecordStatus), name="ck_product_briefs_status"),
+                      UniqueConstraint("project_id", "version", name="uq_product_briefs_version"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    version: Mapped[int]
+    problem: Mapped[str] = mapped_column(Text, default="")
+    target_users: Mapped[str] = mapped_column(Text, default="")
+    outcomes: Mapped[list] = mapped_column(JSON, default=list)
+    scope: Mapped[str] = mapped_column(Text, default="")
+    non_goals: Mapped[str] = mapped_column(Text, default="")
+    assumptions: Mapped[list] = mapped_column(JSON, default=list)
+    open_questions: Mapped[list] = mapped_column(JSON, default=list)
+    success_measures: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), default=RecordStatus.PROPOSED)
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Requirement(Base):
+    """Stable requirement key. Its wording lives in version rows and history is never rewritten."""
+    __tablename__ = "requirements"
+    __table_args__ = (CheckConstraint(_in("status", RequirementStatus), name="ck_requirements_status"),
+                      UniqueConstraint("project_id", "key", name="uq_requirements_key"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    key: Mapped[str] = mapped_column(String(24))
+    current_version: Mapped[int] = mapped_column(default=1)
+    status: Mapped[str] = mapped_column(String(16), default=RequirementStatus.PROPOSED)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class RequirementVersion(Base):
+    __tablename__ = "requirement_versions"
+    __table_args__ = (
+        CheckConstraint(_in("kind", RequirementKind), name="ck_requirement_versions_kind"),
+        CheckConstraint(_in("priority", Priority), name="ck_requirement_versions_priority"),
+        CheckConstraint(_in("verification_method", VerificationMethod), name="ck_requirement_versions_method"),
+        CheckConstraint(_in("status", RequirementVersionStatus), name="ck_requirement_versions_status"),
+        UniqueConstraint("requirement_id", "version", name="uq_requirement_versions_no"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("requirements.id"))
+    version: Mapped[int]
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(20), default=RequirementKind.FUNCTIONAL)
+    priority: Mapped[str] = mapped_column(String(12), default=Priority.MUST)
+    verification_method: Mapped[str] = mapped_column(String(20), default=VerificationMethod.TEST)
+    source: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default=RequirementVersionStatus.PROPOSED)
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AcceptanceCriterion(Base):
+    __tablename__ = "acceptance_criteria"
+    __table_args__ = (
+        CheckConstraint("status IN ('proposed', 'approved')", name="ck_acceptance_criteria_status"),
+        CheckConstraint(_in("verification_method", VerificationMethod), name="ck_acceptance_criteria_method"),
+        Index("ix_acceptance_criteria_version", "requirement_version_id"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    requirement_version_id: Mapped[str] = mapped_column(ForeignKey("requirement_versions.id"))
+    text: Mapped[str] = mapped_column(Text)
+    verification_method: Mapped[str] = mapped_column(String(20), default=VerificationMethod.TEST)
+    status: Mapped[str] = mapped_column(String(16), default=RecordStatus.PROPOSED)
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class UserStory(Base):
+    __tablename__ = "user_stories"
+    __table_args__ = (CheckConstraint(_in("status", RecordStatus), name="ck_user_stories_status"),
+                      UniqueConstraint("project_id", "key", name="uq_user_stories_key"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    key: Mapped[str] = mapped_column(String(24))
+    current_version: Mapped[int] = mapped_column(default=1)
+    status: Mapped[str] = mapped_column(String(16), default=RecordStatus.PROPOSED)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class UserStoryVersion(Base):
+    __tablename__ = "user_story_versions"
+    __table_args__ = (
+        CheckConstraint(_in("priority", Priority), name="ck_user_story_versions_priority"),
+        CheckConstraint(_in("status", RecordStatus), name="ck_user_story_versions_status"),
+        UniqueConstraint("story_id", "version", name="uq_user_story_versions_no"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    story_id: Mapped[str] = mapped_column(ForeignKey("user_stories.id"))
+    version: Mapped[int]
+    title: Mapped[str] = mapped_column(String(200))
+    persona: Mapped[str] = mapped_column(String(120))
+    action: Mapped[str] = mapped_column(Text, default="")
+    benefit: Mapped[str] = mapped_column(Text, default="")
+    priority: Mapped[str] = mapped_column(String(12), default=Priority.SHOULD)
+    status: Mapped[str] = mapped_column(String(16), default=RecordStatus.PROPOSED)
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Risk(Base):
+    __tablename__ = "risks"
+    __table_args__ = (
+        CheckConstraint(_in("likelihood", RiskLevel), name="ck_risks_likelihood"),
+        CheckConstraint(_in("impact", RiskLevel), name="ck_risks_impact"),
+        CheckConstraint(_in("status", RiskStatus), name="ck_risks_status"),
+        UniqueConstraint("project_id", "key", name="uq_risks_key"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    key: Mapped[str] = mapped_column(String(24))
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    likelihood: Mapped[str] = mapped_column(String(10), default=RiskLevel.MEDIUM)
+    impact: Mapped[str] = mapped_column(String(10), default=RiskLevel.MEDIUM)
+    mitigation: Mapped[str] = mapped_column(Text, default="")
+    owner_role: Mapped[str] = mapped_column(String(80), default="")
+    status: Mapped[str] = mapped_column(String(16), default=RiskStatus.OPEN)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class ArchitectureDecision(Base):
+    __tablename__ = "architecture_decisions"
+    __table_args__ = (
+        CheckConstraint(_in("status", AdrStatus), name="ck_architecture_decisions_status"),
+        UniqueConstraint("project_id", "key", "version", name="uq_architecture_decisions_version"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    key: Mapped[str] = mapped_column(String(24))
+    version: Mapped[int]
+    title: Mapped[str] = mapped_column(String(200))
+    context: Mapped[str] = mapped_column(Text, default="")
+    decision: Mapped[str] = mapped_column(Text, default="")
+    consequences: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default=AdrStatus.PROPOSED)
+    decided_by: Mapped[str | None] = mapped_column(String(80))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Milestone(Base):
+    __tablename__ = "milestones"
+    __table_args__ = (
+        CheckConstraint(_in("status", MilestoneStatus), name="ck_milestones_status"),
+        CheckConstraint("stage_code IS NULL OR " + _in("stage_code", StageCode), name="ck_milestones_stage_code"),
+        Index("ix_milestones_project", "project_id"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    stage_code: Mapped[str | None] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default=MilestoneStatus.PLANNED)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class TraceLink(Base):
+    """Append-only trace link. Retiring keeps the row visible for history."""
+    __tablename__ = "trace_links"
+    __table_args__ = (
+        CheckConstraint(_in("link_type", LinkType), name="ck_trace_links_link_type"),
+        Index("ix_trace_links_project", "project_id"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    from_type: Mapped[str] = mapped_column(String(32))
+    from_id: Mapped[str] = mapped_column(String(48))
+    from_version: Mapped[int | None]
+    to_type: Mapped[str] = mapped_column(String(32))
+    to_id: Mapped[str] = mapped_column(String(48))
+    to_version: Mapped[int | None]
+    link_type: Mapped[str] = mapped_column(String(24))
+    creator: Mapped[str] = mapped_column(String(80), default="local user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    evidence_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retired_reason: Mapped[str] = mapped_column(Text, default="")
+
+
 class Setting(Base):
     __tablename__ = "settings"
     key: Mapped[str] = mapped_column(String(60), primary_key=True)
@@ -335,11 +600,171 @@ def migrate(target=None) -> None:
     config.DATA.mkdir(parents=True, exist_ok=True)
     cfg = Config()
     cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations").replace("%", "%%"))
-    with (target or engine).begin() as conn:
-        cfg.attributes["connection"] = conn
-        command.upgrade(cfg, "head")
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    with (target or engine).connect() as conn:
+        raw = conn.connection.driver_connection
+        tables = {n for n, in raw.execute("SELECT name FROM sqlite_master")}
+        now_at = raw.execute("SELECT version_num FROM alembic_version").fetchone() if "alembic_version" in tables else None
+        if now_at == (head,):
+            return
+        if now_at and target is None:
+            _keep_copy(raw, now_at[0])
+        # Rebuilding a table drops the old one, which SQLite refuses while rows point to it. The switch does nothing inside a transaction.
+        raw.execute("PRAGMA foreign_keys=OFF")
+        try:
+            conn.begin()  # Alembic commits by itself unless it sees an open transaction
+            raw.execute("BEGIN IMMEDIATE")  # sqlite3 opens no transaction for CREATE or ALTER, so a failed step would stay half done
+            # On 30 December 2026 step 0011 failed that way: the changes of 0010 stayed, marked as 0009, and no start worked again.
+            if now_at == ("0009",) and {"ai_models", "component_reviews", "ix_component_reviews_component_id"} <= tables:
+                raw.execute("UPDATE alembic_version SET version_num = '0010'")
+            raw.execute("DROP TABLE IF EXISTS _alembic_tmp_projects")  # the half copy that the same fault left when it began at 0010
+            cfg.attributes["connection"] = conn
+            command.upgrade(cfg, "head")
+            if broken := raw.execute("PRAGMA foreign_key_check").fetchone():
+                raise RuntimeError(f"The update would leave a row in {broken[0]} that points to nothing, so nothing was changed")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            raw.execute("PRAGMA foreign_keys=ON")
+
+
+def _keep_copy(raw: sqlite3.Connection, version: str) -> None:
+    """The database as it was, before an update changes its tables."""
+    folder = config.HOME / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"before-update-from-{version}-{now():%Y%m%d-%H%M%S-%f}.db"
+    with closing(sqlite3.connect(file)) as copy:
+        raw.backup(copy)
 
 
 def session():
     with Session(engine) as s:
         yield s
+
+
+class Repository(Base):
+    """A Git work tree of yours that a project may read. Dagsmith only ever adds or removes its own dagsmith/ branches in it."""
+    __tablename__ = "repositories"
+    __table_args__ = (UniqueConstraint("project_id", "path", name="uq_repositories_path"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    path: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ChangeProposal(Base):
+    """One commit on its own branch, made in Dagsmith's own clone. Base, commit, files and diff never change; the status does."""
+    __tablename__ = "change_proposals"
+    __table_args__ = (
+        CheckConstraint(_in("status", ChangeStatus), name="ck_change_proposals_status"),
+        UniqueConstraint("repository_id", "branch", name="uq_change_proposals_branch"),
+        Index("ix_change_proposals_project", "project_id"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    author: Mapped[str] = mapped_column(String(200))
+    requirements: Mapped[list] = mapped_column(JSON)  # id, key and version when the change was made
+    files: Mapped[list] = mapped_column(JSON)  # path, action and SHA-256
+    base_sha: Mapped[str] = mapped_column(String(40))
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    branch: Mapped[str] = mapped_column(String(80))
+    diff: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default=ChangeStatus.PROPOSED)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    decided_by: Mapped[str | None] = mapped_column(String(80))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_reason: Mapped[str] = mapped_column(Text, default="")
+    decided_on_run: Mapped[str | None] = mapped_column(String(32))  # the newest test run at that moment
+    accepted_untested: Mapped[bool] = mapped_column(default=False)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # also when an applied change was taken back
+
+
+class TestRun(Base):
+    """The tests of one exact commit in the sandbox, also when they could not run. Rows are only ever added."""
+    __tablename__ = "test_runs"
+    __table_args__ = (
+        CheckConstraint(_in("state", TestState), name="ck_test_runs_state"),
+        Index("ix_test_runs_project", "project_id"),
+        Index("ix_test_runs_commit", "repository_id", "commit_sha"),
+    )
+    __test__ = False  # not a test class for pytest
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id"))
+    change_id: Mapped[str | None] = mapped_column(ForeignKey("change_proposals.id"))
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    tree_sha256: Mapped[str] = mapped_column(String(64))  # of the exported files. Empty when they could not be exported
+    command: Mapped[list] = mapped_column(JSON)
+    image: Mapped[str] = mapped_column(String(200))
+    limits: Mapped[dict] = mapped_column(JSON)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    seconds: Mapped[float]
+    exit_code: Mapped[int | None]
+    timed_out: Mapped[bool]
+    state: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[str] = mapped_column(Text)
+    output: Mapped[str] = mapped_column(Text)
+    tests: Mapped[list] = mapped_column(JSON)  # name, state, seconds and detail
+
+
+class TraceLinkTest(Base):
+    """Which test of a run a trace link means."""
+    __tablename__ = "trace_link_tests"
+    link_id: Mapped[str] = mapped_column(ForeignKey("trace_links.id"), primary_key=True)
+    test_name: Mapped[str] = mapped_column(Text)
+
+
+class Inspection(Base):
+    """What a person saw when checking one requirement version on one commit. Rows are only ever added."""
+    __tablename__ = "inspections"
+    __table_args__ = (Index("ix_inspections_requirement", "requirement_id"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    requirement_id: Mapped[str] = mapped_column(ForeignKey("requirements.id"))
+    requirement_version: Mapped[int]
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    inspector: Mapped[str] = mapped_column(String(80))
+    passed: Mapped[bool]
+    note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class RiskDecision(Base):
+    """Why a high risk was accepted, closed or lowered. Rows are only ever added."""
+    __tablename__ = "risk_decisions"
+    __table_args__ = (Index("ix_risk_decisions_risk", "risk_id"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    risk_id: Mapped[str] = mapped_column(ForeignKey("risks.id"))
+    status: Mapped[str] = mapped_column(String(16))
+    impact: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(Text)
+    decided_by: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Release(Base):
+    """A local source package of one tested commit. Nothing is uploaded. Rows are only ever added."""
+    __tablename__ = "releases"
+    __table_args__ = (
+        CheckConstraint(_in("channel", ReleaseChannel), name="ck_releases_channel"),
+        UniqueConstraint("project_id", "version", name="uq_releases_version"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    change_id: Mapped[str] = mapped_column(ForeignKey("change_proposals.id"))
+    test_run_id: Mapped[str] = mapped_column(ForeignKey("test_runs.id"))
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    version: Mapped[str] = mapped_column(String(80))
+    channel: Mapped[str] = mapped_column(String(16))
+    notes: Mapped[str] = mapped_column(Text)
+    files: Mapped[dict] = mapped_column(JSON)  # name -> SHA-256
+    manifest: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

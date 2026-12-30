@@ -5,11 +5,13 @@ python -m dagsmith.backup                         makes one
 python -m dagsmith.backup restore FILE FOLDER     unpacks one into a new, empty folder. Nothing is ever overwritten
 """
 import os
+import shutil
 import sqlite3
 import stat
 import sys
 import tempfile
 import zipfile
+import zlib
 from contextlib import closing, nullcontext
 from datetime import datetime
 from pathlib import Path
@@ -85,9 +87,18 @@ def restore(file: Path, home: Path) -> None:
             raise ValueError(f"This backup holds a file that Dagsmith never puts there, so it was not unpacked: {odd[0][:100]}")
         if any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist()):
             raise ValueError("This backup holds a link to another place. Dagsmith never makes one, so it was not unpacked")
-        z.extractall(home)  # checks every file's checksum
-    if not _healthy(home / "data/dagsmith.db"):
-        raise ValueError("The database in this backup is damaged or empty")
+        place = home.absolute()
+        while not place.exists():
+            place = place.parent
+        if (size := sum(i.file_size for i in z.infolist())) > shutil.disk_usage(place).free * 0.9:
+            raise ValueError(f"This backup unpacks to {size / 1e9:.1f} GB, which does not fit on this disk")
+        try:
+            z.extractall(home)  # checks every file's checksum
+            if not _healthy(home / "data/dagsmith.db"):
+                raise ValueError("The database in this backup is damaged or empty")
+        except (ValueError, OSError, zipfile.BadZipFile, zlib.error):
+            shutil.rmtree(home, ignore_errors=True)  # it was new or empty, so everything in it came from this backup
+            raise
 
 
 def existing() -> list[Path]:
@@ -96,7 +107,10 @@ def existing() -> list[Path]:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["restore"] and len(sys.argv) == 4:
-        restore(Path(sys.argv[2]), Path(sys.argv[3]))
+        try:
+            restore(Path(sys.argv[2]), Path(sys.argv[3]))
+        except (ValueError, OSError, zipfile.BadZipFile, zlib.error) as e:
+            sys.exit(f"Nothing was restored. {e}")
         print(f'Restored. To use it: set "DAGSMITH_HOME={Path(sys.argv[3]).resolve()}" and run start.cmd. Type your API keys again if this is another computer.')
     elif len(sys.argv) == 1:
         print(create())

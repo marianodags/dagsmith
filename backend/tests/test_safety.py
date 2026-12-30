@@ -64,9 +64,11 @@ def test_memory_and_process_limits(monkeypatch):
     assert not r.ok and "MemoryError" in r.output
     monkeypatch.undo()
     monkeypatch.setattr(safety, "PROCESS_LIMIT", 6)
-    many = "import subprocess,sys\nn=0\ntry:\n for _ in range(20): subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']); n+=1\nexcept OSError: pass\nprint('started', n)"
+    # Counts those alive at the end: a Python starter whose own child is refused ends at once and makes room for another.
+    many = ("import subprocess,sys,time\nall=[]\ntry:\n for _ in range(20): all.append(subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)']))\n"
+            "except OSError: pass\ntime.sleep(2)\nprint('alive', sum(p.poll() is None for p in all))")
     r = run_tool(sys.executable, ["-c", many], safety_class=SW)
-    assert 0 < int(r.output.split("started ")[1].split()[0]) < 6
+    assert 0 < int(r.output.split("alive ")[1].split()[0]) < 6
 
 
 @pytest.mark.skipif(os.name != "nt", reason="job objects are a Windows feature")
@@ -150,3 +152,24 @@ def test_the_values_of_our_own_keys_are_redacted(monkeypatch):
 @pytest.mark.parametrize("text", ["The token is invalid", "The password is required here", "the pump key is brass", "half_wave_rectifier"])
 def test_normal_words_are_not_redacted(text):
     assert redact(text) == text
+
+
+@pytest.mark.parametrize("text", ["a risk-assessment table", "task-management", "disk-encryption is on", "desk-mounted lamp"])
+def test_common_words_are_not_taken_for_keys(text):
+    assert safety.redact(text) == text == safety.without_key(text)
+
+
+def test_a_key_is_not_kept_in_a_project(client):
+    r = client.post("/api/projects", json={"name": "Pump", "description": "use sk-abcdefgh12345 for it"})
+    assert r.status_code == 422 and "looks like a key" in r.text and client.get("/api/projects").json() == []
+
+
+def test_every_answer_has_the_browser_rules(client):
+    for path in ("/api/health", "/api/projects", "/api/nothing", "/"):
+        headers = client.get(path).headers
+        assert "frame-ancestors 'none'" in headers["content-security-policy"] and headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("path", ["/api/knowledge/ask", "/api/voice/speak", "/api/vision/evaluate"])
+def test_only_uploads_may_be_large(client, path):
+    assert client.post(path, content=b"x" * 1_100_000, headers={"Content-Type": "application/json"}).status_code == 413

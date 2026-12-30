@@ -7,12 +7,12 @@
 
 static_assert(MOTOR_DUTY >= DUTY_MIN && MOTOR_DUTY <= 1000 && NM_PER_PULSE > 0 && NM_PER_PULSE < 1000000, "The motor numbers make no sense");
 static_assert(VALID_LOW < BLOCKED_BELOW && BLOCKED_BELOW < VALID_HIGH && VALID_HIGH <= 4095 && SUPPLY_LOW_MV < SUPPLY_HIGH_MV, "The sensor limits make no sense");
-static_assert(CAMERA_MM > STUCK_MM && STUCK_MM > OBJECT_MM && SURE_PERCENT > 0 && SURE_PERCENT <= 100 && REQUESTS > 0 && ANSWER_MS > 0, "The sorting numbers make no sense");
+static_assert(CAMERA_MM > STUCK_MM && STUCK_MM > OBJECT_MM && EMPTY_MM > JAM_MM && SURE_PERCENT > 0 && SURE_PERCENT <= 100 && REQUESTS > 0 && ANSWER_MS > 0, "The sorting numbers make no sense");
 
-enum class State : uint8_t { Idle, Ready, ObjectDetected, InspectionRequested, ClassificationReceived, Sorting, Transporting, Verifying, Completed, Fault, EmergencyStop };
-static const int STATES = 11;
+enum class State : uint8_t { Idle, Ready, ObjectDetected, InspectionRequested, ClassificationReceived, Sorting, Transporting, Verifying, Completed, Emptying, Fault, EmergencyStop };
+static const int STATES = 12;
 static const char *const STATE_NAMES[STATES] = {"IDLE", "READY", "OBJECT_DETECTED", "INSPECTION_REQUESTED", "CLASSIFICATION_RECEIVED", "SORTING",
-                                                "TRANSPORTING", "VERIFYING", "COMPLETED", "FAULT", "EMERGENCY_STOP"};
+                                                "TRANSPORTING", "VERIFYING", "COMPLETED", "EMPTYING", "FAULT", "EMERGENCY_STOP"};
 
 enum class Code : uint8_t { None, Sensor, EntryStuck, Stall, Jam, Sort, Lost, Camera, VisionTimeout, Link, Power, Watchdog, Stop, StopWeld, Program };
 static const int CODES = 15;
@@ -25,18 +25,19 @@ static const int BIN_ANGLES[BINS] = {ANGLE_RED, ANGLE_GREEN, ANGLE_BLUE, ANGLE_U
 
 // The row says where it is, the column where it may go. Anything else is refused and becomes a fault.
 static const uint8_t ALLOWED[STATES][STATES] = {
-    // Idle Ready Object Inspect Class Sort Transp Verify Compl Fault Stop
-    {0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1},  // IDLE: only a person's press leads to READY
-    {0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1},  // READY
-    {0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1},  // OBJECT_DETECTED
-    {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1},  // INSPECTION_REQUESTED
-    {0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1},  // CLASSIFICATION_RECEIVED
-    {0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1},  // SORTING
-    {0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1},  // TRANSPORTING
-    {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1},  // VERIFYING
-    {0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1},  // COMPLETED
-    {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1},  // FAULT: a press leads to IDLE, and a second one to READY
-    {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // EMERGENCY_STOP
+    // Idle Ready Object Inspect Class Sort Transp Verify Compl Empty Fault Stop
+    {0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1},  // IDLE: only a person's press leads to READY
+    {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1},  // READY
+    {0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1},  // OBJECT_DETECTED
+    {0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1},  // INSPECTION_REQUESTED
+    {0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1},  // CLASSIFICATION_RECEIVED
+    {0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1},  // SORTING
+    {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1},  // TRANSPORTING
+    {0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1},  // VERIFYING
+    {0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1},  // COMPLETED
+    {0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1},  // EMPTYING: a second object may lie on the belt
+    {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1},  // FAULT: a press leads to IDLE, and a second one to READY
+    {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // EMERGENCY_STOP
 };
 
 enum class Boot : uint8_t { PowerOn, Watchdog, Brownout, PinsFailed };
@@ -391,7 +392,9 @@ class Control {
         return fail(Code::Stall, "No encoder pulses for 400 ms");
       }
     }
-    if (dropped >= 0 && state_ != State::Idle && state_ != State::Transporting && state_ != State::Verifying && state_ != State::Completed) {
+    const bool another = dropped >= 0 && binsClearMs_ >= BAD_MS;  // the beam was clear since the last one fell
+    count(binsClearMs_, dropped < 0, passed);
+    if (dropped >= 0 && state_ != State::Idle && state_ != State::Transporting && state_ != State::Verifying && (another || state_ != State::Completed)) {
       snprintf(text, sizeof(text), "Bin %s saw an object that is not in work", BIN_NAMES[dropped]);
       return fail(Code::Sort, text);
     }
@@ -407,7 +410,7 @@ class Control {
         count(seenMs_, blocked, passed);
         if (seenMs_ >= BAD_MS) {
           seenMs_ = 0;
-          clear_ = false;
+          clear_ = extra_ = false;
           object_++;
           wanted_ = landed_ = -1;
           runBelt(i);
@@ -416,7 +419,7 @@ class Control {
         break;
       case State::ObjectDetected:
         if (!blocked && travelled > OBJECT_MM / 2) clear_ = true;
-        if (travelled > STUCK_MM && !clear_) {
+        if (travelled > STUCK_MM && !clear_ && !extra_) {
           snprintf(text, sizeof(text), "Still blocked after %lu mm", (unsigned long)travelled);
           return fail(Code::EntryStuck, text);
         }
@@ -479,16 +482,34 @@ class Control {
       case State::Completed: {
         const Kept *record = keptOf(Kind::Status);
         if (record && record->times > RECORD_TRIES) return fail(Code::Link, "The host does not confirm the record");
-        if (!record && now_ - since_ >= DONE_MS) {
+        if (!record && now_ - since_ >= (uint32_t)(extra_ ? SETTLE_MS : DONE_MS)) {  // with a still belt nothing falls while the chute turns
           wanted_ = landed_ = -1;
-          go(State::Ready);
+          if (extra_) angle_ = ANGLE_UNKNOWN;
+          go(extra_ ? State::Emptying : State::Ready);
         }
         break;
       }
+      case State::Emptying:  // an object that falls now is E_SORT above
+        if (!belt_) {
+          if (now_ - since_ >= CHUTE_MS) {
+            runBelt(i);
+            emptyFrom_ = i.pulses;
+          }
+        } else if (mm(i.pulses - emptyFrom_) > 2 * EMPTY_MM) {
+          return fail(Code::EntryStuck, "Blocked again while the belt ran empty");
+        } else if (blocked) {
+          mark_ = i.pulses;  // one more object, or the same: a full length from here
+        } else if (travelled >= EMPTY_MM) {
+          belt_ = false;
+          seenMs_ = 0;
+          go(State::Ready);
+        }
+        break;
       default: break;
     }
-    if (blocked && clear_ && state_ > State::ObjectDetected && state_ <= State::Completed) {
+    if (blocked && clear_ && state_ >= State::ObjectDetected && state_ <= State::Emptying) {
       clear_ = false;
+      extra_ = true;
       ignored_++;
     }
   }
@@ -503,7 +524,7 @@ class Control {
       speedAt_ = now_;
       speedPulses_ = i.pulses;
     }
-    const bool safe = i.stopClosed && state_ >= State::Ready && state_ <= State::Completed;
+    const bool safe = i.stopClosed && state_ >= State::Ready && state_ <= State::Emptying;
     out.duty = safe && belt_ ? duty_ : 0;
     out.servo = safe;
     out.angle = angle_;
@@ -513,11 +534,11 @@ class Control {
   State state_ = State::Idle;
   Code code_ = Code::None;
   char detail_[DETAIL] = "";
-  bool fresh_ = true, linked_ = false, locked_ = false, belt_ = false, clear_ = false, button_ = true;
+  bool fresh_ = true, linked_ = false, locked_ = false, belt_ = false, clear_ = false, extra_ = false, button_ = true;
   uint32_t now_ = 0, since_ = 0, boot_ = 0, seq_ = 0, lastSeq_ = 0, heardAt_ = 0, acceptedAt_ = 0, beatAt_ = 0;
   uint32_t object_ = 0, request_ = 0, askedAt_ = 0, ignored_ = 0;
-  uint32_t mark_ = 0, movedPulses_ = 0, movedAt_ = 0, restAt_ = 0, beltAt_ = 0, speedAt_ = 0, speedPulses_ = 0;
-  uint32_t seenMs_ = 0, buttonMs_ = 0, weldMs_ = 0, railMs_ = 0, supplyMs_ = 0, sensorMs_[BINS + 1] = {};
+  uint32_t mark_ = 0, emptyFrom_ = 0, movedPulses_ = 0, movedAt_ = 0, restAt_ = 0, beltAt_ = 0, speedAt_ = 0, speedPulses_ = 0;
+  uint32_t seenMs_ = 0, binsClearMs_ = 0, buttonMs_ = 0, weldMs_ = 0, railMs_ = 0, supplyMs_ = 0, sensorMs_[BINS + 1] = {};
   int tries_ = 0, category_ = -1, wanted_ = -1, landed_ = -1, angle_ = ANGLE_UNKNOWN, duty_ = MOTOR_DUTY;
   Kept kept_[6];
   LineReader reader_;

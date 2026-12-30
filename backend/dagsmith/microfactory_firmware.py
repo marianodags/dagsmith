@@ -21,7 +21,7 @@ BASE = Path(__file__).with_name("microfactory_firmware_base")
 RUNNER = Path(__file__).with_name("microfactory_twin_run.py")
 HEADERS = ["include/protocol.h", "include/control.h"]
 TEMPLATE = [*HEADERS, "src/main.cpp", "test/test_control.cpp", "test/twin_step.cpp"]
-FIRMWARE_VERSION = "1.0.0"
+FIRMWARE_VERSION = "1.1.0"
 ANALOG = {*wiring.BEAMS, "SUPPLY"}
 CODES = {code: {"meaning": meaning, "action": action} for code, (meaning, action) in twin.CODES.items()} | {
     "E_STOP": {"meaning": "The emergency stop is pressed, or its wire is loose", "action": "Look why it was pressed, clear the belt, turn the button to release it, then press the reset button"},
@@ -55,6 +55,7 @@ def numbers() -> list[dict]:
         row("DUTY_MIN", 400, "of 1000", "Chosen for the firmware, so the motor does not stop by its own control. Not measured"), row("SPEED_EVERY_MS", 100, "ms", "Chosen for the firmware"),
         row("OBJECT_MM", twin.SIZE, "mm", own), row("STUCK_MM", 80, "mm", inside), row("CAMERA_MM", round(twin.CAMERA - twin.ENTRY - twin.SPEED**2 / (2 * twin.ACCEL)), "mm", f"{own}: entry to camera, less the way it rolls out"),
         row("JAM_MM", twin.END - twin.CAMERA + 80, "mm", f"{inside}: camera to the end, and 80 mm more"),
+        row("EMPTY_MM", twin.EMPTY, "mm", f"{inside}: entry to the end, and 80 mm more"),
         *(row(f"ANGLE_{b.upper()}", a, "degrees", own) for b, a in twin.BINS.items()),
         row("SERVO_MIN_US", 500, "us", "FEETECH FS5106B data sheet, page 7: 500 to 2500 us for 180 degrees"), row("SERVO_MAX_US", 2500, "us", "The same page"),
         row("VALID_LOW", twin.VALID[0], "counts", own), row("VALID_HIGH", twin.VALID[1], "counts", own), row("BLOCKED_BELOW", twin.BLOCKED, "counts", own),

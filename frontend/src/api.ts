@@ -9,6 +9,7 @@ export type Status = (typeof STATUSES)[number]
 
 export type Project = {
   id: string; name: string; description: string; status: Status; disciplines: string[]
+  lifecycle_type?: import('./lifecycle').LifecycleType; project_type?: import('./lifecycle').SoftwareProjectType | null
   folder: string; created_at: string; updated_at: string
 }
 export type Provider = { id: string; name: string; kind: string; base_url: string; key_source: 'keychain' | 'environment' | 'none'; auto_pick?: boolean }
@@ -47,21 +48,22 @@ export const TOKEN = 'dagsmith-token'
 
 /** The start link carries the token after "#". Keep it, then take it out of the address bar. */
 export function takeToken() {
-  const found = /^#token=(.+)$/.exec(location.hash)
+  const found = /^#token=([\w-]+)$/.exec(location.hash)
   if (!found) return
-  localStorage.setItem(TOKEN, decodeURIComponent(found[1]))
+  localStorage.setItem(TOKEN, found[1])
   history.replaceState(null, '', '#/')
 }
 
-export async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response
   try {
     r = await fetch(`/api${path}`, {
-      method,
+      method, signal,
       headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}`, 'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json' },
       body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body), // a file goes as it is
     })
-  } catch {
+  } catch (e) {
+    if ((e as Error).name === 'TimeoutError') throw new Error('Dagsmith does not answer. What you see may be old.')
     throw new Error('Dagsmith is not running. Start it, then reload this page.')
   }
   const data = r.status === 204 ? undefined : await r.json().catch(() => undefined)

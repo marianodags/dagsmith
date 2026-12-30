@@ -72,7 +72,7 @@ TOOLS = [
          test="Bent a steel cantilever, with a coarse and a fine mesh, and compared the tip with F L^3 / (3 E I)"),
     Tool(id="ros2", name="ROS 2", area="Robotics", purpose="Robot software", exe="ros2", version_args=["--help"], install="Follow docs.ros.org"),
     Tool(id="gazebo", name="Gazebo", area="Robotics", purpose="Robot simulation", exe="gz", version_args=["--versions"], install="Follow gazebosim.org/docs"),
-    Tool(id="opencv", name="OpenCV", area="AI and vision", purpose="Camera and hand tracking", package="opencv-python", install="Added with the vision agent in a later phase"),
+    Tool(id="opencv", name="OpenCV", area="AI and vision", purpose="Camera and hand tracking", package="opencv-python", install="Not needed: Dagsmith sorts colours with its own code"),
     Tool(id="ollama", name="Ollama", area="AI and vision", purpose="Local AI models", exe="ollama", install="winget install Ollama.Ollama",
          test="Asked the running Ollama server for its version and its models. No model was started or downloaded"),
 ]

@@ -1,7 +1,8 @@
 """The auditor's own verdicts: evidence that code collects, then one verdict for each requirement of this project's plan. No model takes part.
 
-The plan's words come from a model and differ in every project. So a requirement is matched by topic, never by its number, and
-what no rule understands is NOT TESTED. A verdict is about the stated acceptance, and it always says how good its proof is.
+The plan's words come from a model and differ in every project. So a requirement is matched by topic, never by its number. A topic
+lists the statements that its evidence shows, each with its direction. Whatever is left of a requirement after them (a "not", an
+"unless", another colour, a place) was compared with nothing, and the verdict is NOT TESTED. It always says how good its proof is.
 """
 import json
 import re
@@ -17,7 +18,7 @@ from .db import MicrofactoryRun, TaskStatus
 from .firmware import sha256
 from .microfactory_circuit import WIRING
 
-VERSION = 1
+VERSION = 2
 REVIEWER = f"Dagsmith's own rules, no AI model, version {VERSION}"
 PASS, FAIL, BLOCKED, NOT_TESTED, NOT_APPLICABLE = "PASS", "FAIL", "BLOCKED", "NOT TESTED", "NOT APPLICABLE"
 FAMILY = "microfactory"
@@ -312,8 +313,9 @@ class Asked:
 class Topic:
     name: str
     words: str  # any of these names the topic
-    around: str  # further words that this topic explains, each on its own
+    shows: str  # whole statements that the evidence shows, as `_plain` writes them. The direction is part of each one
     needs: tuple[str, ...]
+    when: str = ""  # the faults that the evidence answers with a report and a stop. They count together with `ACTS`
     limit: Callable[[Asked], None] | None = None
     bench: str = ""  # names the matching bench test, when `words` do not
     goes_on: bool = False  # the machine must cope without a stop
@@ -322,9 +324,12 @@ class Topic:
 def _stop_time(a: Asked) -> None:
     ids = [n[5:] for t in a.topics for n in t.needs if n.startswith("twin:F") and a.book.scenarios[n[5:]]["stops"]]
     # From the fault itself, or from its report? The twin measures the way to standstill from the report on.
-    since = re.search(r"\b(?:after|of|from)\s+(?:the\s+|an?\s+)?(?:fault|failure|loss|break|cut|pull|press|unplug)", a.text, re.I)
+    since = re.search(r"\b(?:after|of|from)\s+(?:the\s+|an?\s+)?(?:fault|failure|loss|break|cut|pull|press|unplug|stall|jam)", a.text, re.I)
     for m in a.find(rf"(?:within|in|under|below|at most|less than|no more than|max(?:imum)?(?: of)?)\s+(?:the\s+)?{_N}\s*(ms|milliseconds?|s|sec|seconds?)\b"):
         limit = _value(m[1]) / (1000 if m[2].lower().startswith("m") else 1)
+        verbs = re.findall(r"\b(?:stops?|stands?|report|notic|detect)", re.split(r"[.;\n](?!\d)", a.text[:m.start()])[-1], re.I)
+        if not verbs or not verbs[-1].lower().startswith("st"):
+            a.open.append(f"{m[0]}: the twin compares only the time in which the belt stops")
         for id in dict.fromkeys(ids):
             s = a.book.scenarios[id]
             if s.get("stop_s") is None:
@@ -353,6 +358,8 @@ def _supply(a: Asked) -> None:
     if len(pairs) != 1:
         a.open.append("The requirement does not give one lower and one upper voltage")
         return
+    if re.search(r"\b(?:under|below)\b", a.text, re.I) and not re.search(r"\b(?:over|above)\b", a.text, re.I):
+        a.open.append("It names a voltage that is too low and none that is too high")
     low, high = next(iter(pairs))
     for volts, bad in ((low - 0.05, True), (low + 0.05, False), (high - 0.05, False), (high + 0.05, True)):
         if (_controller(round(1000 * volts)).code == "E_POWER") != bad:
@@ -372,6 +379,8 @@ def _fields(a: Asked) -> None:
     for m in a.find(rf"{_N}\s+(?:\w+\s+)?fields?\b"):
         if _value(m[1]) > 4:
             a.wrong.append(f"A record has 4 fields, and the requirement wants {m[1]}")
+        elif _value(m[1]) < 4:
+            a.open.append(f"A record has 4 fields, and the requirement says {m[1]}")
 
 
 def _bins(a: Asked) -> None:
@@ -399,69 +408,119 @@ def _soil(a: Asked) -> None:
 def _run_cap(a: Asked) -> None:
     have = a.book.ctx.artifacts.get("FirmwarePackage", {}).get("limits", {}).get("max_run_seconds")
     for m in a.find(rf"{_N}\s*(s|sec|seconds?)\b"):
-        if have and have > _value(m[1]):
+        if not have:
+            a.open.append(f"No limit of the firmware is on record for {m[0]}")
+        elif have > _value(m[1]):
             a.wrong.append(f"One pump run may last {have} s, and the requirement allows {m[1]} s")
 
 
 _LATCH = tuple(f"twin:{x}" for x in ("F04", "F05", "F08", "F11", "F15", "F16"))
+# Pieces of the statements below. `_plain` took out "the", "a" and "must", and an emergency stop is "estop".
+_ANY = r"(?:any |each |every |all )?"
+_LOST = r"(?:missing|lost|gone|silent|unavailable|disconnected|unplugged)"
+_PARTS = r"(?:(?:, or |, and |, | or | and )?(?:its )?(?:host|answers?|camera))+"
+_GONE = rf"{_PARTS} (?:is |are )?{_LOST}|{_LOST} {_PARTS}|(?:host|link|camera|answer)[- ]loss(?: events?)?"
+_BROKEN = r"(?:broken|unplugged|disconnected|faulty|stuck|defective)"
+_LATE = r"(?:late|stale|old|outdated)(?: (?:or|and) (?:late|stale|old|outdated))?"
+_BAD = r"(?:unknown|damaged|old|bad|invalid|forbidden)(?:(?:, and |, or |, | and | or )(?:unknown|damaged|old|bad|invalid|forbidden))* (?:commands?|frames?)"
+_UNSURE = r"(?:unclear|too[- ]dark|dark|unsure|non-confident|low-confidence)"
+_COLOURS = r"(?:red|green|blue)(?:(?:, and |, | and | or )(?:red|green|blue))*"
+_INTO = r"(?:goes to|go to|goes into|go into|ends? in|lands? in|falls? into|reach|reaches|is put into|are put into)"
+_HOME = r"(?:its|their) (?:own |matching |right |correct )bins?"
+_LOADS = r"(?:motor and servo|servo and motor|motor|servo)"
+_ALONE = r"(?:,? (?:with no|without|without any|with no help from|independent of) (?:program|software|firmware|controller))?"
+_CUT = rf"(?:cuts?|removes?|interrupts?) (?:{_LOADS} (?:power|supply)|power (?:to|of) {_LOADS})(?: mechanically)?{_ALONE}"
+_GOON = r"(?:(?:,|;| and)* (?:keeps? running|continues?|goes on|go on))?"
 MICRO = [
-    Topic("One object at a time, counted once", r"one (?:\w+ )?at a time|count(?:s|ed)? (?:\w+ ){0,2}once|double (count|detect)|false pulse|entry (beam|sensor)[^.;]*(notic|see|detect)", r"^(entry|beam|sensor|count|once|false|pulse|inject|double|detect|twice|single)", ("twin:normal", "twin:F13"), goes_on=True),
-    Topic("Colour to bin", r"colou?r|classify|classifies|\bred\b[^.;]*\bgreen\b|match\w* bin", r"^(colou?r|classif|red$|green|blue|match|bins?$|reach|sort|name$|picture|image|camera|stopped-belt|land|correct|right$)", ("twin:normal",), _bins, goes_on=True),
-    Topic("Pictures of the real size", r"\d+\s*[x\u00d7]\s*\d+", r"^(picture|image|camera|pixel|stopped-belt)", ("software",), _picture, goes_on=True),
-    Topic("Not sure means the unknown bin", r"unclear|too[- ]dark|confiden|never guess|unsure|not sure|unknown (bin|object|colou?r)", r"^(never|guess|unclear|too|dark|too-dark|picture|image|unknown|bins?$|non-confident|confiden|low|low-confidence|colou?r|sure|unsure|end|land|camera)", ("twin:F02", "twin:F03"), _bins, goes_on=True),
-    Topic("A wrong bin stops the machine", r"wrong[- ]bin|where (the|each|an|every) object (fell|landed)|bin (beams?|sensors?) (check|verif)", r"^(bins?$|beam|sensor|check|verif|where|fell|fall|land|wrong|wrong-bin|servo|simulat)", ("twin:F07",)),
-    Topic("One full record for each object", r"\brecords?\b|\blog(s|ged)?\b|log record", r"^(record|log|number|time|wanted|real|bins?$|field|count|equal|store|save|complete|line)", ("twin:records",), _fields, goes_on=True),
-    Topic("A broken sensor stops it", r"sensors?\b[^.;]*(broken|unplug|fault|fail|missing|cut|open|stuck|short)|(broken|unplug\w*|fault\w*|fail\w*|stuck)[^.;]*sensor", r"^(sensor|broken|unplug|fault|fail|stuck|open|short|cut|wire|inject|beam|disconnect)", ("twin:F04", "twin:F05")),
-    Topic("A stalled belt stops it", r"\bstall|belt[^.;]*(not|n't) (move|turn)|motor[^.;]*block", r"^(stall|motor|encoder|block|move|turn|stand|still)", ("twin:F06",)),
-    Topic("A jammed object stops it", r"\bjam|(does|do|did) not arrive|never arrives?", r"^(jam|arriv|stuck|late$)", ("twin:F12",)),
-    Topic("A silent host stops it", r"\bhost\b[^.;]*(missing|lost|loss|silent|gone|disconnect|unplug)|(host|link)[- ]loss|(missing|lost|silent) host", r"^(host|link|cable|missing|lost|loss|silent|gone|disconnect|unplug|host-loss|link-loss|computer|pc$)", ("twin:F08",)),
-    Topic("Missing answers stop it", r"answers?\b[^.;]*(missing|lost|never come|absent)|(missing|lost) answer", r"^(answer|missing|lost|vision|service)", ("twin:F09",)),
-    Topic("A missing camera stops it", r"camera\b[^.;]*(missing|lost|loss|fail|unavailable|gone)|(missing|lost|failed|broken) camera", r"^(camera|camera-loss|picture|missing|lost|loss|fail|unavailable)", ("twin:F01",)),
-    Topic("A late answer changes nothing", r"late answer|\bstale\b|\boutdated\b|old (answer|classification)|answer[^.;]*\blate\b", r"^(late|answer|cope|ask|again|stale|chang|nothing|resend|timeout|old$|outdated|classification|never|move|servo|ignor|request)", ("twin:F14",), goes_on=True),
-    Topic("Bad commands are refused", r"\bcommands?\b|\bnack\b|(bad|damaged) frames?", r"^(refus|reject|unknown|damag|old$|command|bad$|frame|nack|forbidden|invalid|ignor|protocol)", ("twin:F10",), goes_on=True),
-    Topic("A wrong supply voltage stops it", r"supply voltage|voltage[^.;]*(outside|leaves|under|over|below|above|window|range)", r"^(supply|voltage|leave|edge|simulat|outside|window|range|under|over|below|above|fault|limit)", ("twin:F11",), _supply),
-    Topic("The emergency stop cuts the power itself", r"emergency[- ]stop|\be-?stop", r"^(emergency|e-?stop|stop$|cut|motor|servo|power|mechanic|program|software|firmware|schematic|circuit|contact|series|supply|controller|play|role|hardware|button|switch|independent|without|wiring|open)", ("circuit:stop",), bench=r"emergency stop|press the stop|the stop (released|button)"),
-    Topic("The program sees the emergency stop", r"(e-?stop|emergency[- ]stop)[^.;]*\b(twin|reported|reports)\b|\btwin\b[^.;]*(e-?stop|emergency[- ]stop)", r"^(emergency|e-?stop|press|power|releas)", ("twin:F15", "twin:F17")),
-    Topic("No restart without a person", r"restart|start again|\breset\b", r"^(never|restart|start|person|operator|reset|refus|cause|still|present|stay|until|simulat|fault|remain|manual|without)", _LATCH),
-    Topic("Isolated low voltage only", r"\bisolated\b|\bmains\b|low[- ]voltage", r"^(isolated|supply|dc$|mains|voltage|low|low-voltage|deriv|connection|work|wir|adapter|certified|bought)", ("circuit:isolated",), _volts),
-    Topic("Fast enough", r"(per|an?|each|every|/)\s*(minute|min|hour)\b|throughput", r"^(sort|object|minute|cycle|study|full|load|throughput|rate|speed|hour|process)", ("twin:normal",), _rate, goes_on=True),
+    Topic("One object at a time, counted once", r"one (?:\w+ )?at a time|count(?:s|ed)? (?:\w+ ){0,2}once|double (count|detect)|false pulse|entry (beam|sensor)[^.;]*(notic|see|detect)",
+          rf"entry (?:beam|sensor) (?:notices?|sees?|detects?) (?:each |every )?objects?|handles? one (?:object )?at time|{_ANY}objects? (?:is|are) counted (?:exactly |only )?once|counts? (?:it|{_ANY}objects?) (?:exactly |only )?once|(?:including |also )?with false pulse(?: injected)?", ("twin:normal", "twin:F13"), goes_on=True),
+    Topic("Colour to bin", r"colou?r|classify|classifies|\bred\b[^.;]*\bgreen\b|match\w* bin",
+          rf"(?:classif(?:y|ies)|recogni[sz]es?|sorts?) (?:objects? (?:as|by colou?r:?) )?{_COLOURS}(?: objects?)?(?: into {_HOME})?|sorts? {_ANY}(?:colou?red )?objects? (?:by colou?r|into {_HOME})(?: into {_HOME})?|{_ANY}(?:(?:colou?r|colou?red|{_COLOURS}) )?objects? {_INTO} {_HOME}"
+          r"|(?:sorts? )?(?P<same>red|green|blue) (?:objects? )?(?:goes |go )?(?:into|to|in) (?P=same) bin|from (?:stopped-belt )?(?:camera )?(?:picture|image)s?", ("twin:normal",), limit=_bins, goes_on=True),
+    Topic("Pictures of the real size", r"\d+\s*[x\u00d7]\s*\d+", r"from (?:stopped-belt )?(?:camera )?(?:picture|image)s?", ("software",), limit=_picture, goes_on=True),
+    Topic("Not sure means the unknown bin", r"unclear|too[- ]dark|confiden|never guess|unsure|not sure|unknown (bin|object|colou?r)",
+          rf"never guess(?:es)?|(?:puts? )?{_ANY}(?:{_UNSURE}(?:(?: or | and |, ){_UNSURE})* (?:pictures?|images?|objects?)|unknown objects?|objects? of unknown colou?r) (?:{_INTO}|into|in) unknown bin|puts them there", ("twin:F02", "twin:F03"), limit=_bins, goes_on=True),
+    Topic("A wrong bin stops the machine", r"wrong[- ]bin|where (the|each|an|every) object (fell|landed)|bin (beams?|sensors?) (check|verif)",
+          r"bin (?:beams?|sensors?) (?:checks?|verify|verifies) where (?:each |every )?object (?:fell|landed|falls|lands)", ("twin:F07",), r"object (?:lands|falls|fell|landed) (?:in|into) wrong bin|wrong[- ]bin(?: events?)?"),
+    Topic("One full record for each object", r"\brecords?\b|\blog(s|ged)?\b|log record",
+          r"(?:records?|logs?) (?:each|every|all) objects?(?: with)?|(?:each|every) object is (?:recorded|logged)|one (?:log )?record (?:per|for each|for every) object(?: with(?: all)?)?|record count equals object count|shows record|wanted bin|its bin|number|time", ("twin:records",), limit=_fields, goes_on=True),
+    Topic("A broken sensor stops it", r"sensors?\b[^.;]*(broken|unplug|fault|fail|missing|cut|open|stuck|short)|(broken|unplug\w*|fault\w*|fail\w*|stuck)[^.;]*sensor", "", ("twin:F04", "twin:F05"),
+          rf"{_BROKEN}(?:(?: or | and |, ){_BROKEN})* sensors?|sensors? (?:is |are ){_BROKEN}(?: or {_BROKEN})*|sensor (?:faults?|failures?)"),
+    Topic("A stalled belt stops it", r"\bstall|belt[^.;]*(not|n't) (move|turn)|motor[^.;]*block", "", ("twin:F06",),
+          r"(?:belt|motor|it) (?:has |is )?(?:stalls|stalled)|stalled (?:belt|motor)|stall(?: events?| faults?)?(?! (?:belt|motor|machine|it)\b)"),
+    Topic("A jammed object stops it", r"\bjam|(does|do|did) not arrive|never arrives?", "", ("twin:F12",),
+          r"object (?:that |which )?(?:does not arrive|never arrives|is jammed|jams)|jammed objects?|jam(?: events?| faults?)?(?! (?:belt|motor|machine|it|objects?)\b)"),
+    Topic("A silent host stops it", rf"\bhost\b[^.;]*{_LOST}|(host|link)[- ]loss|{_LOST}[^.;]*\bhost\b", "", ("twin:F08",), _GONE),
+    Topic("Missing answers stop it", rf"answers?\b[^.;]*({_LOST}|never come|absent)|{_LOST}[^.;]*\banswers?\b|answer[- ]loss", "", ("twin:F09",), _GONE),
+    Topic("A missing camera stops it", rf"camera\b[^.;]*({_LOST}|loss|fail)|({_LOST}|failed|broken)[^.;]*\bcamera\b", "", ("twin:F01",), _GONE),
+    Topic("A late answer changes nothing", r"late answer|\bstale\b|\boutdated\b|old (answer|classification)|answer[^.;]*\blate\b",
+          rf"copes? with {_LATE} answers?|asks? again|(?:resends|asks again) after timeout|{_LATE} (?:answers?|classifications?) (?:changes? nothing|moves? nothing|never moves? servo|does not move servo|is ignored|are ignored)|ignores? {_ANY}{_LATE} (?:answers?|classifications?)", ("twin:F14",), goes_on=True),
+    Topic("Bad commands are refused", r"\bcommands?\b|\bnack\b|(bad|damaged) frames?", rf"(?:(?:refuses?|rejects?) {_ANY}{_BAD}|{_ANY}{_BAD} (?:is|are) (?:refused|rejected))(?: with nack)?{_GOON}", ("twin:F10",), goes_on=True),
+    Topic("A wrong supply voltage stops it", r"supply voltage|voltage[^.;]*(outside|leaves|under|over|below|above|window|range)", "", ("twin:F11",), r"(?:supply )?voltage (?:leaves|is outside|goes outside|is under|is below|falls below|drops below)|at simulated edges|at edges", _supply),
+    Topic("The emergency stop cuts the power itself", r"emergency[- ]stop|\be-?stop",
+          rf"(?:pressing )?estop(?: button| switch)? {_CUT}|{_LOADS} power is cut by estop(?: button)?{_ALONE}|contacts? in series with {_LOADS} (?:supply|power)|controller plays no role", ("circuit:stop",), bench=r"emergency stop|press the stop|the stop (released|button)"),
+    Topic("The program sees the emergency stop", r"(e-?stop|emergency[- ]stop)[^.;]*\b(twin|reported|reports)\b|\btwin\b[^.;]*(e-?stop|emergency[- ]stop)",
+          r"reports? estop|estop is reported|(?:belt|machine) stops when estop is pressed|estop stops (?:belt|machine)", ("twin:F15", "twin:F17")),
+    Topic("No restart without a person", r"restart|start again|\breset\b",
+          r"(?:never|does not) (?:restarts?|starts? again) without (?:person|operator|reset)|(?:no|shows no) (?:automatic )?restart(?: without (?:person|operator|reset))?|(?:re)?starts (?:again )?only after (?:person|operator) presses reset"
+          r"|resets? (?:is )?refused while (?:cause|fault) is (?:still )?present|reset with fault (?:still )?present is refused|(?:stays|remains) (?:off|stopped) until (?:(?:person|operator) presses |simulated )?reset|after (?:a |any |each |every )?fault", _LATCH),
+    Topic("Isolated low voltage only", r"\bisolated\b|\bmains\b|low[- ]voltage", r"isolated (?:dc )?(?:supply|adapter)(?: only)?|supply is isolated|no mains(?: work| connections?| voltage| power| wiring)?|only and derived low voltages|only low[- ]voltages?", ("circuit:isolated",), limit=_volts),
+    Topic("Fast enough", r"(per|an?|each|every|/)\s*(minute|min|hour)\b|throughput", r"sorts?(?: at least)?|cycle study(?: over full load)?(?: shows)?(?: at least)?|shows at least", ("twin:normal",), limit=_rate, goes_on=True),
 ]
 _check = lambda name: f"check:{name}"
 WATER = [
-    Topic("Pump current through a switch, not a pin", r"\bmosfet\b|driver stage|relay|pin[^.;]*pump current", r"^(mosfet|relay|driver|stage|pin|esp32|current|carr|flow|through|switch|low-side|logic-level|drive|schematic|transistor)", (_check("Pump current never passes a controller pin"),)),
-    Topic("Flyback diode", r"flyback|kickback", r"^(flyback|kickback|diode|across|protection|schematic|fit)", (_check("Flyback diode blocks in normal use"),)),
-    Topic("USB never feeds the pump", r"\busb\b[^.;]*\bpump\b|\bpump\b[^.;]*\busb\b", r"^(usb|diode|never|supply|separate|dedicated|power|reach|schematic|wiring|review|only|keep|away)", (_check("Only a diode feeds the board, so USB stops there"),)),
-    Topic("A hand switch cuts the pump", r"hand switch|emergency[- ]stop|\be-?stop", r"^(hand|switch|emergency|e-?stop|cut|power|supply|series|independent|firmware|isolat|schematic|circuit|open|run)", (_check("The pump has its own hand switch"),), bench=r"hand switch|emergency stop"),
-    Topic("Waters when dry, stops when wet", r"\bdry\b|\bwet\b|hysteresis", r"^(dry|wet|water|soil|moisture|threshold|hysteresis|between|below|above|automatic|configurable|limit|logic|chatter|start|calibrat|on$|off$|when)", tuple(f"test:{n}" for n in ("starts when soil is dry", "keeps running between the two limits", "stops when soil is wet")), _soil),
-    Topic("One run is limited", r"max(imum)?\b[^.;]*\b(run|on)\b|run (cap|time)|pump-on time|timeout", r"^(max|run|cap|time|limit|timeout|continuous|configurable|event|longer|never|single|safety|logic|end|forced|pump-on|per)", (_check("One pump run stays short"), "test:never runs longer than the limit"), _run_cap),
-    Topic("Rest between runs", r"min(imum)? off|\brests?\b", r"^(min|off|rest|time|between|run|before|elapse|restart|next)", ("test:rests before the next run", "test:rests first after a restart")),
-    Topic("A sensor fault stops the pump", r"sensor[^.;]*(fault|out of range|open|short)|out-of-range", r"^(sensor|fault|out|range|out-of-range|reading|open|short|probe|off|safe|state|force|turn|logic|inject)", ("test:a sensor fault stops the pump at once", "test:loose or shorted sensor is a fault")),
-    Topic("The supply is strong enough", r"power (budget|table)|current[^.;]*(rating|supply|source)", r"^(power|budget|table|sum|current|rating|supply|source|datasheet|worst|worst-case|below|under|adapter|total|stay)", (_check("Supply current adds up"),)),
-    Topic("The firmware compiles and passes its tests", r"compiles?\b|build (succeeds|passes)|builds? with no errors|logic tests pass", r"^(firmware|source|compil|build|succeed|error|logic|test|pass|no$)", ("firmware", "unit")),
+    Topic("Pump current through a switch, not a pin", r"\bmosfet\b|driver stage|relay|pin[^.;]*pump current", r"mosfet (?:carries|switches) pump current|pump current (?:flows|goes) through mosfet|no (?:controller |esp32 )?pin carries pump current|pump current never passes (?:controller |esp32 )?pin", (_check("Pump current never passes a controller pin"),)),
+    Topic("Flyback diode", r"flyback|kickback", r"flyback diode (?:sits |is )?across pump", (_check("Flyback diode blocks in normal use"),)),
+    Topic("USB never feeds the pump", r"\busb\b[^.;]*\bpump\b|\bpump\b[^.;]*\busb\b", r"usb never (?:feeds|powers|reaches) pump|pump is (?:powered|fed) only from its (?:dedicated |separate |own )?supply, never from usb", (_check("Only a diode feeds the board, so USB stops there"),)),
+    Topic("A hand switch cuts the pump", r"hand switch|emergency[- ]stop|\be-?stop", rf"(?:opening )?(?:hand switch|estop) (?:cuts pump(?: power)?|stops pump){_ALONE}|hand switch (?:sits |is )?in series with pump(?: supply| power)?", (_check("The pump has its own hand switch"),), bench=r"hand switch|emergency stop"),
+    Topic("Waters when dry, stops when wet", r"\bdry\b|\bwet\b|hysteresis", r"(?:starts|waters|pump starts) when soil is dry|stops when soil is wet|(?:watering |pump )?(?:turns )?on below dry threshold|off above wet threshold|with hysteresis", tuple(f"test:{n}" for n in ("starts when soil is dry", "keeps running between the two limits", "stops when soil is wet")), limit=_soil),
+    Topic("One run is limited", r"max(imum)?\b[^.;]*\b(run|on)\b|run (cap|time)|pump-on time|timeout", r"maximum (?:continuous )?(?:pump )?(?:run|pump-on) time(?: per run| per event)?|(?:pump )?never runs longer than limit", (_check("One pump run stays short"), "test:never runs longer than the limit"), limit=_run_cap),
+    Topic("Rest between runs", r"min(imum)? off|\brests?\b", r"(?:pump )?rests between runs|(?:with )?minimum off time(?: between runs)?", ("test:rests before the next run", "test:rests first after a restart")),
+    Topic("A sensor fault stops the pump", r"sensor[^.;]*(fault|out of range|open|short)|out-of-range", r"sensor (?:fault|reading out of range) (?:stops pump|turns pump off)(?: at once)?|pump stops (?:on|at) sensor fault", ("test:a sensor fault stops the pump at once", "test:loose or shorted sensor is a fault")),
+    Topic("The supply is strong enough", r"power (budget|table)|current[^.;]*(rating|supply|source)", r"supply current rating is above worst-case current|power budget stays below supply (?:current )?rating", (_check("Supply current adds up"),)),
+    Topic("The firmware compiles and passes its tests", r"compiles?\b|build (succeeds|passes)|builds? with no errors|logic tests pass", r"compiles(?: and passes (?:its |all )?logic tests)?|build (?:succeeds|passes)|builds with no errors|all logic tests pass", ("firmware", "unit")),
 ]
 TOPICS = {FAMILY: MICRO, "watering": WATER}
-# Words that ask for nothing by themselves. Everything else must belong to a topic, or the requirement is not understood.
-PLAIN = set("""a an the it its is are be been being was were to of in on at by for from with without and or but as that this these those which who when while where if then than also both only all every each any some
-one no not never must shall should will can may has have had do does did done so such same other own into onto over up down out off after before during until still including
-machine belt twin digital simulation simulated model design system object objects part piece item event events pump controller esp32 dagsmith
-stop stops stopped stopping report reports reported reporting notice notices noticed detect detects detected show shows shown showing keep keeps running run runs continue continues work works working
-go goes put puts them they it's person people user operator press presses pressed pressing fault faults error errors handle handles safely safe immediately once again new next first behaviour behavior value values ensure ensures able
-bench real actual physical built measured design's happen happens required requirement target see md s v least most per time times exactly always correctly correct properly given named clear clearly way test tests tested check checks checked there here""".split())
+# What every fault scenario of the twin shows: a report, and a belt that stands still. "Stops the report" is something else.
+ACTS = r"(?:belt |machine |motor )?(?:stops?|is stopped)(?: belt| machine| motor)?(?! \w*(?:report|notic|detect))|(?:is |are )?(?:reported|noticed|detected)|(?:reports?|notices?|detects?)(?: (?:both |all |each |every )?(?:it|faults?|events?)\b)?"
+# Words that ask for nothing and turn nothing round. No verb, "not", "only", "when", "while" or place may ever stand here.
+PLAIN = {"and", "or", "it", "its", "this", "then", "also", "belt", "machine", "object", "objects", "pump"}
 FIRMWARE = re.compile(r"\bfirmware\b|\besp32\b|\bcompil", re.I)
 NOT_FIRMWARE = re.compile(r"(?:independent of|without|no|not depend on|regardless of)\s+(?:the\s+|any\s+)?(?:firmware|esp32)", re.I)
-PHYSICAL = re.compile(r"\bbench\b|multimeter|oscilloscope|\bmeasured?\b(?![^.;]*\btwin\b)|\b(?:real|built|physical) (?:machine|belt|motor|objects?|hardware|parts?|button|board|device|test|check)|\bon the (?:built|finished)\b|\bby hand\b|\bvisual check|\ba person (?:tests|checks|measures|reads)|\bcut test\b", re.I)
-OUTSIDE = re.compile(r"\bout of scope\b|\bnot applicable\b|\bnot part of this (?:phase|project|version)\b", re.I)
+# These only choose the words of the answer and open the way to reported bench tests. A place that is missing here is a word that no rule compares.
+PHYSICAL = r"\b(?:(?:on|in|with|at) )?(?:real|actual|actually|physical|physically|genuine|built|finished|assembled)\b"
+BY_HAND = r"(?:bench|cut|physical|visual) (?:tests?|checks?)(?: shows?(?: it)?)?|(?:in|at|on) (?:workshop|bench|hardware)|by hand|(?:when )?(?:person|somebody|someone|operator) (?:presses|tests|checks|measures|reads)(?: (?:it|estop(?: button)?|button))?|hardware|(?:is )?measured(?: with)?|multimeter|oscilloscope"
+OUTSIDE = re.compile(r"(?<!not )\b(?:out of scope\b|not applicable\b|not part of this (?:phase|project|version)\b)", re.I)
+_DOES = r"stop|report|notice|detect|refuse|reject|ignore|count|record|log|sort|classify|recogni[sz]e|cut|go|reach|end|stay|remain|handle|ask|cope|check|verify|change|never"
 
 
-def _unknown(a: Asked) -> list[str]:
-    """Words and numbers that no topic explains and no limit has read."""
-    explains = [re.compile(t.around, re.I) for t in a.topics]
-    words = [w.strip("-'") for w in re.findall(r"[A-Za-z][A-Za-z0-9'-]*", a.left)]
-    # Two small topics may each say a word as a whole that the other splits, so both ways count.
-    plain = lambda w: w.lower() in PLAIN or any(r.search(w) for r in explains) or "-" in w and all(plain(x) for x in w.split("-") if x)
-    odd = [w for w in words if w and not plain(w)]
-    left = [m[0] for m in re.finditer(rf"(?<![A-Za-z\d.])(?:{_N[1:-1]})\b", a.left, re.I)]
-    return list(dict.fromkeys(odd + left))
+def _plain(text: str) -> tuple[str, int]:
+    """The text in the short form that the topics use, and how often it says that something is real. "Must" goes only before something the design does, so "must stall" stays."""
+    for old, new in ((r"\s*\n\s*", " ; "), (r"\bemergency[- ]stop\b|\be-?stop\b", "estop"), (r"\bwanted bin,?( and)? (?:real|actual) bin\b", "wanted bin, its bin"),
+                     (r"\b(?:the|an?|digital)\b", " "), (r"\b(?:must|shall|should|will)\s+be\s+(?=(?:stopped|reported|noticed|detected|refused|rejected|ignored|counted|recorded|logged|isolated)\b)", "is "),
+                     (rf"\b(?:must|shall|should|will)\s+(?=(?:{_DOES})\b)", " ")):
+        text = re.sub(old, new, text, flags=re.I)
+    text, real = re.subn(PHYSICAL, " ", re.sub(r"\s+", " ", text), flags=re.I)
+    return re.sub(r"\s+(?=[,.;:])|(?<=\s)\s+", "", text), real
+
+
+def _read(a: Asked) -> tuple[bool, list[str]]:
+    """Whether it asks for the real thing, and every word, number and sign that no statement of a topic explains."""
+    left, real = _plain(a.left)
+    needs = [n for t in a.topics for n in t.needs]
+    paper = any(n.startswith(("circuit:", "check:")) for n in needs)
+    sources = "|".join(["design", "plan"] + ["twin", "simulation"] * any(n.startswith("twin:") for n in needs) + (["schematic", "circuit", "wiring"] if paper else ["(?:compiled )?(?:esp32 )?firmware", "compiled", "controller", "esp32"]))
+    faults = "|".join(t.when for t in a.topics if t.when)
+    hits = {}
+    for name, pattern in (("shows", "|".join(t.shows for t in a.topics if t.shows)),
+                          ("faults", faults and rf"(?:(?:on|at|after|when|if|in case of) )?(?:any |each |every )?(?:simulated |injected )*(?:{faults})(?! reports?\b)"), ("acts", faults and ACTS),
+                          ("", rf"(?:in )?\b(?:{sources})(?:'s)?(?: (?:shows|proves|does)(?: (?:it|this)\b)?)?|\btarget from design\.md"), ("real", BY_HAND)):
+        if pattern:
+            left, hits[name] = re.subn(rf"(?<![\w-])(?:{pattern})(?![\w-])", "|", left, flags=re.I)  # the bar keeps the words on both sides apart
+    odd = [w for w in re.findall(r"[\w'’.-]*\w|[^\w\s,.;:()|\"'-]", left) if w.lower().strip(".-'") not in PLAIN]
+    if not odd and not hits.get("shows") and not (hits.get("faults") and hits.get("acts")):
+        odd = ["it does not say what must happen"]
+    return bool(real or hits["real"]), list(dict.fromkeys(odd))
 
 
 def _bench(book: Book, topics: list[Topic]) -> tuple[list[dict], list[dict], list[dict]]:
@@ -516,7 +575,7 @@ def _requirement(book: Book, r: dict) -> dict:
         _stop_time(a)
     for limit in dict.fromkeys(t.limit for t in a.topics if t.limit):
         limit(a)
-    unknown = _unknown(a)
+    physical, unknown = _read(a)
     stops = [t for t in a.topics if not t.goes_on]
     if book.family == FAMILY and stops and re.search(r"\b(?:not|never|without|n't)\s+(?:be\s+)?(?:stop|report|notic)", text, re.I) or not stops and re.search(r"\b(?<!emergency )(?<!e-)stops?\b", text, re.I):
         a.open.append("It asks for a stop where the design goes on, or the other way round")
@@ -536,12 +595,16 @@ def _requirement(book: Book, r: dict) -> dict:
         return done(verdict, why + (f". Already shown: {', '.join(good[:3])}" if good else "") + (f". {'. '.join(a.said)}" if a.said else ""))
     if a.open:
         return done(NOT_TESTED, ". ".join(a.open))
-    if unknown:
-        return done(NOT_TESTED, f"No rule compares this part of the requirement: {', '.join(unknown)}")
-    if PHYSICAL.search(text):
-        if about and len(passed) == len(about):
+    odd = f"No rule compares this part of the requirement, so it may ask for something else than the evidence shows: {', '.join(unknown)}"
+    if physical:
+        # A test of one part says nothing about the other.
+        if about and len(passed) == len(about) and all(_bench(book, [t])[0] for t in a.topics):
+            if unknown or a.said:
+                return done(NOT_TESTED, odd if unknown else f"{'. '.join(a.said)}. That number is not from the real thing, and no bench test names it")
             return done(PASS, f"You reported {len(passed)} of {len(about)} matching bench tests as passed. Dagsmith did not see them", REPORTED)
-        return done(NOT_TESTED, f"It asks for a test on the real thing. {len(passed)} of {len(about)} matching bench tests are reported as passed. Next: " + (next(t["do"] for t in about if t not in passed) if about else "a person must plan this test, no bench list has it"))
+        return done(NOT_TESTED, f"It asks for a test on the real thing. {len(passed)} of {len(about)} matching bench tests are reported as passed. Next: " + next((t["do"] for t in about if t not in passed), "a person must plan this test, no bench list has it") + (f". {odd}" if unknown else ""))
+    if unknown:
+        return done(NOT_TESTED, odd)
     row = done(PASS, ". ".join([f"Shown by {', '.join(book.items[n]['name'] for n in needs)}", *dict.fromkeys(a.said)]))
     if acts and not (ran and all(book.ok(n) for n in ran)):
         row["reason"] += f". {DESIGN_ONLY}"

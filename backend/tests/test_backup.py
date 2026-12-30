@@ -3,6 +3,7 @@ import sqlite3
 import stat
 import subprocess
 import zipfile
+import zlib
 from contextlib import closing
 from pathlib import Path
 
@@ -136,3 +137,22 @@ def test_a_junction_is_not_followed(client, tmp_path):
     (folder / "documentation").rename(folder / "old")
     subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "documentation"), str(outside)], check=True, capture_output=True)
     assert client.get(f"/api/projects/{pid}/files").json() == []  # the screen does not follow one either
+
+
+def test_a_backup_that_does_not_fit_is_not_unpacked(client, tmp_path, monkeypatch):
+    made = backup.create()
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda _: type("Use", (), {"free": 1000}))
+    with pytest.raises(ValueError, match="does not fit"):
+        backup.restore(made, tmp_path / "home")
+    assert not (tmp_path / "home").exists()
+
+
+def test_a_damaged_backup_leaves_nothing_behind(client, tmp_path):
+    made = backup.create()
+    raw = bytearray(made.read_bytes())
+    raw[500:510] = b"\xff" * 10  # inside the packed database, which comes first
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(raw)
+    with pytest.raises((ValueError, zipfile.BadZipFile, zlib.error)):
+        backup.restore(bad, tmp_path / "home")
+    assert not (tmp_path / "home").exists()

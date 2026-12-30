@@ -163,6 +163,20 @@ def test_a_bad_image_name_is_refused(monkeypatch):
     assert sandbox.status()["ready"] is False
 
 
+def test_a_folder_tree_runs_in_the_same_box(fake, tmp_path):
+    sandbox.run(GOOD, "program")
+    flat = _create_args(fake)
+    fake.calls.clear()
+    out = sandbox.run_tree(tmp_path, "f" * 32)
+    tree = _create_args(fake)
+    assert out["status"] == "ran" and out["command"] == ["docker", *tree] and tree[-2:] == [sandbox.START["tree"], "f" * 32]
+    same = lambda args: [a for a in args[:args.index("-c")] if not a.startswith(("dagsmith-", "type=bind", "cpu="))]
+    assert same(tree) == same(flat) and f'src={tmp_path}"' in tree[tree.index("--mount") + 1] and "readonly" in tree[tree.index("--mount") + 1]
+    assert tmp_path.is_dir()  # the folder belongs to the caller
+    with pytest.raises(sandbox.Refused):
+        sandbox.run(GOOD, "tree")
+
+
 # --- the router: hashes, 409s and the scripted model ---
 
 @pytest.fixture
@@ -315,3 +329,24 @@ def test_live_an_endless_loop_times_out_and_the_container_is_really_gone():
 def test_live_endless_printing_is_capped():
     out = sandbox.run({"main.py": "while True:\n    print('A' * 1000)\n"}, "program", 5)
     assert out["status"] == "timed_out" and len(out["output"]) <= OUTPUT_LIMIT and not _ps_names()
+
+
+@live
+def test_live_a_tree_reports_each_test_by_itself(tmp_path):
+    import base64
+    import json
+    import zlib
+    (tmp_path / "pkg/sub").mkdir(parents=True)
+    (tmp_path / "pkg/__init__.py").write_text("")
+    (tmp_path / "pkg/test_a.py").write_text("import unittest\nclass A(unittest.TestCase):\n    def test_ok(self): pass\n    def test_sub(self):\n        with self.subTest(i=1): self.fail('one')\n"
+                                            "    @unittest.expectedFailure\n    def test_x(self): self.fail()\n"
+                                            "class B(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls): raise unittest.SkipTest('no')\n    def test_b(self): pass\n"
+                                            "class C(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls): raise ValueError('bad')\n    def test_c(self): pass\n")
+    (tmp_path / "pkg/sub/test_b.py").write_text("import unittest, pkg\nclass D(unittest.TestCase):\n    def test_d(self): raise SystemExit(0)\n")
+    marker = "a" * 32
+    out = sandbox.run_tree(tmp_path, marker, 20)
+    line, = re.findall(rf"^{marker} (\S+)", out["output"], re.M)
+    states = {t["name"]: t["state"] for t in json.loads(zlib.decompress(base64.b64decode(line)))}
+    assert out["exit_code"] == 1 and states == {"pkg.test_a.A.test_ok": "passed", "pkg.test_a.A.test_sub": "failed", "pkg.test_a.A.test_x": "expected_failure",
+                                                "pkg.test_a.B.test_b": "skipped", "pkg.test_a.C.test_c": "not_run", "setUpClass (pkg.test_a.C)": "error", "test_b.D.test_d": "error"}
+    assert not _ps_names()

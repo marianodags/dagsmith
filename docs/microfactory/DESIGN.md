@@ -8,7 +8,7 @@ A desktop machine for light, harmless objects. A person puts one on a belt, a ca
 
 | Number | It must | Good when | Shown by |
 |---|---|---|---|
-| R1 | Notice an object at the entry and take one at a time | Every object put in is counted once, also when the sensor gives a false pulse | normal, F13 |
+| R1 | Notice an object at the entry and take one at a time | Every object put in is counted once, also when the sensor gives a false pulse. A second one that comes too early is noticed and never recorded as another one | normal, F13, F18 |
 | R2 | Name red, green and blue objects from the picture | Each reaches the bin of its colour | normal |
 | R3 | Never guess | Other colours, and pictures that are too dark, go to the unknown bin | F02, F03 |
 | R4 | Check where the object fell | A wrong bin stops the machine and is reported | F07 |
@@ -45,7 +45,7 @@ emergency stop: cuts motor and servo power itself, the controller only reads it
 | Host | Dagsmith on the PC | Numbered text frames with a checksum over the USB cable |
 | Power and stop | 12 V supply, fuse, emergency stop button with two contacts | The button cuts motor and servo power itself. The controller only reads it |
 
-States: IDLE, OBJECT_DETECTED, INSPECTING, CLASSIFYING, SORTING, TRANSPORTING, VERIFYING, COMPLETED, FAULT, EMERGENCY_STOP.
+States: IDLE, OBJECT_DETECTED, INSPECTING, CLASSIFYING, SORTING, TRANSPORTING, VERIFYING, COMPLETED, EMPTYING, FAULT, EMERGENCY_STOP.
 
 ## Frames
 
@@ -71,7 +71,7 @@ States: IDLE, OBJECT_DETECTED, INSPECTING, CLASSIFYING, SORTING, TRANSPORTING, V
 | E_ENTRY_STUCK | The entry beam stays blocked although the belt moved | Clean the entry sensor and check that nothing sits in its beam |
 | E_STALL | The motor is switched on but the belt does not move | Switch off, then free the belt and check the motor, its driver and the encoder |
 | E_JAM | The object did not reach a bin in time | Switch off, then take the object out and check the chute |
-| E_SORT | An object fell into a bin where none was expected | Check the servo, its plug and its horn |
+| E_SORT | An object fell into a bin where none was expected | Look for a second object that was put in too early. Then check the servo, its plug and its horn |
 | E_LOST | The camera sees no object where one should lie | Look for the object on the belt and check the camera's view |
 | E_CAMERA | The host reports that the camera gives no picture | Check the camera's cable and restart the vision service |
 | E_VISION_TIMEOUT | No answer from the vision service after three requests | Check the host program and the cable |
@@ -118,7 +118,7 @@ Read on 2026-12-30. These are candidates, not a parts list.
 - No part was built, wired or measured. Every number from the twin is simulated
 - The twin's camera draws clean pictures with some noise. Real light, shadows and dirt are harder
 - The motor in the twin follows a simple ramp. It has no current, heat or load
-- An object put in while the ready lamp is off rides along. The machine notices it only when it falls, so it can land in a wrong bin first
+- An object put in while the ready lamp is off is noticed, and the machine stops when it falls. Right behind the first one it can still land in a wrong bin. Two objects that touch look like one
 - After a reset the controller trusts that a person cleared the belt. It cannot see an object between the beams
 - The PC program was tested with drawn pictures only. Two objects in one picture are noticed, but sizes and damage are not judged
 - The Machine page runs the rules in Python. They use shorter frames, and after power-up they start without a press. The ESP32 program waits for a person. Its compiled logic passed the same fault scenarios on this PC, never on a board

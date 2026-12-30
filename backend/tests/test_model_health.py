@@ -320,3 +320,45 @@ def test_anthropic_and_ollama_lists(client, web, dbs):
     assert client.post(f"/api/providers/{pid}/refresh").json() == {"offered": 1} and web.calls[0]["url"].endswith("/models?limit=1000")
     assert row(dbs, "claude-x").name == "Claude X" and row(dbs, "claude-x").context is None
     assert client.delete(f"/api/providers/{pid}").status_code == 204 and row(dbs, "claude-x") is None
+
+
+# --- found by the independent review of 31 December 2026 ---
+
+@pytest.mark.parametrize("usage", [{"prompt_tokens": None, "completion_tokens": None}, {"prompt_tokens": "12", "completion_tokens": 3}])
+@pytest.mark.parametrize("price", [{}, {"price_in": 2, "price_out": 10}])
+def test_odd_token_counts_do_not_lose_a_good_answer(client, web, usage, price):
+    set_model(client, "default", provider(client, url=HERE)["id"], **price)
+    web.reply = lambda c: httpx.Response(200, json={"choices": [{"message": {"content": "READY"}}], "usage": usage})
+    assert client.post("/api/models/default/test").status_code == 200
+
+
+def test_a_no_to_other_models_stays_when_the_address_changes(client):
+    url = f"/api/providers/{provider(client, url=HERE)['id']}"
+    assert client.patch(url, json={"auto_pick": False}).json()["auto_pick"] is False
+    assert client.patch(url, json={"base_url": "http://127.0.0.1:8/v1"}).json()["auto_pick"] is False
+
+
+def test_one_slow_model_list_does_not_hold_another_provider(client, monkeypatch):
+    slow, other = provider(client, url=HERE)["id"], provider(client, "ollama", "http://127.0.0.1:8/v1")["id"]
+    begun, go_on = threading.Event(), threading.Event()
+
+    def catalog(p, _):
+        if p.id == slow:
+            begun.set()
+            go_on.wait(10)
+        return []
+    monkeypatch.setattr(providers, "_catalog", catalog)
+
+    def ask(pid):
+        with Session(db.engine) as s:
+            providers._keep_fresh(s, s.get(db.AIProvider, pid), 15)
+    first, second = (threading.Thread(target=ask, args=(pid,)) for pid in (slow, other))
+    first.start()
+    assert begun.wait(5)
+    second.start()
+    second.join(5)
+    waited = second.is_alive()
+    go_on.set()
+    first.join()
+    second.join()
+    assert not waited

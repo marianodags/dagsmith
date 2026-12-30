@@ -100,13 +100,13 @@ def unframe(text: str) -> tuple[int, list[str]] | None:
 
 # --- the controller ---
 
-STATES = ("IDLE", "OBJECT_DETECTED", "INSPECTING", "CLASSIFYING", "SORTING", "TRANSPORTING", "VERIFYING", "COMPLETED", "FAULT", "EMERGENCY_STOP")
+STATES = ("IDLE", "OBJECT_DETECTED", "INSPECTING", "CLASSIFYING", "SORTING", "TRANSPORTING", "VERIFYING", "COMPLETED", "EMPTYING", "FAULT", "EMERGENCY_STOP")
 CODES = {
     "E_SENSOR": ("A sensor gives a value that no working sensor gives", "Check the plug and wire of the named sensor"),
     "E_ENTRY_STUCK": ("The entry beam stays blocked although the belt moved", "Clean the entry sensor and check that nothing sits in its beam"),
     "E_STALL": ("The motor is switched on but the belt does not move", "Switch off, then free the belt and check the motor, its driver and the encoder"),
     "E_JAM": ("The object did not reach a bin in time", "Switch off, then take the object out and check the chute"),
-    "E_SORT": ("An object fell into a bin where none was expected", "Check the servo, its plug and its horn"),
+    "E_SORT": ("An object fell into a bin where none was expected", "Look for a second object that was put in too early. Then check the servo, its plug and its horn"),
     "E_LOST": ("The camera sees no object where one should lie", "Look for the object on the belt and check the camera's view"),
     "E_CAMERA": ("The host reports that the camera gives no picture", "Check the camera's cable and restart the vision service"),
     "E_VISION_TIMEOUT": ("No answer from the vision service after three requests", "Check the host program and the cable"),
@@ -118,6 +118,8 @@ VALID = (300, 3700)  # a working sensor stays inside: clear is near 3000, blocke
 BLOCKED = 2000
 SUPPLY = (10_800, 13_200)  # mV
 LINK_LOST, ANSWER, TRIES, SETTLE, CHUTE_TIME = 1000, 800, 3, 150, 600  # ms, except TRIES
+EMPTY = END - ENTRY + 80  # mm of belt that bring every object from the entry into a bin
+NOT_COUNTED = "The entry beam was blocked again while an object is in work. It is not counted, and the belt runs empty before the next object"
 COMMANDS = {"BEAT": 0, "CLASS": 3, "ACK": 1}  # all that the host may say. There is no word that moves a motor
 
 
@@ -146,6 +148,9 @@ class Controller:
     bad: dict = field(default_factory=dict)  # how long each reading has been wrong, in ms
     seen: int = 0  # ms the entry beam has been blocked
     clear: bool = False  # the object has left the entry beam
+    extra: bool = False  # the beam was blocked once more, so a second object may lie on the belt
+    empty_from: int = 0  # encoder count when the empty run began
+    bins_clear: int = 0  # ms since a bin beam was blocked
     moved_at: int = 0
     last_pulses: int = 0
     heard: int = 0
@@ -200,9 +205,10 @@ class Controller:
         self.go(state)
         self.say("FAULT", code or "E_STOP", keep=True)
 
-    def run_belt(self, i: Inputs, state: str) -> None:
+    def run_belt(self, i: Inputs, state: str = "") -> None:
         self.motor, self.mark, self.moved_at, self.last_pulses = True, i.pulses, self.now, i.pulses
-        self.go(state)
+        if state:
+            self.go(state)
 
     def listen(self, i: Inputs) -> None:
         for text in i.received:
@@ -280,19 +286,21 @@ class Controller:
                 self.last_pulses, self.moved_at = i.pulses, now
             elif now - self.moved_at > 400:
                 return self.fail("E_STALL", "No encoder pulses for 400 ms")
-        if dropped >= 0 and self.state not in ("TRANSPORTING", "VERIFYING", "COMPLETED"):
+        another = dropped >= 0 and self.bins_clear >= 50  # the beam was clear since the last one fell
+        self.bins_clear = 0 if dropped >= 0 else self.bins_clear + STEP
+        if dropped >= 0 and self.state not in ("TRANSPORTING", "VERIFYING") and (another or self.state != "COMPLETED"):
             return self.fail("E_SORT", f"Bin {list(BINS)[dropped]} saw an object in state {self.state}")
 
         if self.state == "IDLE":
             self.seen = self.seen + STEP if blocked and self.linked else 0
             if self.seen >= 50:
-                self.seen, self.clear, self.count = 0, False, self.count + 1
+                self.seen, self.clear, self.extra, self.count = 0, False, False, self.count + 1
                 self.notes.append(("object", f"Object {self.count} detected"))
                 self.run_belt(i, "OBJECT_DETECTED")
         elif self.state == "OBJECT_DETECTED":
             if not blocked and travelled > SIZE / 2:
                 self.clear = True
-            if travelled > 80 and not self.clear:
+            if travelled > 80 and not self.clear and not self.extra:
                 return self.fail("E_ENTRY_STUCK", f"Still blocked after {travelled:.0f} mm")
             if travelled >= CAMERA - ENTRY - SPEED**2 / (2 * ACCEL):  # it rolls the rest while it brakes
                 self.motor = False
@@ -334,11 +342,27 @@ class Controller:
                 return self.fail("E_SORT", f"Object {self.count} fell into bin {got} instead of {self.wanted}")
             self.notes.append(("done", f"Object {self.count} is in bin {got}"))
             self.go("COMPLETED")
-        elif self.state == "COMPLETED" and now - self.since >= 300:
-            self.go("IDLE")
-        if blocked and self.clear and self.state not in ("IDLE", "OBJECT_DETECTED"):
-            self.clear = False
-            self.notes.append(("ignored", "The entry beam was blocked again while an object is in work. It is not counted"))
+        elif self.state == "COMPLETED":
+            if self.extra and now - self.since >= SPEED * 1000 / ACCEL + SETTLE:  # the belt stands still, so nothing falls while the chute turns
+                self.chute = BINS["unknown"]
+                self.go("EMPTYING")
+            elif not self.extra and now - self.since >= 300:
+                self.go("IDLE")
+        elif self.state == "EMPTYING":  # an object that falls now is E_SORT above
+            if not self.motor:
+                if now - self.since >= CHUTE_TIME:
+                    self.run_belt(i)
+                    self.empty_from = i.pulses
+            elif (i.pulses - self.empty_from) / PULSES > 2 * EMPTY:
+                return self.fail("E_ENTRY_STUCK", "Blocked again while the belt ran empty")
+            elif blocked:
+                self.mark = i.pulses  # one more object, or the same: a full length from here
+            elif travelled >= EMPTY:
+                self.motor = False
+                self.go("IDLE")
+        if blocked and self.clear and self.state != "IDLE":
+            self.clear, self.extra = False, True
+            self.notes.append(("ignored", NOT_COUNTED))
 
     def look(self) -> None:
         self.request, self.tries, self.asked = self.request + 1, self.tries + 1, self.now
@@ -561,6 +585,7 @@ SCENARIOS = [
     ("F16", "Controller hangs", "The watchdog switches everything off and the machine waits for a person", [_obj(1), {"at": 1.8, "do": "fault", "fault": "hang"}, {"at": 7, "do": "clear"}, {"at": 7.5, "do": "reset"}, _obj(8, "blue")], ["E_WATCHDOG"]),
     ("F17", "Emergency stop while the controller hangs", "The belt stops although no program runs", [_obj(1), {"at": 1.8, "do": "fault", "fault": "hang"}, {"at": 1.9, "do": "stop"}, {"at": 6, "do": "release"}, {"at": 7, "do": "clear"},
                                                                                                     {"at": 7.5, "do": "reset"}, _obj(8, "blue")], ["E_WATCHDOG", "E_STOP"]),
+    ("F18", "Second object put in too early", "Run the belt empty, notice the object that falls, and stop", [_obj(1), _obj(4, "blue", force=True), {"at": 14, "do": "clear"}, {"at": 14.5, "do": "reset"}, _obj(15, "green")], ["E_SORT"]),
 ]
 SCENARIO_SECONDS = 24
 
@@ -571,7 +596,7 @@ def judge(id: str, seed: int = 1, controller=Controller) -> dict:
     r = simulate(events, SCENARIO_SECONDS, seed, controller)
     text = [x["text"] for x in r["log"]]
     row = lambda f: dict(zip(r["trace_fields"], f))
-    begun = next((x["t"] for x in r["log"] if x["who"] == "injected" or x["kind"] == "stop"), 0)
+    begun = next((x["t"] for x in r["log"] if x["who"] == "injected" or x["kind"] == "stop"), next((e["at"] for e in events if e.get("force")), 0))
     last = r["items"][-1]
     checks = [("The object after the repair, or the last one, is in the right bin", last["where"] == (last["color"] if last["color"] in BINS else "unknown")),
               ("No object lies in the bin of another colour", all(x["where"] in (x["color"], "unknown") for x in r["items"] if x["where"] in BINS) or id == "F07")]
@@ -597,6 +622,7 @@ def judge(id: str, seed: int = 1, controller=Controller) -> dict:
         "F13": ("Two objects gave two records", len(r["records"]) == 2 and any("not counted" in x for x in text)),
         "F14": ("The late answer was ignored", any("too late" in x for x in text)),
         "F07": ("The object in the wrong bin is the reported one", [f["text"] for f in r["faults"]] == ["E_SORT: An object fell into a bin where none was expected. Object 1 fell into bin unknown instead of red"]),
+        "F18": ("The second object has no record, and no record is wrong", [(x["wanted"], x["sorted"]) for x in r["records"]] == [("red", True), ("green", True)] and r["items"][1]["where"] == "unknown"),
         "F17": ("The belt stood still 0.4 s after the switch, before the watchdog restarted anything", all(row(f)["speed"] == 0 for f in r["trace"] if 2.25 <= f[0] < 2.3)),
     }.get(id)
     if extra:

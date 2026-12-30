@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { call, takeToken, useLoad } from './api'
 import { App } from './App'
@@ -32,6 +32,8 @@ test('server errors reach the user in plain words', async () => {
   await expect(call('/nope')).rejects.toThrow('Not found')
   fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
   await expect(call('/projects')).rejects.toThrow('Dagsmith is not running')
+  fetchMock.mockRejectedValueOnce(new DOMException('late', 'TimeoutError'))
+  await expect(call('/projects')).rejects.toThrow('does not answer')
 })
 
 test('creating a project sends the form and opens the project', async () => {
@@ -41,7 +43,21 @@ test('creating a project sends the form and opens the project', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
   expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy()
   const post = fetchMock.mock.calls.find((c) => c[1]?.method === 'POST')
-  expect(JSON.parse(post![1]!.body as string)).toEqual({ name: 'Arm', description: '' })
+  expect(JSON.parse(post![1]!.body as string)).toEqual({ name: 'Arm', description: '', lifecycle_type: 'engineering', project_type: null, disciplines: [] })
+})
+
+test('a hybrid project sends its software type and engineering disciplines', async () => {
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Project name'), { target: { value: 'Watering controller' } })
+  fireEvent.change(screen.getByLabelText(/Kind of work/), { target: { value: 'hybrid' } })
+  fireEvent.change(screen.getByLabelText('Software project type'), { target: { value: 'full_stack' } })
+  fireEvent.change(screen.getByLabelText(/Engineering disciplines/), { target: { value: 'Electronics, Firmware' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+  await vi.waitFor(() => {
+    const post = fetchMock.mock.calls.find((c) => c[1]?.method === 'POST')
+    expect(post).toBeTruthy()
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ name: 'Watering controller', description: '', lifecycle_type: 'hybrid', project_type: 'full_stack', disciplines: ['Electronics', 'Firmware'] })
+  })
 })
 
 test('missing tools are shown as not installed, with help', async () => {
@@ -133,4 +149,45 @@ test('the menu reaches every page in order', () => {
   render(<App />)
   expect([...document.querySelectorAll('#nav a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`)).toEqual(['Command center #/', 'Projects #/projects', 'Workspace #/workspace', 'Electronics #/electronics',
     'Code lab #/code', 'Microfactory #/microfactory', 'Components #/components', 'Simulation and tests #/testing', 'Agents #/agents', 'Knowledge #/knowledge', 'Talk #/assistant', 'Safety #/safety', 'Settings #/settings'])
+  expect([...document.querySelectorAll('#nav [role="group"]')].map((g) => g.querySelector('p')?.textContent)).toEqual(['Work', 'Build', 'Assist', 'Control'])
+})
+
+test('Escape closes the small-screen menu', () => {
+  render(<App />)
+  const menu = screen.getByRole('button', { name: 'Menu' })
+  fireEvent.click(menu)
+  expect(menu.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(menu.getAttribute('aria-expanded')).toBe('false')
+})
+
+test('Ctrl+K opens the command palette and finds a project', async () => {
+  const work = [{ ...project, tasks: [{ id: 't', key: 'T1', agent: 'planner', title: 'Plan the arm', description: '', acceptance: '', status: 'running', attempts: 1, note: '', needs: [], started_at: '2026-01-01T00:00:00Z', finished_at: null }], results: [] }]
+  fetchMock.mockImplementation(async (url: string) => Response.json(url === '/api/work' ? work : url === '/api/hardware/approvals' ? { approvals: [] } : (answers[url] ?? {})))
+  location.hash = ''
+  render(<App />)
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+  expect(palette).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Search commands, projects and tasks'), { target: { value: 'Plan the' } })
+  const result = await within(palette).findByRole('option', { name: /Plan the arm/ })
+  expect(screen.getByLabelText('Search commands, projects and tasks').getAttribute('aria-activedescendant')).toBe(result.id)
+  fireEvent.click(result)
+  expect(location.hash).toBe('#/projects/p1/plan')
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  const input = await screen.findByLabelText('Search commands, projects and tasks')
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull()
+})
+
+test('closing the palette returns focus to the button that opened it', async () => {
+  render(<App />)
+  const open = screen.getByRole('button', { name: 'Open command palette' })
+  open.focus()
+  fireEvent.click(open)
+  const input = await screen.findByLabelText('Search commands, projects and tasks')
+  expect(document.activeElement).toBe(input)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull()
+  expect(document.activeElement).toBe(open)
 })

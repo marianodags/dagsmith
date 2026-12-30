@@ -1,6 +1,8 @@
 import json
 import shutil
+import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,26 @@ def test_migrations_match_models_and_run_twice(client):
     with db.engine.connect() as c:
         assert compare_metadata(MigrationContext.configure(c, opts={"include_name": knowledge.include_name}), db.Base.metadata) == []
         assert "projects" in inspect(c).get_table_names()
+
+
+def test_an_update_that_fails_changes_nothing_and_keeps_a_copy(client, monkeypatch):
+    with db.engine.begin() as c:
+        c.execute(text("INSERT INTO settings (key, value) VALUES ('mine', 'kept')"))
+        c.execute(text("UPDATE alembic_version SET version_num = '0010'"))
+    before = set((config.HOME / "backups").glob("before-update-*.db"))
+
+    def half_way(cfg, _):
+        cfg.attributes["connection"].exec_driver_sql("CREATE TABLE half (x)")
+        raise RuntimeError("step failed")
+    monkeypatch.setattr(db.command, "upgrade", half_way)
+    with pytest.raises(RuntimeError, match="step failed"):
+        db.migrate()
+    with db.engine.connect() as c:
+        assert "half" not in inspect(c).get_table_names() and c.execute(text("PRAGMA foreign_keys")).scalar() == 1
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0010"
+    copy, = set((config.HOME / "backups").glob("before-update-*.db")) - before
+    with closing(sqlite3.connect(copy)) as c:
+        assert c.execute("SELECT value FROM settings WHERE key = 'mine'").fetchone() == ("kept",)
 
 
 def test_database_enforces_status_and_foreign_keys(dbs):

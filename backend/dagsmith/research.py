@@ -97,6 +97,8 @@ def fetch(url: str) -> tuple[Path, bool]:
     body = bytearray()
     with httpx.stream("GET", url, follow_redirects=True, timeout=40, headers={"User-Agent": "Mozilla/5.0"}) as r:
         r.raise_for_status()
+        if r.url.scheme != "https":
+            raise ValueError("the site sent Dagsmith on to an address without https")
         for chunk in r.iter_bytes():
             body += chunk
             if len(body) > MAX_BYTES:

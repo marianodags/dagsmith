@@ -3,13 +3,14 @@ import json
 import os
 import re
 import shutil
+import stat
 import threading
 import unicodedata
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from . import config
+from . import config, sdlc
 from .db import Project, new_id
 from .safety import SafetyClass, ToolResult, audit, is_link, run_tool
 
@@ -34,7 +35,7 @@ def readable(project: Project) -> dict[str, Path]:
     """Name -> file, for small text files in the project's own folders. Hidden folders and links are left out."""
     folder, found = workspace(project), {}
     for sub in FOLDERS:
-        if is_link(str(folder / sub)):
+        if not (folder / sub).is_dir() or is_link(str(folder / sub)):
             continue
         for root, dirs, names in os.walk(folder / sub, followlinks=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not is_link(os.path.join(root, d)))
@@ -102,12 +103,14 @@ def _save(project: Project, message: str, files: dict[str, str]) -> str:
             if os.path.lexists(path) and is_link(str(path)):
                 raise OSError(f"{path.relative_to(folder)} in the project is a link to another place, so nothing was written")
     if files:  # keep what you changed by hand before writing over it
-        _git(folder, "add", "-A")
-        _git(folder, "commit", "-m", "Your changes")
+        for kept in (_git(folder, "add", "-A"), _git(folder, "commit", "-m", "Your changes")):
+            if kept and not kept.ok and "nothing to commit" not in kept.output and (folder / ".git/index.lock").exists():
+                raise OSError(f"Git is locked in this project, so your own changes could not be kept and nothing was written. Close other Git programs, or delete {folder / '.git/index.lock'}")
     for name, body in files.items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(body, encoding="utf-8", newline="\n")
-    record = {k: getattr(project, k) for k in ("id", "name", "description", "status", "disciplines")}
+    record = {k: getattr(project, k) for k in ("id", "name", "description", "status", "disciplines",
+                                                "lifecycle_type", "project_type")}
     (folder / "project.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
     if (added := _git(folder, "add", "-A")) is None:
         return "git not found, no revision saved"
@@ -115,11 +118,32 @@ def _save(project: Project, message: str, files: dict[str, str]) -> str:
     return "revision saved" if done.ok or "nothing to commit" in done.output else f"revision failed: {done.output[-300:]}"
 
 
-def create(db: Session, name: str, description: str, disciplines: list[str]) -> Project:
+def _writable(remove, path, _) -> None:
+    """Git marks its files read-only, and Windows does not delete those."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        remove(path)
+    except OSError:
+        pass  # the reason why the project was not made matters more
+
+
+def create(db: Session, name: str, description: str, disciplines: list[str], lifecycle_type: str = "engineering",
+           project_type: str | None = None) -> Project:
+    if lifecycle_type not in ("engineering", "software", "hybrid"):
+        raise ValueError("unknown lifecycle_type")
+    if lifecycle_type == "engineering" and project_type is not None:
+        raise ValueError("engineering projects do not take a software project type")
+    if lifecycle_type != "engineering" and not project_type:
+        raise ValueError("a software or hybrid project needs a project_type")
+    if lifecycle_type == "hybrid" and not disciplines:
+        raise ValueError("a hybrid project needs at least one engineering discipline")
+    if lifecycle_type == "engineering":
+        project_type = None
     pid = new_id()
     ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     base = re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-")[:50] or "project"
-    project = Project(id=pid, slug=f"{base}-{pid[:6]}", name=name, description=description, disciplines=disciplines, status="IDEA")
+    project = Project(id=pid, slug=f"{base}-{pid[:6]}", name=name, description=description, disciplines=disciplines,
+                      status="IDEA", lifecycle_type=str(lifecycle_type), project_type=str(project_type) if project_type else None)
     folder = workspace(project)
     folder.mkdir(parents=True)
     try:
@@ -130,10 +154,11 @@ def create(db: Session, name: str, description: str, disciplines: list[str]) -> 
         note = save(project, "Create project")
         db.add(project)
         db.flush()
+        sdlc.initialize(db, project)
         audit(db, "project.create", SafetyClass.FILE_MODIFICATION, "ok", f"{name}: {note}", pid)
         db.commit()
     except Exception:
         db.rollback()
-        shutil.rmtree(folder, ignore_errors=True)  # only the folder made a moment ago
+        shutil.rmtree(folder, onerror=_writable)  # only the folder made a moment ago
         raise
     return project

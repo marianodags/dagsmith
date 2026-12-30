@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_microfactory import second_object
 from test_specialists import ctx, needs_tools  # noqa: F401 (fixtures)
 
 from dagsmith import capabilities, firmware, microfactory_electronics, microfactory_rules, microfactory_twin_run, quality, simulation, twin
@@ -202,14 +203,25 @@ def test_the_compiled_logic_passes_every_scenario_of_the_twin(written):
     done = simulation.run(written)
     made = done.content
     assert done.state == "logic_simulated" and (made["family"], made["controller"], made["level"]) == ("microfactory", "compiled firmware logic", "simulated")
-    assert [s["id"] for s in made["scenarios"]] == ["normal", *(s[0] for s in twin.SCENARIOS)] and len(made["scenarios"]) == 18
+    assert [s["id"] for s in made["scenarios"]] == ["normal", *(s[0] for s in twin.SCENARIOS)] and len(made["scenarios"]) == 19
     for s, wanted in zip(made["scenarios"][1:], twin.SCENARIOS):
         assert s["passed"] and s["checks"] and all(c["passed"] for c in s["checks"]) and s["codes"] == wanted[4]
     assert "no test of a real machine" in made["simulated_logic"] and made["adapted"] and "main.cpp" in made["not_tested"][1]
 
 
 @needs_tools
+def test_the_compiled_logic_never_records_a_second_object_as_another_one(circuit, tmp_path):
+    program = microfactory_twin_run.Program(str(compiled(tmp_path, circuit, "test/twin_step.cpp")))
+    try:
+        codes = [second_object(at / 4, lambda: microfactory_twin_run.Firmware(program)) for at in range(5, 37)]
+    finally:
+        program.close()
+    assert codes == sorted(codes, reverse=True) and 12 < codes.count(["E_SORT"]) < 24
+
+
+@needs_tools
 @pytest.mark.parametrize("old,new,scenario", [
+    ("go(extra_ ? State::Emptying : State::Ready);", "go(State::Ready);", "F18"),
     ("if (landed_ != wanted_) {", "if (false) {", "F07"),
     ("if (!pressed || !permitted(i)) return;", "if (!permitted(i)) return;", "F04"),
     ("if (tries_ >= REQUESTS) {", "if (tries_ > REQUESTS) {", "F09"),
@@ -230,9 +242,12 @@ def test_the_twin_catches_broken_logic(circuit, tmp_path, old, new, scenario):
 @needs_tools
 @pytest.mark.parametrize("old,new,name", [
     ("percent < SURE_PERCENT", "false", "not sure enough"),
-    ("{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // EMERGENCY_STOP", "{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // EMERGENCY_STOP", "leads only to IDLE"),
+    ("dropped >= 0 && binsClearMs_ >= BAD_MS", "false", "two objects in a row"),
+    ("mark_ = i.pulses;  // one more object", ";  // one more object", "one more pulse"),
+    ("mm(i.pulses - emptyFrom_) > 2 * EMPTY_MM", "false", "stays blocked"),
+    ("{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // EMERGENCY_STOP", "{1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // EMERGENCY_STOP", "leads only to IDLE"),
     ("return sane(counts) && counts", "return counts", "unplugged on the way"),
-    ("bool fresh_ = true, linked_ = false, locked_ = false, belt_ = false, clear_ = false, button_ = true", "bool fresh_ = true, linked_ = false, locked_ = false, belt_ = false, clear_ = false, button_ = false", "held from the start"),
+    ("bool fresh_ = true, linked_ = false, locked_ = false, belt_ = false, clear_ = false, extra_ = false, button_ = true", "bool fresh_ = true, linked_ = false, locked_ = false, belt_ = false, clear_ = false, extra_ = false, button_ = false", "held from the start"),
     ("code_ = Code::StopWeld;", "", "welded"),
     ("now_ - k.at >= REPEAT_MS", "false", "sent again")])
 def test_the_logic_tests_catch_broken_logic(circuit, tmp_path, old, new, name):

@@ -3,10 +3,12 @@ import { call, STATUSES, useLoad, useOnChange, type Agent, type Artifact, type L
 import { FileViewer } from '../components/FileViewer'
 import { WorkflowGraph } from '../components/WorkflowGraph'
 import { Badge, Confirm, Empty, Field, Loading, Page, Panel, Problem, StatusText, Tabs, TASK, TaskBadge, typeName, useAction, when, words } from '../ui'
+import { kindOfProject } from '../lifecycle'
 import { isActive, useWork, type HardwareRequest } from '../work'
 import { EventList } from './CommandCenter'
 import { BriefPanel, PLACE, PlanTab, TaskRow, tabOf } from './Plan'
 import { ArtifactPanel, Source } from './Results'
+import { SdlcWorkspace } from './Sdlc'
 
 export const SECTIONS = [['research', 'Research'], ['design', 'Design'], ['build', 'Build'], ['simulation', 'Simulation'], ['testing', 'Testing'], ['audit', 'Audit'], ['documents', 'Documents']]
 
@@ -169,6 +171,7 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
       {decisions.map((a) => <ArtifactPanel key={a.id} a={a} decided={refresh} />)}
       <Panel title="Workflow">
         {!taskList ? !ownTasks.error && <Loading what="Loading tasks" />
+          : p.lifecycle_type === 'software' ? <p>This project follows the software lifecycle. <a className="link" href={`#/projects/${id}/sdlc`}>Open its stages</a></p>
           : !tasks.length ? <Empty>Dagsmith reads your description and writes requirements, tasks and risks. To answer its questions later, add the answers to the description and plan again.</Empty>
             : <div className="space-y-3"><p aria-live="polite">{stage(tasks)}</p><WorkflowGraph tasks={tasks} agents={agents} onSelect={(t) => { select(t.id); open('plan') }} /></div>}
       </Panel>
@@ -182,6 +185,7 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
           )}
         </div>
         <Panel title="Project details">
+          <p className="mb-3 text-xs text-dim">Kind of work: <span className="text-text">{kindOfProject(p)}</span>. It is fixed when the project is created.</p>
           <form onSubmit={save} className="space-y-3">
             <Field label="Name"><input {...input('name')} required maxLength={120} /></Field>
             <Field label="Description"><textarea {...input('description')} rows={6} maxLength={20000} /></Field>
@@ -199,10 +203,12 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
 
   // Without an answer nobody knows if there is a plan, so say nothing about it.
   const known = artifacts && taskList, unknown = loaded.error || ownTasks.error ? null : <Loading />
+  const softwareLifecycle = p.lifecycle_type === 'software' || p.lifecycle_type === 'hybrid'
   const tabs = [
     { id: 'overview', label: 'Overview', content: overview },
-    { id: 'plan', label: 'Requirements and plan', content: known ? <PlanTab project={id} tasks={tasks} agents={agents} artifacts={all} selected={selected} select={select} retry={retry} /> : unknown },
-    ...SECTIONS.map(([key, label]) => {
+    ...(softwareLifecycle ? [{ id: 'sdlc', label: 'Software lifecycle', content: <SdlcWorkspace project={p} /> }] : []),
+    ...(p.lifecycle_type === 'software' ? [] : [{ id: 'plan', label: 'Requirements and plan', content: known ? <PlanTab project={id} tasks={tasks} agents={agents} artifacts={all} selected={selected} select={select} retry={retry} /> : unknown }]),
+    ...(p.lifecycle_type === 'software' ? [] : SECTIONS).map(([key, label]) => {
       const count = results.filter((a) => tabOf(a.type) === key).length
       return { id: key, label, note: count > 0 && <span className="text-xs text-dim">{count}<span className="sr-only"> {count === 1 ? 'result' : 'results'}</span></span>, content: known ? <Section id={id} tab={key} results={results} tasks={tasks} decided={refresh} /> : unknown }
     }),
@@ -213,12 +219,12 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
   const plan = `/projects/${id}/plan`
 
   return (
-    <Page art="projects" title={p.name} about={<><a href="#/projects" className="link">All projects</a> <span aria-hidden>/</span> {[tasks.length > 0 && `${done} of ${tasks.length} tasks done`, p.disciplines.join(', ')].filter(Boolean).join('. ')}</>} action={<>
+    <Page art="projects" title={p.name} about={<><a href="#/projects" className="link">All projects</a> <span aria-hidden>/</span> {[kindOfProject(p), tasks.length > 0 && `${done} of ${tasks.length} tasks done`, p.disciplines.join(', ')].filter(Boolean).join('. ')}</>} action={<>
       <StatusText status={live?.status ?? p.status} />
       <a className="btn" href={`#/workspace/${id}`}>Open the workspace</a>
       {active
         ? <button type="button" className="btn" disabled={busy} onClick={() => run(() => act(`/projects/${id}/cancel`))}>Stop</button>
-        : <button type="button" className="btn-main" disabled={busy || !taskList || !artifacts} onClick={() => (results.length ? ask(true) : run(() => act(plan)))}>{all.some((a) => a.type === 'EngineeringPlan') ? 'Plan again' : 'Plan this project'}</button>}
+        : p.lifecycle_type !== 'software' && <button type="button" className="btn-main" disabled={busy || !taskList || !artifacts} onClick={() => (results.length ? ask(true) : run(() => act(plan)))}>{all.some((a) => a.type === 'EngineeringPlan') ? 'Plan again' : 'Plan this project'}</button>}
     </>}>
       <Problem>{error}</Problem>
       <Problem retry={refresh}>{(live ? undefined : ownTasks.error) ?? loaded.error}</Problem>

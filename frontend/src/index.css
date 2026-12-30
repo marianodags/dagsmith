@@ -6,19 +6,20 @@
 
 /* Every color, font and radius of Dagsmith is here. Components use the names, never a hex value. */
 @theme {
-  --color-ink: #050a13;
-  --color-side: #081120;
-  --color-panel: #0c1829;
-  --color-raised: #142640;
-  --color-line: #21395a;
-  --color-text: #eaf2fa;
-  --color-dim: #91a2b7;
-  --color-accent: #4cc4ff;
+  --color-ink: #0b0f14;
+  --color-side: #0d141d;
+  --color-panel: #111923;
+  --color-raised: #17212c;
+  --color-line: #243447;
+  --color-text: #f1f5f9;
+  --color-dim: #94a3b8;
+  --color-accent: #20c8e8;
+  --color-violet: #8b7cff;
   --color-ember: #ff8b3d;
-  --color-teal: #36d6c3;
-  --color-good: #35c98b;
-  --color-warn: #f3b84b;
-  --color-bad: #f16d76;
+  --color-teal: #36c9c0;
+  --color-good: #36c98f;
+  --color-warn: #f5b84b;
+  --color-bad: #f16d75;
   --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Chakra Petch', 'Inter Variable', 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'Cascadia Code', Consolas, monospace;
@@ -33,8 +34,8 @@
 
 /* Each page has its own accent. App.tsx names the page on <html>, and every link, tab and glow follows. */
 :root {
-  --hue-command: #4cc4ff; --hue-projects: #b79bff; --hue-workspace: #4cc4ff; --hue-electronics: #c3e94f; --hue-testing: #86a8ff;
-  --hue-microfactory: #ffb454; --hue-components: #6fe0b0; --hue-agents: #f39af0; --hue-knowledge: #7fe3ff; --hue-assistant: #b79bff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc;
+  --hue-command: #20c8e8; --hue-projects: #8b7cff; --hue-workspace: #20c8e8; --hue-electronics: #c3e94f; --hue-testing: #86a8ff;
+  --hue-microfactory: #ff9e64; --hue-components: #6fe0b0; --hue-agents: #b79bff; --hue-knowledge: #7fe3ff; --hue-assistant: #8b7cff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc;
 }
 :root[data-page='projects'] { --color-accent: var(--hue-projects); }
 :root[data-page='electronics'] { --color-accent: var(--hue-electronics); }
@@ -53,8 +54,8 @@
   /* Blueprint paper: a fine and a coarse grid, lit from the top. */
   body {
     background-image:
-      radial-gradient(60rem 32rem at 78% -8%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 70%),
-      radial-gradient(40rem 26rem at 8% 108%, color-mix(in srgb, var(--color-ember) 9%, transparent), transparent 70%),
+      radial-gradient(60rem 32rem at 78% -8%, color-mix(in srgb, var(--color-accent) 14%, transparent), transparent 70%),
+      radial-gradient(40rem 26rem at 8% 108%, color-mix(in srgb, var(--color-violet) 10%, transparent), transparent 70%),
       linear-gradient(color-mix(in srgb, var(--color-line) 26%, transparent) 1px, transparent 1px),
       linear-gradient(90deg, color-mix(in srgb, var(--color-line) 26%, transparent) 1px, transparent 1px);
     background-size: 100% 100%, 100% 100%, 2.5rem 2.5rem, 2.5rem 2.5rem;
@@ -71,7 +72,7 @@
 
 @layer components {
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-md border border-line bg-raised px-3 py-1.5 font-medium transition-colors hover:border-accent; }
-  .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-ember px-4 py-1.5 font-semibold text-ink transition hover:brightness-110; box-shadow: 0 0 1.5rem -0.4rem var(--color-ember); }
+  .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-1.5 font-semibold text-ink transition hover:brightness-110; box-shadow: 0 0 1.5rem -0.4rem var(--color-accent); }
   .btn-quiet { @apply inline-flex items-center justify-center gap-2 rounded-md px-2 py-1.5 text-dim transition-colors hover:bg-raised hover:text-text; }
   .panel { @apply relative rounded-lg border border-line p-4 transition-colors hover:border-accent/40; background: linear-gradient(160deg, color-mix(in srgb, var(--color-raised) 80%, transparent), color-mix(in srgb, var(--color-panel) 92%, transparent) 40%); }
   .panel::before { content: ''; @apply pointer-events-none absolute -top-px left-4 h-px w-32 bg-linear-to-r from-accent to-transparent; }

@@ -840,3 +840,10 @@ def test_work_for_an_unknown_machine_is_blocked_before_it_starts(client, model, 
     assert refused.status_code == 409 and "changes nothing" in refused.json()["detail"]
     [gap] = client.get("/api/registry").json()["gaps"]
     assert gap["project_id"] == project["id"] and gap["task"] == firmware["key"] and "rocket" in gap["ability"]
+
+
+def test_a_software_project_does_not_get_an_engineering_plan(client, dbs):
+    p = client.post("/api/projects", json={"name": "App", "lifecycle_type": "software", "project_type": "web_app"}).json()
+    with pytest.raises(core.Conflict, match="software project"):
+        core.begin(dbs, dbs.get(db.Project, p["id"]))
+    assert client.get(f"/api/projects/{p['id']}/tasks").json() == []

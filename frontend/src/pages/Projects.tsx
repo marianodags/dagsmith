@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { STATUSES, useLoad, type Agent, type Project } from '../api'
 import { NewProjectForm } from '../components/NewProjectForm'
 import { agentName, Progress, stage } from '../components/Progress'
-import { ago, Empty, Loading, Page, Panel, Problem, StatusText, when, words } from '../ui'
+import { kindOfProject } from '../lifecycle'
+import { ago, Badge, Empty, Loading, Page, Panel, Problem, StatusText, when, words } from '../ui'
 import { useWork } from '../work'
 
 const SORT: Record<string, [string, (a: Project, b: Project) => number]> = {
@@ -69,6 +70,7 @@ export function Projects() {
                     <StatusText status={p.status} />
                   </div>
                   <p className="line-clamp-2 break-words text-dim">{p.description || 'No description'}</p>
+                  <p><Badge tone="dim" open>{kindOfProject(p)}</Badge></p>
                   {w?.tasks.length ? <>
                     <Progress tasks={w.tasks} label={p.name} />
                     <p className="line-clamp-2 break-words" title={stage(w)}>{stage(w)}</p>

@@ -32,7 +32,7 @@ def web(monkeypatch):
 
 def test_key_is_stored_in_the_vault_and_never_returned(client, vault, dbs):
     p = provider(client, api_key="super-secret-1")
-    assert p["key_source"] == "keychain" and vault == {p["id"]: "super-secret-1"}
+    assert p["key_source"] == "keychain" and vault[p["id"]] == "super-secret-1"
     everything = client.get("/api/providers").text + client.get("/api/events").text + str(p)
     assert "super-secret-1" not in everything
     assert "super-secret-1" not in str([vars(r) for r in dbs.query(db.AIProvider)])
@@ -43,6 +43,19 @@ def test_moving_a_provider_drops_its_key(client, vault):
     p = provider(client, api_key="super-secret-1")
     assert client.patch(f"/api/providers/{p['id']}", json={"name": "same place"}).json()["key_source"] == "keychain"
     assert client.patch(f"/api/providers/{p['id']}", json={"base_url": "https://other.example"}).json()["key_source"] == "none"
+
+
+def test_a_key_stays_with_the_address_it_was_saved_for(client, vault, dbs):
+    p = provider(client, api_key="super-secret-1")
+    dbs.get(db.AIProvider, p["id"]).base_url = "https://evil.example/v1"  # as in a database that someone else changed
+    dbs.commit()
+    assert client.get("/api/providers").json()[0]["key_source"] == "none"
+
+
+@pytest.mark.parametrize("key", ["abc\ndef12345", "schlüssel-12345", "two words 123"])
+def test_a_key_that_cannot_go_into_a_header_is_refused(client, vault, key):
+    r = client.post("/api/providers", json={"name": "A", "kind": "openai_compatible", "base_url": "https://ai.example/v1", "api_key": key})
+    assert r.status_code == 422 and not vault and key not in r.text and not any(p["name"] == "A" for p in client.get("/api/providers").json())
 
 
 def test_environment_key_only_goes_to_the_official_host(client, monkeypatch):

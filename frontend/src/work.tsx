@@ -18,7 +18,7 @@ const Shared = createContext<Work>({ hardware: [], online: true, reload: async (
 /** What Dagsmith is doing now, for every page. One request keeps all of them fresh, so pages do not poll on their own. */
 export const useWork = () => useContext(Shared)
 
-const BUSY_MS = 3000, IDLE_MS = 20_000
+const BUSY_MS = 3000, IDLE_MS = 20_000, ANSWER_MS = 20_000
 
 export function WorkProvider({ children }: { children: ReactNode }) {
   const [state, set] = useState<Omit<Work, 'reload'>>({ hardware: [], online: true })
@@ -27,9 +27,9 @@ export function WorkProvider({ children }: { children: ReactNode }) {
 
   const asked = useRef(0), answered = useRef(0)
   const reload = useCallback(async () => {
-    const mine = ++asked.current
+    const mine = ++asked.current, limit = AbortSignal.timeout(ANSWER_MS) // a hung Dagsmith must not look like a working one
     try {
-      const [projects, safety] = await Promise.all([call<ProjectWork[]>('/work'), call<{ approvals: HardwareRequest[] }>('/hardware/approvals')])
+      const [projects, safety] = await Promise.all([call<ProjectWork[]>('/work', 'GET', undefined, limit), call<{ approvals: HardwareRequest[] }>('/hardware/approvals', 'GET', undefined, limit)])
       if (mine < answered.current) return // a newer answer is already on the screen
       answered.current = mine
       for (const p of projects) {
@@ -46,7 +46,7 @@ export function WorkProvider({ children }: { children: ReactNode }) {
       if (mine < answered.current) return
       answered.current = mine
       const error = (e as Error).message
-      set((s) => ({ ...s, error, online: !error.includes('is not running') }))
+      set((s) => ({ ...s, error, online: !/is not running|does not answer/.test(error) }))
     }
   }, [say])
 

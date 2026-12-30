@@ -269,7 +269,7 @@ Known failures / limitations:
 
 ## 10. Final execution record for this audit baseline
 
-- Repository: `C:\Users\MARIANO\Desktop\AI Embedded Engineering Assistant`
+- Repository: `C:\Users\<you>\Desktop\AI Embedded Engineering Assistant`
 - HEAD: `c832e60` with existing uncommitted work preserved.
 - Backend command: `cd backend; ..\.venv\Scripts\python.exe -m pytest -q` — **1961 passed, 1 failed (`test_the_real_tool[arduino-cli]` first-time setup not done), 2 skipped in 1220.36s**.
 - Frontend tests: `27 test files passed, 187 tests passed`.

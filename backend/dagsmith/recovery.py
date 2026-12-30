@@ -8,7 +8,7 @@ from .registry import Gap
 
 KINDS = {  # kind: (name, does it pass by itself?, what to do)
     "provider_unavailable": ("AI provider unavailable", True, "Dagsmith tries again. If it stays, look at Model health in Settings"),
-    "rate_limited": ("AI provider is at its limit", True, "Dagsmith waits as long as the provider asks, then tries again. Another model in Settings helps too"),
+    "rate_limited": ("AI provider is at its limit", True, "For a short limit Dagsmith waits and tries again by itself. For a used-up quota, wait until it is filled again or choose another model in Settings, then press Try again"),
     "prompt_too_large": ("Too much text for every model that can be used", False, "Choose a model with a larger context in Settings"),
     "bad_answer": ("The AI model gave no usable answer", False, "Try again, or choose another model for this agent in Settings"),
     "setup": ("An AI provider is not set up", False, "Open Settings and check the provider, its key and the chosen model"),

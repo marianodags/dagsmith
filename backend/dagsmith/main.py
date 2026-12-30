@@ -1,5 +1,6 @@
 """HTTP API and static frontend. Listens on this computer only."""
 import logging
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -8,16 +9,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, model_validator
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, projects, providers, registry, reference, toolcheck, voice
+from . import assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, projects, providers, registry, reference, repositories, sdlc, sdlc_domain, toolcheck, voice
 from .db import (AICall, AIProvider, Artifact, AuditLog, Decision, EngineeringTask, ModelConfiguration, Project, ProjectStatus, ProviderKind,
                  Setting, TaskDependency, migrate, session)
-from .safety import SafetyClass, audit
+from .safety import SafetyClass, audit, without_key
 
 log = logging.getLogger("dagsmith.api")
 DB = Annotated[Session, Depends(session)]
@@ -38,19 +39,33 @@ def require_token(authorization: Annotated[str, Header()] = ""):
         raise HTTPException(401, NO_TOKEN)
 
 
+# The page loads only its own files, no other page may show it in a frame, and nothing guesses file types.
+HEADERS = {b"content-security-policy": b"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+                                       b"media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+           b"x-content-type-options": b"nosniff", b"referrer-policy": b"no-referrer"}
+UPLOADS = {"/api/knowledge/documents", "/api/voice/transcribe", "/api/vision/look"}  # files, recordings and pictures: these count their own bytes while they read
+
+
 class Guard:
-    """Refuses a request without the token, or with too large a body, before any of the body is kept in memory."""
+    """Refuses a request without the token, or with too large a body, before any of the body is kept in memory. Every answer gets HEADERS."""
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        plain = send
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", []), *HEADERS.items()]}
+            await plain(message)
+
         path = scope.get("path", "")
         if scope["type"] != "http" or not path.startswith("/api/") or path == "/api/health":
             return await self.app(scope, receive, send)
         headers = dict(scope["headers"])
         if not _allowed(headers.get(b"authorization", b"")):
             return await JSONResponse({"detail": NO_TOKEN}, 401)(scope, receive, send)
-        if path.startswith(("/api/knowledge", "/api/voice", "/api/vision")):  # files, recordings and pictures: these count their own bytes while they read
+        if path in UPLOADS:
             return await self.app(scope, receive, send)
         size = 0
 
@@ -88,6 +103,18 @@ def provider_failed(_, e: providers.ProviderError):
 def database_failed(_, e: OperationalError):
     log.error("Database error: %s", e.orig)
     return JSONResponse({"detail": "Dagsmith's database is busy or cannot be written. Try again in a moment"}, 503)
+
+
+@app.exception_handler(IntegrityError)
+def collided(_, e: IntegrityError):
+    log.error("Database rule: %s", e.orig)
+    return JSONResponse({"detail": "Something else changed this at the same moment, so nothing was saved. Try again"}, 409)
+
+
+@app.exception_handler(OSError)
+def file_failed(_, e: OSError):
+    log.error("File error: %s", e)
+    return JSONResponse({"detail": f"A file could not be read or written, so this was not done: {e.strerror or e}"[:500]}, 500)
 
 
 # --- health and overview ---
@@ -154,14 +181,26 @@ def conflict(_, e: core.Conflict):
 
 
 class ProjectIn(BaseModel):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-    description: str = Field("", max_length=20_000)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(without_key)]
+    description: Annotated[str, AfterValidator(without_key)] = Field("", max_length=20_000)
     disciplines: list[Name] = Field([], max_length=20)
+    lifecycle_type: sdlc_domain.LifecycleType = sdlc_domain.LifecycleType.ENGINEERING
+    project_type: sdlc_domain.SoftwareProjectType | None = None
+
+    @model_validator(mode="after")
+    def project_kind(self):
+        if self.lifecycle_type == sdlc_domain.LifecycleType.ENGINEERING and self.project_type is not None:
+            raise ValueError("Engineering projects do not take a software project type")
+        if self.lifecycle_type != sdlc_domain.LifecycleType.ENGINEERING and self.project_type is None:
+            raise ValueError("Software and hybrid projects need a software project type")
+        if self.lifecycle_type == sdlc_domain.LifecycleType.HYBRID and not self.disciplines:
+            raise ValueError("Hybrid projects need at least one engineering discipline")
+        return self
 
 
 class ProjectPatch(BaseModel):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
-    description: str | None = Field(None, max_length=20_000)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(without_key)] | None = None
+    description: Annotated[str, AfterValidator(without_key)] | None = Field(None, max_length=20_000)
     disciplines: list[Name] | None = Field(None, max_length=20)
     status: ProjectStatus | None = None
 
@@ -172,6 +211,8 @@ class ProjectOut(BaseModel):
     description: str
     status: ProjectStatus
     disciplines: list[str]
+    lifecycle_type: str
+    project_type: str | None
     folder: str
     created_at: str
     updated_at: str
@@ -179,6 +220,7 @@ class ProjectOut(BaseModel):
 
 def project_out(p: Project) -> ProjectOut:
     return ProjectOut(id=p.id, name=p.name, description=p.description, status=p.status, disciplines=p.disciplines,
+                      lifecycle_type=p.lifecycle_type or "engineering", project_type=p.project_type,
                       folder=str(projects.workspace(p)), created_at=iso(p.created_at), updated_at=iso(p.updated_at))
 
 
@@ -201,7 +243,8 @@ def list_projects(db: DB, archived: bool = False) -> list[ProjectOut]:
 
 @api.post("/projects", status_code=201)
 def create_project(body: ProjectIn, db: DB) -> ProjectOut:
-    return project_out(projects.create(db, body.name, body.description, body.disciplines))
+    return project_out(projects.create(db, body.name, body.description, body.disciplines,
+                                       body.lifecycle_type.value, body.project_type.value if body.project_type else None))
 
 
 @api.get("/projects/{project_id}")
@@ -216,6 +259,8 @@ def patch_project(p: FoundProject, body: ProjectPatch, db: DB) -> ProjectOut:
     changes = body.model_dump(exclude_none=True)
     if changes.get("status") == ProjectStatus.ARCHIVED and any(t.status in core.ACTIVE for t in core.latest_round(db, p.id)):
         raise HTTPException(409, "Dagsmith is working on this project. Stop it before you archive it")
+    if changes.get("disciplines") == [] and p.lifecycle_type == "hybrid":
+        raise HTTPException(422, "Hybrid projects need at least one engineering discipline")
     for field, value in changes.items():
         setattr(p, field, value)
     db.flush()
@@ -464,12 +509,14 @@ def find_provider(provider_id: str, db: DB) -> AIProvider:
 FoundProvider = Annotated[AIProvider, Depends(find_provider)]
 
 
-def store_key(provider_id: str, key: SecretStr) -> None:
+def store_key(provider: AIProvider, key: SecretStr) -> None:
     try:
         if value := key.get_secret_value().strip():
-            providers.set_key(provider_id, value)
+            if not re.fullmatch(r"[!-~]+", value):  # it goes into a header, and a broken one would show up in error texts
+                raise HTTPException(422, "A key has only plain letters, digits and signs, without spaces or line breaks. Copy it again")
+            providers.set_key(provider, value)
         else:
-            providers.delete_key(provider_id)
+            providers.delete_key(provider.id)
     except providers.KeyringError as e:
         raise HTTPException(500, "The system keychain refused to store the key. Use an environment variable") from e
 
@@ -488,7 +535,7 @@ def create_provider(body: ProviderIn, db: DB) -> ProviderOut:
     except IntegrityError as e:
         raise HTTPException(409, "A provider with this name already exists") from e
     if body.api_key:
-        store_key(p.id, body.api_key)
+        store_key(p, body.api_key)
     audit(db, "provider.create", SafetyClass.FILE_MODIFICATION, "ok", p.name)
     db.commit()
     return provider_out(p)
@@ -504,11 +551,11 @@ def patch_provider(p: FoundProvider, body: ProviderPatch, db: DB) -> ProviderOut
         raise HTTPException(409, "A provider with this name already exists") from e
     if moved:
         model_health.forget(db, p.id)  # another address has other models
-        p.auto_pick = None  # you allowed it for the old address only
+        p.auto_pick = p.auto_pick and None  # a yes was for the old address only, a no stays
     if body.auto_pick is not None:
         p.auto_pick = body.auto_pick
     if body.api_key is not None:
-        store_key(p.id, body.api_key)
+        store_key(p, body.api_key)
         model_health.release(db, p.id)  # a new key has its own limits
     elif moved:
         providers.delete_key(p.id)  # a key saved for one address must not be sent to another
@@ -655,7 +702,7 @@ def make_backup(db: DB) -> BackupOut:
     return backup_out(made)
 
 
-for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components):
+for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components, sdlc, repositories):
     api.include_router(part.router)
 app.include_router(api)
 

@@ -52,12 +52,13 @@ uv pip install --python .venv-tools\Scripts\python.exe -r backend\requirements-t
 ## Test
 
 ```powershell
-cd backend; ..\.venv\Scripts\python.exe -m pytest
+cd backend; ..\.venv\Scripts\python.exe -m pytest; cd ..
 npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
 Tests marked `live` use real programs on this computer. All others use mocks.
+The same automatic checks run in [CI](docs/CI.md); `check.cmd` runs the local non-live set.
 
 ## Your data
 
@@ -78,4 +79,4 @@ Restore one into a new, empty folder. Nothing is overwritten:
 
 ## Documents
 
-[Architecture](docs/ARCHITECTURE.md) · [Frontend](docs/FRONTEND.md) · [Agents](docs/AGENT_ARCHITECTURE.md) · [Workflows](docs/ENGINEERING_WORKFLOWS.md) · [Tools](docs/TOOL_INTEGRATIONS.md) · [Electronics tools](docs/electronics/EDA_TOOL_REGISTRY.md) · [SPICE](docs/electronics/SPICE_INTEGRATION.md) · [Voice](docs/VOICE_ARCHITECTURE.md) · [Safety](docs/SAFETY_AND_SECURITY.md) · [Database](docs/DATABASE_DESIGN.md) · [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) · [Tests](docs/TEST_STRATEGY.md) · [Limitations](docs/LIMITATIONS_REGISTER.md) · [Open-source research](docs/OPEN_SOURCE_RESEARCH.md) · [Changelog](docs/CHANGELOG.md)
+[Architecture](docs/ARCHITECTURE.md) · [Frontend](docs/FRONTEND.md) · [Agents](docs/AGENT_ARCHITECTURE.md) · [Workflows](docs/ENGINEERING_WORKFLOWS.md) · [Tools](docs/TOOL_INTEGRATIONS.md) · [Electronics tools](docs/electronics/EDA_TOOL_REGISTRY.md) · [SPICE](docs/electronics/SPICE_INTEGRATION.md) · [Voice](docs/VOICE_ARCHITECTURE.md) · [Safety](docs/SAFETY_AND_SECURITY.md) · [Database](docs/DATABASE_DESIGN.md) · [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) · [Tests](docs/TEST_STRATEGY.md) [CI](docs/CI.md) · [Limitations](docs/LIMITATIONS_REGISTER.md) · [Open-source research](docs/OPEN_SOURCE_RESEARCH.md) · [Changelog](docs/CHANGELOG.md)

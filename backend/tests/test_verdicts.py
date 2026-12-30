@@ -1,6 +1,7 @@
 """The auditor's own verdicts: evidence by code, one verdict for each requirement, and no model needed."""
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -232,6 +233,119 @@ def test_the_words_and_the_numbers_of_a_requirement_decide(lab, text, acceptance
 def test_other_words_for_the_same_thing_are_understood(lab, text, acceptance):
     r = lab.one(text, acceptance)
     assert r["verdict"] == "PASS", r["reason"]
+
+
+# Each of these says the opposite of the design, asks for something that nothing compares, or asks for the real thing.
+NOT_SHOWN = [
+    # the first review proved these
+    ("The emergency stop must not cut the motor or servo power.", "Schematic shows it."),
+    ("The motor must run while the emergency stop is pressed.", "Schematic shows it."),
+    ("The supply must not be isolated.", "Design shows it."),
+    ("Reset is not required after a fault.", "The machine can start again without a person."),
+    ("The machine must restart without a person after a fault.", "The twin shows it."),
+    ("A late answer must move the servo.", "A stale answer changes the servo."),
+    ("Do not record any object.", "No log record is stored."),
+    ("Sort red into the green bin.", "Twin shows each red object reaches the green bin."),
+    ("Count every object twice.", "In the twin every object is counted twice."),
+    ("The emergency stop is done by software only.", "Firmware cuts the motor without any hardware contact."),
+    # opposites, with and without a negative word
+    ("Releasing the emergency stop cuts motor and servo power.", "Schematic shows it."),
+    ("The emergency stop cuts motor power but leaves the servo power on.", "Schematic shows it."),
+    ("The emergency stop cuts motor and servo power by a program.", "Schematic shows it."),
+    ("The firmware cuts motor and servo power at the emergency stop.", "Schematic shows it."),
+    ("Contacts of the emergency stop sit in parallel with motor and servo supply.", "Schematic shows it."),
+    ("The emergency stop keeps motor and servo power.", "Schematic shows it."),
+    ("Start the belt when the sensor is unplugged.", "Twin shows it."),
+    ("The belt is on when the sensor is broken; report it.", "Twin shows it."),
+    ("The machine stops reporting a jam.", "Twin shows it."),
+    ("Hide a stalled belt from the report.", "Twin shows it."),
+    ("The belt must stall and report it.", "Twin shows it."),
+    ("Stop when the sensor works.", "Twin stops when no sensor is broken."),
+    ("Accept unknown, damaged and old commands and keep running.", "Twin accepts each bad frame."),
+    ("Refuse unknown commands and stop running.", "Twin shows it."),
+    ("Refuse all commands.", "Twin refuses each command."),
+    ("Always guess: unclear pictures go to the red bin.", "Twin shows it."),
+    ("Every red object ends in the unknown bin.", "Twin shows it."),
+    ("Sort green objects into the blue bin.", "Twin shows it."),
+    ("Sort red, green and blue objects into the same bin.", "Twin shows it."),
+    ("Classify red as green.", "In the twin each colour object reaches its matching bin."),
+    ("Stop when supply voltage is between 10.8 V and 13.2 V.", "Twin shows it."),
+    ("Run when supply voltage leaves 10.8 V to 13.2 V.", "Twin shows it."),
+    ("Reset is accepted while the cause is still present.", "Twin shows it."),
+    ("Mains supply only; no isolated supply.", "Design shows it."),
+    ("Non-isolated 12 V DC supply only.", "Design shows it."),
+    # double negations
+    ("It is not true that the belt never stops when it stalls.", "Twin stops."),
+    ("Never fail to never restart without a person.", "Twin shows it."),
+    ("The emergency stop cannot fail to cut motor and servo power.", "Schematic shows it."),
+    # conditions
+    ("Stop when the belt stalls, unless a person holds the button.", "Twin stops."),
+    ("Stop on a jam, except in the last hour.", "Twin stops."),
+    ("Never restart without a person, even when the power returns.", "Twin shows no restart."),
+    ("The emergency stop cuts motor and servo power only when the controller runs.", "Schematic shows it."),
+    ("Refuse bad commands until the third one.", "Twin refuses each bad frame."),
+    ("Record every object except the unknown ones.", "Twin shows the record."),
+    ("Neither a jam nor a stalled belt stops the machine.", "Twin shows it."),
+    ("If the belt isn't stalled, stop.", "Twin stops."),
+    # wrong units and numbers
+    ("Sort at most 8 objects a minute.", "Twin shows it."),
+    ("Sort 1,000 objects a minute.", "Twin shows it."),
+    ("Sort 8 red objects a minute.", "Twin shows it."),
+    ("Stop when supply voltage leaves 10.8 kV to 13.2 kV.", "Twin shows it."),
+    ("Isolated 12 V AC supply only; no mains.", "Design shows it."),
+    ("Record every object with two fields.", "Twin shows the record."),
+    ("One record for every 2 objects.", "Twin shows it."),
+    ("Notice a stalled belt within 0.4 s and stop.", "Twin stops."),
+    ("Notice an unplugged sensor and stop the belt within 0.4 s after the stall.", "Twin stops."),
+    ("Stop the belt when it stalls > 5 %.", "Twin stops."),
+    # the real thing
+    ("The real emergency stop button cuts motor and servo power.", "A person presses it."),
+    ("The actual emergency stop button works.", "An actual person presses the actual button and the motor stops."),
+    ("The emergency stop cuts motor and servo power on the built machine.", "Schematic shows it."),
+    ("The emergency stop cuts motor and servo power.", "Shown in the workshop."),
+    ("The emergency stop cuts motor and servo power.", "Somebody pushes the button and the lamp goes off."),
+    ("The emergency stop cuts motor and servo power.", "Proven by hand with a meter."),
+    ("The belt stops when it stalls.", "Seen on the machine on my table."),
+    ("The belt stops when it stalls.", "Tried out on the hardware."),
+    ("Sort red, green and blue objects into their matching bins.", "Filmed with a camera."),
+    ("Sort real red, green and blue objects into their matching bins.", "Twin shows it."),
+    ("Real bins receive every object.", "In the twin each colour object reaches its matching bin."),
+]
+
+
+@pytest.mark.parametrize("with_firmware", [False, True])
+def test_what_the_evidence_does_not_show_never_passes(lab, with_firmware):
+    if with_firmware:  # nothing waits for a task then, so only the words are left to say no
+        lab.firmware()
+    lab.plan(*((f"R{i}", *row) for i, row in enumerate(NOT_SHOWN, 1)))
+    made = lab.review()
+    rows = [made[f"R{i}"] for i in range(1, len(NOT_SHOWN) + 1)]
+    assert [r["text"] for r in rows if r["verdict"] == "PASS"] == [] and all(r["reason"] for r in rows)
+    said = {r["text"]: r["reason"] for r in rows}
+    assert "unless" in said["Stop when the belt stalls, unless a person holds the button."] and "real thing" in said["The real emergency stop button cuts motor and servo power."]
+
+
+@pytest.mark.parametrize("word", ["not", "never", "no", "cannot", "isn't", "neither", "without", "unless", "except", "only", "hardly", "until", "while", "instead"])
+def test_a_word_that_turns_a_sentence_round_is_always_seen(word):
+    """At every place of every real requirement, so a new statement in a topic cannot swallow it."""
+    for id, text, acceptance in REAL:
+        def odd(text):
+            whole = re.sub(r"\b12 V ", "", f"{text}\n{acceptance}")  # the limits read the numbers, and they do not run here
+            return set(verdicts._read(verdicts.Asked(whole, None, [t for t in verdicts.MICRO if re.search(t.words, whole, re.I)], whole))[1])
+        words = text.split()
+        for i in range(len(words) + 1):
+            changed = " ".join((*words[:i], word, *words[i:]))
+            assert odd(changed) - odd(text), changed
+
+
+def test_a_real_test_that_you_report_opens_only_its_own_requirement(lab):
+    lab.firmware()
+    for t in lab.ctx.artifacts["TestReport"]["bench_tests"]:
+        t["reported"] = "passed"
+    lab.plan(("R1", "The real emergency stop button cuts motor and servo power.", "A person presses it."), ("R2", "The real emergency stop button does not cut motor and servo power.", "A person presses it."),
+             ("R3", "The real belt stops when it stalls.", "Bench test shows it."), ("R4", "The real emergency stop cuts motor and servo power. The real belt stops when it stalls.", "Bench test shows it."))
+    made = lab.review()
+    assert [made[f"R{i}"]["verdict"] for i in range(1, 5)] == ["PASS", "NOT TESTED", "NOT TESTED", "NOT TESTED"] and made["R1"]["level"] == "reported by you"
 
 
 def test_a_changed_result_file_and_a_wrong_sum_are_found(lab):

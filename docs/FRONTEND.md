@@ -6,7 +6,8 @@ React 19, TypeScript, Vite and Tailwind 4 in `frontend/`. No component library, 
 
 ```text
 main.tsx          takes the token from the start link
-App.tsx           frame: menu, status bar, address -> page
+App.tsx           frame: menu, status bar, address -> page, command palette
+  navigation.ts   top-level menu entries, in menu and screen-reader order
   ui.tsx          shared parts: Page, Panel, Tabs, Badge, Confirm, Problem, Loading, Empty, messages
   work.tsx        one shared picture of what runs now, kept fresh for every page
   api.ts          call(), useLoad() and the types of the backend's answers
@@ -21,7 +22,7 @@ App.tsx           frame: menu, status bar, address -> page
 
 ## Navigation
 
-Addresses live after the `#`, so a page can be linked and the back button works.
+Addresses live after the `#`, so a page can be linked and the back button works. The sidebar groups those addresses as Work, Build, Assist and Control; the group labels are hidden when the menu is narrow. Escape closes the small-screen menu.
 
 | Address | Page | File |
 |---|---|---|
@@ -41,6 +42,8 @@ Addresses live after the `#`, so a page can be linked and the back button works.
 
 The outer areas of the workspace close and resize, by pointer or arrow keys. The browser remembers their sizes. Below about 1090 px of page width they stack.
 
+Ctrl+K (or the Jump to button in the header) opens the command palette. It jumps to pages, projects and active, failed or blocked tasks only. It lists no approvals, deletes, settings changes, releases or other high-impact actions; those stay in their own screens and gates. Arrow keys move the chosen option, Enter opens it, Escape closes without choosing, and closing returns focus to the button that opened the palette.
+
 ## Design tokens
 
 All colors, fonts and shared classes are in `src/index.css`. Components use the names, never a hex value.
@@ -51,11 +54,12 @@ All colors, fonts and shared classes are in `src/index.css`. Components use the 
 | `line` | Borders |
 | `text`, `dim` | Text, and less important text |
 | `accent` | Links, the main button, work that runs |
+| `violet` | The cool second color used in background accents |
 | `teal` | Only: written by an AI model |
 | `good`, `warn`, `bad` | Done, needs a look, failed. Always together with a word |
 | `font-sans`, `font-mono` | Inter, and JetBrains Mono for identifiers, numbers and code. Both come with the app, nothing loads from the internet |
 | `font-display` | Chakra Petch, for titles only. It comes with the app too |
-| `ember` | The warm second color, for the main button and the agent core. It never means a state |
+| `ember` | The warm accent for the agent core. It never means a state |
 
 Each page has its own accent. `App.tsx` writes the page's name on `<html data-page>`, and `index.css` sets `accent` from the `--hue-...` colors there. So use `accent` for links and highlights, and they follow the page. Good, warn and bad never change.
 

@@ -32,6 +32,76 @@ LABEL = f"dagsmith.sandbox={hashlib.sha256(str(config.HOME).encode()).hexdigest(
 # -I keeps the image's settings out and also drops the folder of the program from the search path, so it is put back here.
 START = {"program": "import sys,runpy; sys.path.insert(0,'/in'); runpy.run_path('/in/main.py',run_name='__main__')",
          "tests": "import sys,unittest; sys.path.insert(0,'/in'); unittest.main(None,argv=['tests','discover','-v','-s','/in','-p','test_*.py'])"}
+TREE_SECONDS = 300  # the tests of a whole project take longer than one small program
+# Runs every unittest below /in and ends with one line: the marker it was given, then the packed result of each test.
+# The code under test lives in the same process, so it could forge that line. Whoever reads it must also look at the exit code, and say so.
+START["tree"] = r"""
+import base64, json, os, re, sys, time, unittest, zlib
+marker, out = sys.argv.pop(), os.dup(1)
+os.dup2(1, 2)
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/in")
+RANK = ["not_run", "passed", "expected_failure", "skipped", "failed", "error"]
+seen, planned = {}, []
+
+class Result(unittest.TestResult):
+    begin = time.perf_counter()
+    def startTest(self, test):
+        super().startTest(test)
+        self.begin = time.perf_counter()
+    def note(self, name, state, text=""):
+        if RANK.index(state) >= RANK.index(seen.get(name, ["not_run"])[0]):
+            seen[name] = [state, round(time.perf_counter() - self.begin, 3), text[-1500:]]
+    def addSuccess(self, test):
+        self.note(test.id(), "passed")
+    def addFailure(self, test, err):
+        self.note(test.id(), "failed", self._exc_info_to_string(err, test))
+    def addError(self, test, err):
+        self.note(test.id(), "error", self._exc_info_to_string(err, test))
+    def addSubTest(self, test, sub, err):
+        if err:
+            self.note(test.id(), "failed", self._exc_info_to_string(err, sub))
+    def addExpectedFailure(self, test, err):
+        self.note(test.id(), "expected_failure")
+    def addUnexpectedSuccess(self, test):
+        self.note(test.id(), "failed", "It was expected to fail, but it passed")
+    def addSkip(self, test, reason):
+        whole = re.fullmatch(r"setUp(?:Class|Module) \((.+)\)", test.id())
+        for name in [n for n in planned if n.startswith(whole[1] + ".")] if whole else [test.id()]:
+            self.note(name, "skipped", str(reason))
+
+def each(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from each(test)
+        else:
+            yield test
+
+starts, found = set(), unittest.TestSuite()
+for top, _, names in os.walk("/in"):
+    if any(re.fullmatch(r"test.*\.py", n) for n in names):
+        while top != "/in" and os.path.isfile(top + "/__init__.py"):
+            top = os.path.dirname(top)
+        starts.add(top)
+for top in sorted(starts):
+    found.addTest(unittest.TestLoader().discover(top, "test*.py", top))
+planned = [test.id() for test in each(found)]
+seen = {name: ["not_run", 0.0, ""] for name in planned}
+result = Result()
+result.buffer = True
+try:
+    found.run(result)
+except BaseException:
+    pass
+left, rows = 100_000, []
+for name, (state, seconds, text) in list(seen.items())[:5000]:
+    text = text[:max(left, 0)]
+    left -= len(text)
+    rows.append({"name": name, "state": state, "seconds": seconds, "detail": text})
+with os.fdopen(out, "w") as pipe:
+    pipe.write("\n" + marker + " " + base64.b64encode(zlib.compress(json.dumps(rows).encode())).decode() + "\n")
+os._exit(1 if any(s in ("not_run", "failed", "error") for s, *_ in seen.values()) else 0)
+"""
 # Docker copies the proxy settings of the user into every container, and they can hold a password. An empty value keeps them out.
 PROXIES = [word for name in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY") for each in (name, name.lower()) for word in ("--env", f"{each}=")]
 
@@ -114,14 +184,14 @@ def status() -> dict:
     return _look()[0]
 
 
-def _create(name: str, image: str, folder: str, what: str, seconds: float) -> list[str]:
+def _create(name: str, image: str, folder: str, what: str, seconds: float, *more: str) -> list[str]:
     memory = f"{LIMITS['memory_mb']}m"
     return ["create", "--pull=never", "--name", name, "--label", LABEL, "--network", "none", "--ipc", "none", "--init", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", str(LIMITS["processes"]), "--memory", memory, "--memory-swap", memory,
             "--cpus", str(LIMITS["cpus"]), "--tmpfs", "/tmp:size=64m,noexec,nosuid,nodev", "--log-driver", "none", "--no-healthcheck",
             "--ulimit", f"cpu={int(seconds) + 5}",  # ends a busy loop by itself, should Dagsmith die before it can remove the container
             "--ulimit", "core=1",  # Linux writes no crash file at exactly 1. At 0 Docker's machine writes one to the Temp folder of this computer
-            *PROXIES, "--mount", f'type=bind,"src={folder}",dst=/in,readonly', "--workdir", "/in", "--entrypoint", "python3", image, "-I", "-u", "-c", START[what]]
+            *PROXIES, "--mount", f'type=bind,"src={folder}",dst=/in,readonly', "--workdir", "/in", "--entrypoint", "python3", image, "-I", "-u", "-c", START[what], *more]
 
 
 def _sweep(exe: str) -> None:
@@ -155,7 +225,7 @@ def _judge(what: str, ran: ToolResult, state: dict, seconds: float) -> dict:
         return {"status": "out_of_memory", "exit_code": code, "detail": f"It needed more than {LIMITS['memory_mb']} MB of memory, so it was stopped"}
     if code:
         return {"status": "failed", "exit_code": code, "detail": "No test was found, or the tests failed" if what == "tests" else f"It ended with exit code {code}"}
-    if what == "program":
+    if what in ("program", "tree"):  # the reader of a tree looks at the report as well
         return {"status": "ran", "exit_code": 0, "detail": "It ended with exit code 0. That does not prove that its results are right"}
     if not (count := re.findall(r"^Ran (\d+) tests? in ", ran.output, re.M)) or count[-1] == "0":
         return {"status": "failed", "exit_code": 0, "detail": "It ended early or printed too much, so there is no test result"}
@@ -170,8 +240,17 @@ def _judge(what: str, ran: ToolResult, state: dict, seconds: float) -> dict:
 def run(files: dict[str, str], what: str, seconds: float = LIMITS["seconds"]) -> dict:
     """One run in a new container. Busy when another one is going on, Refused for files that may not run."""
     files = check(files)
-    if what not in START:
+    if what not in ("program", "tests"):
         raise Refused("Only the program or its tests can run")
+    return _run(what, seconds, files)
+
+
+def run_tree(folder: Path, marker: str, seconds: float = TREE_SECONDS) -> dict:
+    """The unittest tests of a folder that the caller has made and checked. Same box, same limits. The answer also holds the exact command."""
+    return _run("tree", seconds, {}, folder, marker)
+
+
+def _run(what: str, seconds: float, files: dict[str, str], tree: Path | None = None, *more: str) -> dict:
     if not _one.acquire(blocking=False):
         raise Busy("Another program is running in the sandbox. Wait until it ends")
     made = {"image": IMAGE[:200], "limits": LIMITS | {"seconds": seconds}, "seconds": 0.0, "status": "refused", "exit_code": None, "detail": "", "output": ""}
@@ -183,11 +262,14 @@ def run(files: dict[str, str], what: str, seconds: float = LIMITS["seconds"]) ->
             return made | {"detail": f"Nothing was run. {state['detail']}"}
         made["image"] = f"{image} ({IMAGE})"[:200]
         _sweep(exe)
-        folder = tempfile.mkdtemp(prefix="dagsmith-sandbox-")
+        folder = None if tree else tempfile.mkdtemp(prefix="dagsmith-sandbox-")
         for file, text in files.items():
             (Path(folder) / file).write_bytes(text.encode())
         name = f"dagsmith-{uuid.uuid4().hex}"
-        created = _docker(exe, _create(name, image, folder, what, seconds), 60)
+        command = _create(name, image, str(tree or folder), what, seconds, *more)
+        if tree:
+            made["command"] = ["docker", *command]
+        created = _docker(exe, command, 60)
         if not created.ok:
             return made | {"detail": f"Nothing was run. Docker could not make the container. {created.output.strip()[-300:]}".strip()}
         begin = time.monotonic()

@@ -16,7 +16,7 @@
 - Watering: a second diode keeps USB power away from the pump, also with the hand switch on. The design rules, the audit and a bench test each check it. The board sends real CSV lines, and three bench tests are new: USB and pump, wet limit, saved log.
 - Six more known circuits, two cursors, zoom, CSV and a second run in the waveform view, net highlighting in the schematic, and a browser for KiCad's 22,937 library parts.
 - Library quotes: every specialist that asks a model sees fitting passages of your own documents and may quote them. Code checks each quote word for word, drops false ones and says how many. Shown under each result and in the project report.
-- Microfactory: requirements, architecture and a digital twin of a small sorting machine, with 17 fault scenarios, its own page and kept runs. Simulated only.
+- Microfactory: requirements, architecture and a digital twin of a small sorting machine, with 18 fault scenarios, its own page and kept runs. Simulated only.
 - Microfactory electronics: real parts with sources, calculations, wiring rules, simulations beside formulas, KiCad schematic and board, risks and bench steps. Research and the Electronics Engineer can hand it over in a project, and you approve it there. Never built.
 - A failed task stops only the tasks that need its result. The others go on, and are done again when a retry works. Your approval still stops everything behind it, also through a failed task in between.
 - Fixed: the Electrical Engineer guessed a 7.5 A fuse beside a Microfactory circuit with 2 A, and it passed. In a new plan it now waits for your approval of the circuit and uses its numbers. For the Microfactory code fills them in and no model is asked. For other circuits the model sees the parts, and an answer with another fuse than the circuit has is refused. New: a calculation for switch and relay contacts.
@@ -26,7 +26,7 @@
 - 47 fixed formulas, 32 before: conveyor flow, belt grip, shafts with bending, bearings, chutes, beams, motors and starting, fuse against starting current and wire, wire heat, connectors and power budget. Each names its assumptions and limits, and a test checks the units.
 - Components: 40 real parts whose numbers code found on the makers' pages, a choice by rule with reasons and missing numbers, and your review for safety parts.
 - Vision: colour and shape from picture files by fixed rules, measured on drawn pictures. One picture from a camera, only when you press the button.
-- Microfactory firmware for the ESP32, with its own tests, a real compile, and all 17 fault scenarios against the compiled logic. A PC program for its pictures and records. Never on a board.
+- Microfactory firmware for the ESP32, with its own tests, a real compile, and all 18 fault scenarios against the compiled logic. A PC program for its pictures and records. Never on a board.
 - A list of abilities: what each agent can do, how it is checked and where it ends. The planner uses it. Work that no entry covers is blocked before it starts.
 - A failed task says what kind of trouble it is and what helps. Dagsmith tries a passing trouble again by itself, twice at most. It never repeats a missing ability.
 - Firmware for a machine without its own safety checklist cannot be loaded onto a board.

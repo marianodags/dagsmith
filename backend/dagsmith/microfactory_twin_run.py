@@ -139,7 +139,7 @@ class Firmware:
         self._note(before)
         if int(ignored) > self.ignored:
             self.ignored = int(ignored)
-            self.notes.append(("ignored", "The entry beam was blocked again while an object is in work. It is not counted"))
+            self.notes.append(("ignored", twin.NOT_COUNTED))
 
     def _note(self, before: str) -> None:
         """What happened, in the words of the twin's own log, read from the frames that the firmware really sent."""

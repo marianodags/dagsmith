@@ -45,6 +45,8 @@ def begin(db: Session, project: Project) -> None:
     """Start a new round: understand the idea, then plan it."""
     with _lock:  # two quick clicks must not start two rounds
         _open(db, project.id)
+        if project.lifecycle_type == "software":
+            raise Conflict("This is a software project. The engineering specialists plan machines, so use its Software lifecycle page")
         old = latest_round(db, project.id)
         if any(t.status in ACTIVE for t in old):
             raise Conflict("Dagsmith is already working on this project")
@@ -73,6 +75,7 @@ def cancel(db: Session, project: Project) -> None:
 
 def retry(db: Session, task: EngineeringTask) -> None:
     with _lock:
+        db.refresh(task)  # a second click may have waited here while the first one was carried out
         _open(db, task.project_id)
         rows = latest_round(db, task.project_id)
         if task.id not in {t.id for t in rows} or task.status not in OVER:
@@ -92,6 +95,7 @@ def retry(db: Session, task: EngineeringTask) -> None:
 def redo(db: Session, task: EngineeringTask, reason: str) -> None:
     """Do a finished task again, and everything that used its result. The old versions stay. A gated result needs a new decision."""
     with _lock:
+        db.refresh(task)  # a second click may have waited here while the first one was carried out
         _open(db, task.project_id)
         rows = latest_round(db, task.project_id)
         if any(t.status in ACTIVE for t in rows):
