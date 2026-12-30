@@ -1,10 +1,10 @@
-import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { Fragment, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Field } from '../../ui'
 import { Table } from '../Table'
 import { eng } from './units'
 
-/** One line of a chart. `x` belongs to the line, so two runs with different points fit in one picture. */
-export type Trace = { key: string; name: string; unit: string; x: number[]; values: (number | null)[]; off?: boolean }
+/** One line of a chart. `x` belongs to the line, so two runs with different points fit in one picture. `reduced` says which points were left out: null is none, undefined is not known. */
+export type Trace = { key: string; name: string; unit: string; x: number[]; values: (number | null)[]; off?: boolean; reduced?: string | null }
 type Window = [number, number]
 
 const W = 720, H = 190, LEFT = 74, RIGHT = 12, TOP = 10, LOW = 22
@@ -46,6 +46,59 @@ function path(t: Trace, px: (v: number) => number, py: (v: number) => number) {
   return d
 }
 
+/** What the line does between two places on the x axis. The steps may be uneven, and a missing value leaves its part out. Undefined when there is no line. */
+export function stats(x: number[], values: (number | null)[], from: number, to: number) {
+  let min = Infinity, max = -Infinity, width = 0, area = 0, square = 0
+  for (let i = 1; i < x.length; i++) {
+    const [p, q] = x[i] >= x[i - 1] ? [i - 1, i] : [i, i - 1], a = values[p], b = values[q], size = x[q] - x[p]
+    if (a === null || b === null || !Number.isFinite(size) || x[q] < from || x[p] > to) continue
+    const at = (v: number) => (size ? a + ((b - a) * (v - x[p])) / size : a)
+    const lo = Math.max(from, x[p]), hi = Math.min(to, x[q]), l = lo === x[p] ? a : at(lo), h = hi === x[q] ? b : at(hi)
+    min = Math.min(min, l, h); max = Math.max(max, l, h)
+    width += hi - lo
+    area += ((l + h) / 2) * (hi - lo)
+    square += ((l * l + l * h + h * h) / 3) * (hi - lo) // the exact area under the square of a straight line
+  }
+  return width > 0 ? { min, max, pp: max - min, mean: area / width, rms: Math.sqrt(square / width) } : undefined
+}
+
+const quoted = (s: string) => `"${s.replaceAll('"', '""')}"`
+/** The stored points of these lines between two places. Lines with other points get an x column of their own. */
+export function csv(title: string, lines: Trace[], [from, to]: Window, xName: string, xUnit: string) {
+  const groups = [...new Set(lines.map((t) => t.x))].map((x) => ({ x, mine: lines.filter((t) => t.x === x), seen: x.flatMap((v, i) => (v >= from && v <= to ? [i] : [])) }))
+  const notes = groups.map(({ mine }) => `${mine.map((t) => t.name).join(' ')}: ${mine[0].reduced === undefined ? 'it is not known here if points were left out' : mine[0].reduced ? `reduced, ${mine[0].reduced}` : 'every point of the simulation'}`)
+  const cells = (row: number) => groups.flatMap(({ x, mine, seen }): (number | string)[] => { const i = seen[row]; return i === undefined ? ['', ...mine.map(() => '')] : [x[i], ...mine.map((t) => t.values[i] ?? '')] })
+  return [...[title, 'Simulated values, not measured on a real circuit', `${xName} from ${from} to ${to} ${xUnit}`, ...notes].map((n) => `# ${n.replace(/\s+/g, ' ')}`),
+    groups.flatMap(({ mine }) => [`${xName} (${xUnit})`, ...mine.map((t) => `${t.name} (${t.unit})`)]).map(quoted).join(','),
+    ...Array.from({ length: Math.max(0, ...groups.map((g) => g.seen.length)) }, (_, row) => cells(row).join(','))].join('\r\n') + '\r\n'
+}
+
+/** Gives the person a file with this text. */
+export function save(name: string, text: string, type = 'text/plain') {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type }))
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+/** Numbers of the part in view. Decibels and degrees over frequency have no useful mean, so they get none. */
+function Stats({ traces, view, frequency, to }: { traces: Trace[]; view: Window; frequency: boolean; to: (v: number) => number }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="font-semibold">Measurements of the part in view</summary>
+      {open && <div className="mt-2 font-mono text-xs">
+        <Table caption="" head={['Signal', 'Lowest', 'Highest', 'Peak to peak', ...(frequency ? [] : ['Mean', 'RMS'])]} rows={traces.map((t) => {
+          const s = stats(t.x.map(to), t.values, to(view[0]), to(view[1]))
+          return [t.name, ...[s?.min, s?.max, s?.pp, ...(frequency ? [] : [s?.mean, s?.rms])].map((v) => eng(v, t.unit, 5))]
+        })} />
+        {traces.some((t) => t.reduced !== null) && <p className="mt-1 font-sans text-sm text-dim">{traces.some((t) => t.reduced) ? 'Points were left out of this chart' : 'Points may be missing in this chart'}. The lowest and highest values are kept, but a mean and an RMS from it can be 1% off or more. The measurements of the run use every point.</p>}
+      </div>}
+    </details>
+  )
+}
+
 const ROWS = 200
 /** Every trace that shares its points stands in one table. A long one leaves points out and says so. */
 function Values({ traces, view, xName, xUnit }: { traces: Trace[]; view: Window; xName: string; xUnit: string }) {
@@ -67,15 +120,32 @@ function Values({ traces, view, xName, xUnit }: { traces: Trace[]; view: Window;
   )
 }
 
+/** The values at one cursor, or at both with their difference. */
+function Readout({ cursors: [a, b], traces, xName, xUnit }: { cursors: (number | undefined)[]; traces: Trace[]; xName: string; xUnit: string }) {
+  const one = a ?? b
+  if (one === undefined || !traces.length) return <p className="font-sans text-dim">Point at the chart or use the arrow keys to read values. A click puts the cursor down. Shift moves ten points, and the keys A and B choose the cursor. Drag across the chart to zoom.</p>
+  if (a === undefined || b === undefined) return (
+    <ul className="flex flex-wrap gap-x-5"><li>{a === undefined ? 'B' : 'A'}: {xName} {eng(one, xUnit)}</li>{traces.map((t) => { const i = nearest(t.x, one); return <li key={t.key}>{t.name} = {eng(t.values[i], t.unit)} <span className="text-dim">at {eng(t.x[i], xUnit)}</span></li> })}</ul>
+  )
+  return <>
+    <Table caption="" head={['At the stored point next to it', 'A', 'B', 'B - A']} rows={[[xName, eng(a, xUnit, 6), eng(b, xUnit, 6), eng(b - a, xUnit, 6)], ...traces.map((t) => {
+      const [p, q] = [a, b].map((c) => t.values[nearest(t.x, c)])
+      return [t.name, eng(p, t.unit), eng(q, t.unit), eng(p === null || q === null ? null : q - p, t.unit)]
+    })]} />
+    {xUnit === 's' && a !== b && <p>1 / (B - A) = {eng(1 / Math.abs(b - a), 'Hz')}</p>}
+  </>
+}
+
 /** Lines over one x axis. Each unit has its own strip, so no axis has two meanings. `lit` marks the lines of a chosen net or part. */
 export function Waves({ title, traces, xName, xUnit, frequency = false, lit = () => false }: {
   title: string; traces: Trace[]; xName: string; xUnit: string; frequency?: boolean; lit?: (t: Trace) => boolean
 }) {
   const id = useId()
-  const [hidden, hide] = useState(() => traces.filter((t) => t.off).map((t) => t.key))
+  const [chosen, choose] = useState<Record<string, boolean>>({}) // what the person switched. The rest follows `off`, also for lines that come later
   const [log, setLog] = useState(frequency)
   const [zoom, setZoom] = useState<Window>()
-  const [cursor, setCursor] = useState<number>()
+  const [cursors, setCursors] = useState<(number | undefined)[]>([]), [active, setActive] = useState(0)
+  const placed = useRef([false, false]) // a cursor follows the mouse until a click or a key puts it down
   const [drag, setDrag] = useState<Window>()
   const box = useRef<SVGSVGElement>(null)
 
@@ -83,7 +153,8 @@ export function Waves({ title, traces, xName, xUnit, frequency = false, lit = ()
   const full: Window = [all.reduce((a, b) => Math.min(a, b), Infinity), all.reduce((a, b) => Math.max(a, b), -Infinity)]
   if (!(full[1] > full[0])) return <p className="text-dim">There are not enough points to draw a line.</p>
   const view: Window = zoom && zoom[0] >= full[0] && zoom[1] <= full[1] ? zoom : full
-  const shown = traces.filter((t) => !hidden.includes(t.key) || lit(t)), units = [...new Set(shown.map((t) => t.unit))]
+  const visible = (t: Trace) => chosen[t.key] ?? !t.off
+  const shown = traces.filter((t) => visible(t) || lit(t)), units = [...new Set(shown.map((t) => t.unit))]
   const look = (t: Trace) => { const i = traces.indexOf(t); return { className: INK[i % 3], strokeDasharray: DASH[i % 4] } }
   const anyLit = shown.some(lit)
 
@@ -101,20 +172,24 @@ export function Waves({ title, traces, xName, xUnit, frequency = false, lit = ()
     if (size >= (b - a) * 0.999) setZoom(undefined)
     else if (size > (b - a) * 1e-5) setZoom([Math.max(full[0], back(start)), Math.min(full[1], back(start + size))])
   }
+  const cursor = cursors[active], name = 'AB'[active]
+  const usable = (shown[0]?.x ?? []).filter((v) => !log || v > 0).sort((a, b) => a - b)
+  const put = (v: number) => setCursors((all) => [0, 1].map((i) => (i === active ? v : all[i])))
+  const point = (e: PointerEvent) => put(usable[nearest(usable, at(e))])
   const scale = (by: number) => {
     const mid = to(cursor ?? back((to(view[0]) + to(view[1])) / 2)), size = (to(view[1]) - to(view[0])) * by
     range(mid - size / 2, mid + size / 2)
   }
   const key = (e: KeyboardEvent) => {
-    const x = shown[0]?.x
-    if (!x) return
-    const usable = x.filter((v) => !log || v > 0).sort((a, b) => a - b), far = e.shiftKey ? 10 : 1
-    const now = cursor === undefined ? undefined : nearest(usable, cursor)
-    const next = { ArrowRight: (now ?? -1) + far, ArrowLeft: (now ?? usable.length) - far, Home: 0, End: usable.length - 1 }[e.key]
+    const letter = e.ctrlKey || e.metaKey || e.altKey ? -1 : ['a', 'b'].indexOf(e.key.toLowerCase())
+    if (letter >= 0) return setActive(letter)
+    const far = e.shiftKey ? 10 : 1, now = cursor === undefined ? undefined : nearest(usable, cursor)
+    const next = { ArrowRight: now === undefined ? nearest(usable, view[0]) : now + far, ArrowLeft: now === undefined ? nearest(usable, view[1]) : now - far, Home: 0, End: usable.length - 1 }[e.key]
     if (next === undefined) return
     e.preventDefault()
     const v = usable[Math.min(usable.length - 1, Math.max(0, next))]
-    setCursor(v)
+    placed.current[active] = true
+    put(v)
     if (v < view[0] || v > view[1]) { const half = (to(view[1]) - to(view[0])) / 2; range(to(v) - half, to(v) + half) }
   }
 
@@ -125,11 +200,14 @@ export function Waves({ title, traces, xName, xUnit, frequency = false, lit = ()
         <button type="button" className="btn" disabled={!shown.length} onClick={() => scale(0.5)}>Zoom in</button>
         <button type="button" className="btn" disabled={!zoom} onClick={() => scale(2)}>Zoom out</button>
         <button type="button" className="btn-quiet" disabled={!zoom} onClick={() => setZoom(undefined)}>Reset zoom</button>
+        <span role="group" aria-label="Cursor to move" className="flex gap-1">{['A', 'B'].map((n, i) => <button key={n} type="button" className={`btn ${i === active ? 'border-accent text-accent' : ''}`} aria-pressed={i === active} onClick={() => setActive(i)}>Cursor {n}</button>)}</span>
+        <button type="button" className="btn-quiet" disabled={!cursors.length} onClick={() => { setCursors([]); setActive(0); placed.current = [false, false] }}>Remove cursors</button>
+        <button type="button" className="btn-quiet" disabled={!shown.length} onClick={() => save(`${title.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'waveforms'}.csv`, csv(title, shown, view, xName, xUnit), 'text/csv')}>Save as CSV</button>
       </div>
       <ul aria-label="Traces" className="flex flex-wrap gap-x-4 gap-y-1">
         {traces.map((t) => (
           <li key={t.key}><label className="inline-flex cursor-pointer items-center gap-2">
-            <input type="checkbox" checked={!hidden.includes(t.key)} onChange={(e) => hide(e.target.checked ? hidden.filter((k) => k !== t.key) : [...hidden, t.key])} />
+            <input type="checkbox" checked={visible(t)} onChange={(e) => choose({ ...chosen, [t.key]: e.target.checked })} />
             <svg aria-hidden viewBox="0 0 32 6" className="h-1.5 w-8 shrink-0"><line x1={0} x2={32} y1={3} y2={3} strokeWidth={2} {...look(t)} /></svg>
             <span className={`font-mono text-xs ${lit(t) ? 'font-semibold text-accent' : ''}`}>{t.name}</span>
           </label></li>
@@ -137,14 +215,15 @@ export function Waves({ title, traces, xName, xUnit, frequency = false, lit = ()
       </ul>
       {!shown.length ? <p className="text-dim">Every trace is hidden.</p> : (
         <div className="overflow-x-auto">
-          <svg ref={box} viewBox={`0 0 ${W} ${height}`} tabIndex={0} role="slider" aria-label={`Cursor on ${title}`} aria-valuemin={full[0]} aria-valuemax={full[1]} aria-valuenow={cursor ?? view[0]}
-            aria-valuetext={cursor === undefined ? 'No cursor. Use the arrow keys.' : `${xName} ${eng(cursor, xUnit)}`} aria-describedby={`${id}-read`}
+          <svg ref={box} viewBox={`0 0 ${W} ${height}`} tabIndex={0} role="slider" aria-label={`Cursor ${name} on ${title}`} aria-valuemin={full[0]} aria-valuemax={full[1]} aria-valuenow={cursor ?? view[0]}
+            aria-valuetext={cursor === undefined ? `No cursor ${name} yet. Use the arrow keys.` : `${name}, ${xName} ${eng(cursor, xUnit)}`} aria-describedby={`${id}-read`}
             className="w-full min-w-[30rem] cursor-crosshair touch-pan-y rounded-md border border-line bg-ink font-mono text-[11px] select-none" onKeyDown={key}
-            onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture?.(e.pointerId); setCursor(at(e)); setDrag([at(e), at(e)]) }}
-            onPointerMove={(e) => { setCursor(at(e)); if (drag) setDrag([drag[0], at(e)]) }}
+            onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture?.(e.pointerId); setDrag([at(e), at(e)]) }}
+            onPointerMove={(e) => { if (drag) setDrag([drag[0], at(e)]); else if (!placed.current[active]) point(e) }}
             onPointerCancel={() => setDrag(undefined)}
-            onPointerUp={() => {
+            onPointerUp={(e) => {
               if (drag && Math.abs(px(drag[0]) - px(drag[1])) > 8) range(to(Math.min(...drag)), to(Math.max(...drag)))
+              else if (drag) { placed.current[active] = true; point(e) }
               setDrag(undefined)
             }}>
             <defs><clipPath id={`${id}-clip`}><rect x={LEFT} y={0} width={W - LEFT - RIGHT} height={height} /></clipPath></defs>
@@ -167,15 +246,14 @@ export function Waves({ title, traces, xName, xUnit, frequency = false, lit = ()
               )
             })}
             {drag && <rect x={Math.min(px(drag[0]), px(drag[1]))} width={Math.abs(px(drag[0]) - px(drag[1]))} y={TOP} height={height - TOP - LOW} className="fill-accent/15" />}
-            {cursor !== undefined && cursor >= view[0] && cursor <= view[1] && <line x1={px(cursor)} x2={px(cursor)} y1={TOP} y2={height - LOW} className="stroke-accent" strokeWidth={1} />}
+            {cursors.map((c, i) => c !== undefined && c >= view[0] && c <= view[1] && <Fragment key={i}><line data-cursor={'AB'[i]} x1={px(c)} x2={px(c)} y1={TOP} y2={height - LOW} className="stroke-accent" strokeWidth={i === active ? 1.5 : 1} strokeDasharray={i ? '6 4' : ''} /><text x={px(c) + (px(c) > W - 30 ? -4 : 4)} textAnchor={px(c) > W - 30 ? 'end' : 'start'} y={TOP + 10 + i * 12} className="fill-accent">{'AB'[i]}</text></Fragment>)}
           </svg>
         </div>
       )}
       <div id={`${id}-read`} role="status" className="font-mono text-xs">
-        {cursor === undefined || !shown.length ? <p className="font-sans text-dim">Point at the chart or use the arrow keys to read values. Shift moves ten points. Drag across it to zoom.</p> : (
-          <ul className="flex flex-wrap gap-x-5"><li>{xName} {eng(cursor, xUnit)}</li>{shown.map((t) => { const i = nearest(t.x, cursor); return <li key={t.key}>{t.name} = {eng(t.values[i], t.unit)} <span className="text-dim">at {eng(t.x[i], xUnit)}</span></li> })}</ul>
-        )}
+        <Readout cursors={cursors} traces={shown} xName={xName} xUnit={xUnit} />
       </div>
+      <Stats traces={shown} view={view} frequency={frequency} to={to} />
       <Values traces={shown} view={view} xName={xName} xUnit={xUnit} />
     </figure>
   )

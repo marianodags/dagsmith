@@ -39,7 +39,7 @@ function Scope({ label, all, hint, projects }: { label: string; all: string; hin
   )
 }
 
-function Quote({ title, page, quote }: { title: string; page: number | null; quote: string }) {
+export function Quote({ title, page, quote }: { title: string; page: number | null; quote: string }) {
   return (
     <figure>
       <p className="label">Exact words from the document</p>
@@ -61,7 +61,7 @@ function Upload({ projects, changed }: { projects?: Project[]; changed: () => Pr
   })
   return (
     <form onSubmit={add} className="space-y-3">
-      <Field label="File" hint={`PDF, TXT or Markdown, up to ${MAX_MB} MB. It stays on this computer.`}>
+      <Field label="File" hint={`PDF, TXT or Markdown, up to ${MAX_MB} MB. The file stays on this computer. Passages that fit a task are sent to the AI models you chose in Settings.`}>
         <input key={files} name="file" type="file" required accept=".pdf,.txt,.md,.markdown" /></Field>
       <Scope label="For" all="All projects" projects={projects} />
       <Problem>{error}</Problem>
@@ -170,7 +170,7 @@ function Library({ docs, projects, changed }: { docs: Doc[]; projects?: Project[
         </table>
       </div>}
       {asked && <Confirm title="Delete this document?" yes="Delete document" danger onYes={() => remove(asked)} onNo={() => setAsked(undefined)}>
-        {asked.title} leaves the library and can no longer be searched or quoted. This cannot be undone.</Confirm>}
+        {asked.title} leaves the library and can no longer be searched or quoted. Results that already quote it keep their quote. This cannot be undone.</Confirm>}
     </div>
   )
 }

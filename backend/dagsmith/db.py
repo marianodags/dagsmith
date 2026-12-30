@@ -80,6 +80,37 @@ class AIProvider(Base):
     name: Mapped[str] = mapped_column(String(80), unique=True)
     kind: Mapped[str] = mapped_column(String(24))
     base_url: Mapped[str] = mapped_column(String(300))
+    # May Dagsmith pick another model of this provider when the chosen one fails? NULL: only if the provider runs on this computer.
+    auto_pick: Mapped[bool | None]
+
+
+class AIModel(Base):
+    """One model of one provider: what the provider says about it, and how it did when it was really asked."""
+    __tablename__ = "ai_models"
+    provider_id: Mapped[str] = mapped_column(ForeignKey("ai_providers.id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String(160), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    context: Mapped[int | None]  # tokens. NULL: the provider does not say
+    abilities: Mapped[dict] = mapped_column(JSON, default=dict)  # only what the provider states, such as {"tools": true, "input": ["text"]}
+    listed: Mapped[bool] = mapped_column(default=True)  # False: gone from the provider's newest list, or marked unavailable in it
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_fail: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fail_kind: Mapped[str] = mapped_column(String(20), default="")  # of the newest failure. Empty after a good answer
+    error: Mapped[str] = mapped_column(Text, default="")
+    fails: Mapped[int] = mapped_column(default=0)  # in a row
+    rest_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ComponentReview(Base):
+    """Your word on one component record, exactly as it was. A changed record needs a new review. Rows are only ever added."""
+    __tablename__ = "component_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    component_id: Mapped[str] = mapped_column(String(80), index=True)
+    record_sha256: Mapped[str] = mapped_column(String(64))
+    approved: Mapped[bool]
+    reason: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class ModelConfiguration(Base):
@@ -129,6 +160,7 @@ class EngineeringTask(Base):
     status: Mapped[str] = mapped_column(String(16), default=TaskStatus.PENDING, index=True)
     attempts: Mapped[int] = mapped_column(default=0)
     note: Mapped[str] = mapped_column(Text, default="")
+    failure: Mapped[dict | None] = mapped_column(JSON)  # why it failed, sorted by recovery.py
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -227,6 +259,57 @@ class ElectronicsRun(Base):
     assumptions: Mapped[list] = mapped_column(JSON)
     log: Mapped[str] = mapped_column(Text)
     seconds: Mapped[float]
+
+
+class CodeProgram(Base):
+    """Program text from a model or from you. It is data: only the sandbox may run it. A change is a new row with a parent."""
+    __tablename__ = "code_programs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("code_programs.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    request: Mapped[str] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    files: Mapped[dict] = mapped_column(JSON)  # name -> text
+    sha256: Mapped[str] = mapped_column(String(64))
+    notes: Mapped[list] = mapped_column(JSON)
+
+
+class SandboxRun(Base):
+    """One run in a locked container, also when it was refused. Rows are only ever added."""
+    __tablename__ = "sandbox_runs"
+    __table_args__ = (CheckConstraint("status IN ('ran', 'failed', 'timed_out', 'out_of_memory', 'refused')", name="ck_sandbox_runs_status"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    program_id: Mapped[str] = mapped_column(ForeignKey("code_programs.id"), index=True)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"), index=True)
+    author: Mapped[str] = mapped_column(String(200))  # who wrote the code
+    what: Mapped[str] = mapped_column(String(16))  # program or tests
+    files: Mapped[dict] = mapped_column(JSON)  # name -> SHA-256
+    image: Mapped[str] = mapped_column(String(200))
+    limits: Mapped[dict] = mapped_column(JSON)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    seconds: Mapped[float]
+    status: Mapped[str] = mapped_column(String(16))
+    exit_code: Mapped[int | None]
+    detail: Mapped[str] = mapped_column(Text)
+    output: Mapped[str] = mapped_column(Text)
+
+
+class MicrofactoryRun(Base):
+    """One run of the Microfactory's digital twin, or one round of all its fault scenarios. Rows are only ever added."""
+    # shortcut: every run is kept with its trace, add a clean-up when the database gets large (90 seconds take up to about 500 kB)
+    __tablename__ = "microfactory_runs"
+    __table_args__ = (CheckConstraint("kind IN ('run', 'check')", name="ck_microfactory_runs_kind"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    name: Mapped[str] = mapped_column(String(120))
+    scenario: Mapped[str | None] = mapped_column(String(10))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    took: Mapped[float]
+    summary: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)
 
 
 class Setting(Base):

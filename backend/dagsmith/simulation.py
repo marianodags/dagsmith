@@ -29,14 +29,14 @@ SCENARIOS = {"normal": "Normal watering for a week", "pump_blocked": "The pump i
 def simulate(ctx: Context, headers: dict[str, str]) -> dict:
     """Compile the fixed harness with these headers and run it."""
     if not TOOLS_PY.exists():
-        raise AgentError("The C++ compiler for simulations is not installed. The README shows how to add the tool environment")
+        raise AgentError("The C++ compiler for simulations is not installed. The README shows how to add the tool environment", "missing_tool")
     with tempfile.TemporaryDirectory(prefix="dagsmith-sim-") as temp:
         for name, text in headers.items():
             (Path(temp) / name).write_text(text, "utf-8", newline="\n")
         exe = Path(temp) / "soil_sim.exe"
         built = ctx.tool("Compile simulation", TOOLS_PY, ["-m", "ziglang", "c++", "-std=c++17", "-O2", "-I", temp, str(HARNESS), "-o", str(exe)], SafetyClass.BUILD_OPERATION, 600)
         if not built.ok:
-            raise AgentError(f"The simulation did not compile: {built.output[-500:]}")
+            raise AgentError(f"The simulation did not compile: {built.output[-500:]}", "compile_failed")
         return parse(ctx.tool("Run simulation", exe, [], SafetyClass.SIMULATION, 120))
 
 
@@ -63,7 +63,7 @@ def parse(ran) -> dict:
         raise AgentError(f"The simulation gave an answer that could not be read: {line[:200]}") from e
     failed = [f"{s['title']}: {p['name']}" for s in found.values() for p in s["properties"] if not p["passed"]]
     if failed:
-        raise AgentError("The firmware logic broke its own rules in the simulation. " + "; ".join(failed))
+        raise AgentError("The firmware logic broke its own rules in the simulation. " + "; ".join(failed), "test_failed")
     complete = list(found) == list(SCENARIOS) and all(len(s["properties"]) >= 8 and s["series"] and "end" in s for s in found.values()) and assumptions
     if not ran.ok or not complete or not ran.output.rstrip().endswith("RESULT OK"):
         raise AgentError("The simulation took too long" if ran.timed_out else f"The simulation did not finish: {ran.output[-300:] or 'no result'}")
@@ -95,7 +95,7 @@ MEASURES = {"vds_peak": "MAX v(low)", "vds_on": "FIND v(low) AT=5.9m", "pin_max"
 
 def _number(x) -> float:
     if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x <= 0:
-        raise AgentError(f"The circuit has a value that is not a positive number: {x!r}")
+        raise AgentError(f"The circuit has a value that is not a positive number: {x!r}", "invalid_input")
     return float(x)
 
 
@@ -105,12 +105,12 @@ def spice(circuit: dict, research: dict) -> tuple[str, list[dict]]:
     value = lambda part, key: _number(next(p for p in research["parts"] if p["id"] == part)["facts"][key]["value"])
     motor, q = (next((c for c in parts if c["kind"] == k), None) for k in ("motor", "mosfet"))
     if not motor or not q:
-        raise AgentError("This circuit has no pump switch to simulate")
+        raise AgentError("This circuit has no pump switch to simulate", "invalid_input")
     gate, low = q["pins"]["G"], q["pins"]["D"]
     drive = next((n for c in parts if c["kind"] == "controller" for p, n in c["pins"].items() if p.startswith("GPIO")
                   and (n == gate or any(r["kind"] == "resistor" and set(r["pins"].values()) == {n, gate} for r in parts))), None)
     if not drive:
-        raise AgentError("No controller pin drives the pump switch")
+        raise AgentError("No controller pin drives the pump switch", "invalid_input")
     node = {"GND": "0", low: "low"}
     at = lambda net: node.setdefault(net, f"n{len(node)}")
     used = {"GND", drive, *(n for c in parts if c["kind"] in ("supply", "motor", "mosfet", "diode", "fuse", "switch") for n in c["pins"].values())}
@@ -130,7 +130,7 @@ def spice(circuit: dict, research: dict) -> tuple[str, list[dict]]:
         elif kind == "capacitor":
             size = re.search(r"\b(\d{1,5}) uF\b", c["name"])
             if not size:
-                raise AgentError(f"{ref} has no readable size")
+                raise AgentError(f"{ref} has no readable size", "invalid_input")
             lines += [f"C{ref} {at(p['+'])} e{ref} {size[1]}u", f"R{ref} e{ref} {at(p['-'])} {WIRE['capacitor_ohm']:g}"]
         elif kind == "motor":
             lines += [f"R{ref} {at(p['+'])} w{ref} {ohm:g}", f"L{ref} w{ref} {at(p['-'])} {MOTOR_H:g}"]
@@ -194,7 +194,7 @@ def pump_switch(ctx: Context) -> tuple[dict, dict[str, str]]:
         ("The gate takes little enough current from the controller pin", pin <= PIN_LIMIT_MA, f"{pin:.1f} mA at most, our limit is {PIN_LIMIT_MA} mA"),
         ("The transistor turns on fully", abs(v["vds_on"]) < 0.3, f"{v['vds_on']:.3f} V left across it, our limit is 0.3 V"))]
     if failed := [f"{c['name']}: {c['detail']}" for c in checks if c["result"] == "fail"]:
-        raise AgentError("The circuit simulation found a problem. " + "; ".join(failed))
+        raise AgentError("The circuit simulation found a problem. " + "; ".join(failed), "test_failed")
     name = f"ngspice {tool.version}".strip() + (f" ({tool.note})" if tool.note else "")
     return report | {"status": "ran", "tool": name, "values": v, "checks": checks,
                      "summary": f"{name} simulated the pump switch with generic part models. This supports the idea of the circuit. It does not prove your exact parts, which nobody measured."}, files
@@ -202,15 +202,18 @@ def pump_switch(ctx: Context) -> tuple[dict, dict[str, str]]:
 
 def run(ctx: Context) -> Result:
     firmware = ctx.artifacts["FirmwarePackage"]
+    if firmware.get("family") == "microfactory":
+        from . import microfactory_firmware
+        return microfactory_firmware.simulate(ctx)
     if changed := _on_disk(ctx.folder, firmware["files"]):
-        raise AgentError(f"These files changed after the build, so they were not simulated: {', '.join(changed)}")
+        raise AgentError(f"These files changed after the build, so they were not simulated: {', '.join(changed)}", "files_changed")
     # Only Dagsmith's own logic runs on this PC. The bytes that are compiled are the bytes that are checked here.
     headers = {name: (ctx.folder / "firmware/include" / name).read_bytes() for name in HEADERS}
     hashes = {f"firmware/include/{name}": sha256(data) for name, data in headers.items()}
     if any(firmware["files"].get(name) != digest for name, digest in hashes.items()):
-        raise AgentError("The firmware files are not the ones that were built, so they were not simulated")
+        raise AgentError("The firmware files are not the ones that were built, so they were not simulated", "files_changed")
     if hashes["firmware/include/control.h"] != sha256((BASE / "include/control.h").read_text("utf-8").encode()):
-        raise AgentError("control.h is not Dagsmith's own version, so it will not run on this computer")
+        raise AgentError("control.h is not Dagsmith's own version, so it will not run on this computer", "files_changed")
     logic = simulate(ctx, {name: data.decode("utf-8") for name, data in headers.items()})
     circuit, files = pump_switch(ctx)
     kicad, drawings = eda.export(ctx)

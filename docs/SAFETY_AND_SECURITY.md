@@ -19,7 +19,11 @@
 | A caller without the token fills the memory | The token is checked before the request is read, and a request may be 1 MB |
 | Dagsmith is started twice | The second start stops with a message, so it cannot disturb the first |
 | Unapproved physical action | See below. `POWER_CONTROL` and `HIGH_RISK_OPERATION` are always refused |
-| A document gives orders | Library text goes to a model as marked data, and an answer counts only with an exact quote. No model answer can start, approve or delete anything |
+| Text goes to a company you did not choose | Dagsmith picks another model by itself only at a provider on this computer, or where you switched it on. A gateway on this computer can still pass text on, and Settings says so |
+| A camera watches you | Dagsmith opens a camera only for a press of the button, for one picture, with a line in the log. No agent can do it, and a test checks that no other code calls it |
+| A document gives orders | Library text goes to a model as marked data, and an answer counts only with an exact quote. Quotes are kept apart from results, so the auditor cannot take one as proof of a design. Fixed limits hold whatever a document says. No model answer can start, approve or delete anything |
+| Library text leaves this computer | Passages that fit a task go to the AI model you chose. With a cloud model or gateway they leave this computer. The Knowledge page says so where you add a file |
+| The Microfactory's twin reaches a real machine | It is arithmetic in one file, with no way to a port, program or network. A test looks for one. The host's frames have no word that moves a motor |
 | A sentence approves something | The assistant has no such ability. It answers that a click is needed. A new plan that would drop your waiting decision needs a click too |
 
 Redaction catches common key shapes only. It is a second line of defence, not the first.
@@ -36,9 +40,22 @@ Loading firmware and listening to a board are the only two. Opening a port can r
 
 A job that already runs cannot be stopped by software. Use the hand switch or pull the plug.
 
-## Still to build
+## The sandbox for written code
 
-- A real sandbox for running generated code. The current runner does not limit files or network.
+Code from a model, or code that you paste, runs only in a Docker container on this computer. There is no second way: without Docker or without the image, nothing runs.
+
+- A model never starts a run. You read the files and press the button, and the request carries the hash of the files you saw.
+- The container has no network, a read-only disk, no rights, a user without a name, 512 MB of memory, one processor, 64 processes and 60 seconds. It sees one folder that holds only the files of that program, and it cannot write there.
+- The container is removed after every run, also after a timeout, and Dagsmith checks that it is gone. What an earlier Dagsmith left behind is removed before the next run.
+- Each run is kept with its author, file hashes, image, limits, time, exit code and output.
+- Tested with real attacks: network, this computer, other files, keys, a memory bomb, a process bomb, an endless loop and endless output.
+
+Known weak places:
+
+- A container shares the Linux kernel of Docker's virtual machine. A flaw there, or in Docker, could open it.
+- Code that wants to can crash on purpose and leave a crash file of its own memory in `Temp\wsl-crashes`. It reads nothing and runs nothing on this computer, and Windows keeps only a few of them. `maxCrashDumpCount=-1` under `[wsl2]` in your `.wslconfig` turns these files off.
+- Code can read the path of its folder on this computer, which holds your Windows user name. It cannot send it anywhere, but it can print it.
+- The number of passed tests comes from the program's own output, so a dishonest program can fake it. Passing tests that the same model wrote prove little.
 
 ## Classes of isolation
 
@@ -46,7 +63,7 @@ A job that already runs cannot be stopped by software. Use the hand switch or pu
 |---|---|---|
 | A | Reading and calculating inside Dagsmith | In use |
 | B | Trusted programs with fixed arguments, on this computer, with limits | In use: compilers, KiCad, ngspice, CalculiX, Git |
-| C | Generated or unknown code | **Not run at all.** It would need a container without network and without your folders. Docker alone is not complete isolation |
+| C | Generated or unknown code | Only in the locked container described above, after you pressed the button. A container is not complete isolation |
 | D | Programs that change this computer, such as installing | Never by itself. You do it |
 | E | A real board | Only through the approval described above |
 

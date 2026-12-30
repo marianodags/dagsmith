@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from . import db as database
-from . import projects
+from . import projects, recovery, registry
 from .agents import AGENTS, EngineeringPlan, InventionBrief, PlannedTask, safety_topics
 from .base import AgentError, Context, Result
 from .db import Artifact, BenchResult, Decision, EngineeringTask, Project, ProjectStatus, TaskDependency, TaskStatus, now
@@ -77,9 +77,11 @@ def retry(db: Session, task: EngineeringTask) -> None:
         rows = latest_round(db, task.project_id)
         if task.id not in {t.id for t in rows} or task.status not in OVER:
             raise Conflict("Only a failed, stopped or blocked task from the latest plan can be tried again")
-        if task.status == TaskStatus.BLOCKED and (why := _blocker(_needs(db, rows)[task.id], {t.id: t for t in rows}, _approved(db, rows))):
+        if task.status == TaskStatus.BLOCKED and (why := _blocker(task, _needs(db, rows), {t.id: t for t in rows}, _approved(db, rows))):
             raise Conflict(f"This task cannot start yet. {why}")
-        task.status, task.note = TaskStatus.PENDING, ""
+        if (task.failure or {}).get("kind") == "missing_ability" and registry.gap(task.agent, _current_artifacts(db, task)):
+            raise Conflict(f"Trying again changes nothing. Dagsmith lacks this: {task.failure['build']['ability']}")
+        task.status, task.note, task.failure = TaskStatus.PENDING, "", None
         _revive(db, rows, task)
         db.get(Project, task.project_id).status = ProjectStatus.IMPLEMENTING if AGENTS[task.agent].phase > 2 else ProjectStatus.PLANNING
         audit(db, "task.retry", SafetyClass.RESEARCH, "ok", task.title, task.project_id)
@@ -98,23 +100,29 @@ def redo(db: Session, task: EngineeringTask, reason: str) -> None:
             raise Conflict("Only a finished task from the latest plan can be done again")
         if AGENTS[task.agent].phase <= 2:
             raise Conflict("Start a new plan instead")  # its tasks were made from this one
-        needs, again = _needs(db, rows), [task]
-        for t in rows:  # rows are in working order
-            if needs[t.id] & {a.id for a in again}:
-                again.append(t)
-        decided = _approved(db, rows)
-        for t in again:
-            if t.status == TaskStatus.SUCCEEDED and AGENTS[t.agent].gate and decided.get(t.id) is None:
-                # Closed, so a version that is being replaced can neither be approved nor wait for you forever.
-                old = db.scalar(select(Artifact).where(Artifact.task_id == t.id).order_by(Artifact.version.desc()).limit(1))
-                db.add(Decision(artifact_id=old.id, approved=False, reason=f"Not decided. Replaced, because {task.title} is done again: {reason}"))
-        for t in again:
-            t.status, t.note = TaskStatus.PENDING, ""
+        again = _repeat(db, rows, [task], f"{task.title} is done again: {reason}")
         task.description = task.description.split(AGAIN)[0] + AGAIN + reason
-        db.get(Project, task.project_id).status = ProjectStatus.IMPLEMENTING
         audit(db, "task.redo", SafetyClass.RESEARCH, "ok", f"{task.title}, {len(again)} tasks in all: {reason}", task.project_id)
         db.commit()
     _start(task.project_id)
+
+
+def _repeat(db: Session, rows: list[EngineeringTask], first: list[EngineeringTask], why: str) -> list[EngineeringTask]:
+    """Queue these tasks again, and everything that used their results."""
+    needs, again = _needs(db, rows), list(first)
+    for t in rows:  # rows are in working order
+        if t not in again and needs[t.id] & {a.id for a in again}:
+            again.append(t)
+    decided = _approved(db, rows)
+    for t in again:
+        if t.status == TaskStatus.SUCCEEDED and AGENTS[t.agent].gate and decided.get(t.id) is None:
+            # Closed, so a version that is being replaced can neither be approved nor wait for you forever.
+            old = db.scalar(select(Artifact).where(Artifact.task_id == t.id).order_by(Artifact.version.desc()).limit(1))
+            db.add(Decision(artifact_id=old.id, approved=False, reason=f"Not decided. Replaced, because {why}"))
+    for t in again:
+        t.status, t.note, t.failure = TaskStatus.PENDING, "", None
+    db.get(Project, rows[0].project_id).status = ProjectStatus.IMPLEMENTING
+    return again
 
 
 def _revive(db: Session, rows: list[EngineeringTask], first: EngineeringTask) -> None:
@@ -123,7 +131,7 @@ def _revive(db: Session, rows: list[EngineeringTask], first: EngineeringTask) ->
     for t in rows:  # rows are in working order
         if t.status in (TaskStatus.BLOCKED, TaskStatus.CANCELLED) and AGENTS[t.agent].run and needs[t.id] & again:
             again.add(t.id)
-            t.status, t.note = TaskStatus.PENDING, ""
+            t.status, t.note, t.failure = TaskStatus.PENDING, "", None
 
 
 def decide(db: Session, artifact: Artifact, approve: bool, reason: str) -> None:
@@ -144,9 +152,9 @@ def decide(db: Session, artifact: Artifact, approve: bool, reason: str) -> None:
             _revive(db, rows, task)
             _settle(db, project.id)  # maybe nothing waited for it
         else:
-            needs = _needs(db, rows)
+            above = _above(_needs(db, rows))
             for t in rows:
-                if t.status == TaskStatus.BLOCKED and task.id in needs[t.id]:
+                if t.status == TaskStatus.BLOCKED and task.id in above[t.id]:
                     t.note = f"You rejected: {task.title}"
         audit(db, "approval.approve" if approve else "approval.reject", SafetyClass.FILE_MODIFICATION, "ok",
               f"{artifact.type} version {artifact.version}. {reason}", artifact.project_id)
@@ -196,8 +204,10 @@ def _interrupt(db: Session, project_id: str, what: str) -> None:
     running, waiting = ([t for t in rows if t.status == s] for s in (TaskStatus.RUNNING, TaskStatus.PENDING))
     for t in running:
         t.status, t.note, t.finished_at = TaskStatus.FAILED, f"{what} while this was running", now()
+        t.failure = recovery.record("interrupted")
     for t in waiting:  # in working order, so an earlier one is settled first
-        why = _blocker(needs[t.id], by_id, decided)
+        why = _blocker(t, needs, by_id, decided)
+        t.failure = _stuck(t, why, needs, by_id) if why else None
         t.status, t.note, t.finished_at = (TaskStatus.BLOCKED, why, now()) if why else (TaskStatus.CANCELLED, f"{what} before this started", now())
     if running or waiting:
         _settle(db, project_id)
@@ -218,14 +228,31 @@ def _needs(db: Session, rows: list[EngineeringTask]) -> dict[str, set[str]]:
     return needs
 
 
-def _blocker(needs: set[str], by_id: dict[str, EngineeringTask], decided: dict[str, bool | None]) -> str:
-    """Why a task with these needs cannot start, unless a person does something. Empty: it can, now or when the running work is done."""
-    rows = [by_id[n] for n in needs]
-    if gate := next((t for t in rows if t.status == TaskStatus.SUCCEEDED and AGENTS[t.agent].gate and not decided.get(t.id)), None):
+def _above(needs: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Everything each task builds on, directly or through other tasks."""
+    above: dict[str, set[str]] = {}
+    for t, direct in needs.items():  # in working order
+        above[t] = direct.union(*(above[n] for n in direct))
+    return above
+
+
+def _blocker(task: EngineeringTask, needs: dict[str, set[str]], by_id: dict[str, EngineeringTask], decided: dict[str, bool | None]) -> str:
+    """Why this task cannot start, unless a person does something. Empty: it can, now or when the running work is done."""
+    # The whole way up: a missing optional result must not be a way around a gate further back.
+    gates = [t for n in _above(needs)[task.id] if AGENTS[(t := by_id[n]).agent].gate and not decided.get(n)]
+    if gate := next((t for t in gates if t.status == TaskStatus.SUCCEEDED), None):
         return f"{'You rejected' if decided.get(gate.id) is False else 'Waiting for your approval'}: {gate.title}"
-    # Nothing is built from a calculation, so a missing one holds nobody up. The audit names it.
-    bad = next((t for t in rows if t.status in OVER and not AGENTS[t.agent].output.endswith("Calculation")), None)
+    # A gate that is over but made something: you never said yes to it, and its replacement did not come.
+    bad = next((t for t in gates if t.status in OVER and t.id in decided), None) or next(
+        (t for n in needs[task.id] if (t := by_id[n]).status in OVER and AGENTS[t.agent].output not in AGENTS[task.agent].uses), None)
     return f"Waiting for: {bad.title}" if bad else ""
+
+
+def _stuck(task: EngineeringTask, why: str, needs: dict[str, set[str]], by_id: dict[str, EngineeringTask]) -> dict:
+    """The record of a task that never started, with the tasks to look at first."""
+    above = [by_id[n] for n in _above(needs)[task.id]]
+    first = [t.key for t in above if t.status in (TaskStatus.FAILED, TaskStatus.CANCELLED) or (t.failure or {}).get("kind") == "missing_ability"]
+    return recovery.record("dependency_failed" if why.startswith("Waiting for: ") else "approval_required", upstream=sorted(first))
 
 
 def _start(project_id: str) -> None:
@@ -237,27 +264,29 @@ def _start(project_id: str) -> None:
     threading.Thread(target=_work, args=(project_id,), daemon=True, name=f"dagsmith-{project_id[:6]}").start()
 
 
-def _claim(project_id: str) -> list[tuple[str, int]]:
-    """Mark every ready task as running, and block tasks whose needs can no longer be met."""
+def _claim(project_id: str) -> tuple[list[tuple[str, int]], float | None]:
+    """Mark every ready task as running, and block tasks whose needs can no longer be met. Also: the seconds until the next task may be tried again."""
     with Session(database.engine) as db:
         _hold(db, project_id)
         rows = latest_round(db, project_id)
         needs, by_id, ready, decided, blocked = _needs(db, rows), {t.id: t for t in rows}, [], _approved(db, rows), False
-        changed = True
+        above, changed = _above(needs), True
         while changed:  # blocking one task can block the next
             changed = False
             for t in rows:
                 if t.status != TaskStatus.PENDING:
                     continue
-                if why := _blocker(needs[t.id], by_id, decided):
+                if why := _blocker(t, needs, by_id, decided):
+                    t.failure = _stuck(t, why, needs, by_id)
                     t.status, t.note, changed, blocked = TaskStatus.BLOCKED, why, True, True
-                elif not any(by_id[n].status in ACTIVE for n in needs[t.id]):
+                elif not recovery.rests(t.failure) and not any(by_id[n].status in ACTIVE for n in above[t.id]):
                     t.status, t.started_at, t.finished_at, t.attempts, changed = TaskStatus.RUNNING, now(), None, t.attempts + 1, True
                     ready.append((t.id, t.attempts))
         if blocked:
             _settle(db, project_id)
+        waits = [s for t in rows if t.status == TaskStatus.PENDING and (s := recovery.rests(t.failure))]
         db.commit()
-        return ready
+        return ready, min(waits, default=None)
 
 
 def _work(project_id: str) -> None:
@@ -270,12 +299,13 @@ def _work(project_id: str) -> None:
                 for f in [f for f in running if f.done()]:
                     running.remove(f)
                     f.result()  # surfaces a bug in the orchestrator itself
-                for claim in _claim(project_id):
+                ready, wait = _claim(project_id)
+                for claim in ready:
                     f = pool.submit(_execute, *claim)
                     running.add(f)
                     f.add_done_callback(lambda _: bell.set())
-                if running:
-                    bell.wait()
+                if running or wait is not None:
+                    bell.wait(None if wait is None else wait + 0.05)
                     continue
                 with _lock:  # a retry may have arrived since the last look
                     with Session(database.engine) as db:
@@ -315,10 +345,16 @@ def _execute(task_id: str, attempt: int) -> None:
                 raise Stopped("The task was stopped")
             return projects.save(project, message, files)
 
-        inputs = {a.type: a.version for a in _made(db, latest_round(db, project_id))}
+        made = _made(db, latest_round(db, project_id))
+        inputs = {a.type: a.version for a in made}
         ctx = Context(db, task_id, agent.id, project.name, project.description, _current_artifacts(db, task), project_id=project_id,
-                      folder=projects.workspace(project), alive=alive, save=save, title=title, details=details, acceptance=task.acceptance, reason=reason)
+                      folder=projects.workspace(project), alive=alive, save=save, title=title, details=details, acceptance=task.acceptance, reason=reason,
+                      quoted={a.type: found for a in made if (found := ((a.made_with or {}).get("library") or {}).get("quotes"))})
+        gap, before = registry.gap(agent.id, ctx.artifacts), task.failure
         db.commit()  # hold no database lock during a long model call
+        if gap:  # before a model is asked or a program runs
+            _give_up(db, task_id, attempt, project_id, title, TaskStatus.BLOCKED, f"Dagsmith cannot do this yet: {gap.missing}", recovery.missing(gap))
+            return
         try:
             result = agent.run(ctx)
             db.commit()  # what the agent did is on record, and no lock is held while files are written
@@ -328,17 +364,23 @@ def _execute(task_id: str, attempt: int) -> None:
             if not isinstance(e, (ProviderError, AgentError)):
                 log.exception("Task %s failed", task_id)
             why = str(e) if isinstance(e, (ProviderError, AgentError)) else f"Unexpected {type(e).__name__}. The Dagsmith window has the details"
-            if _finish(db, task_id, attempt, TaskStatus.FAILED, why):
-                _settle(db, project_id)
-                audit(db, "task.fail", SafetyClass.RESEARCH, "failed", f"{title}: {why}", project_id)
-                db.commit()
+            failure = recovery.failed(e, ctx, {k: inputs[k] for k in ("EngineeringPlan", *agent.inputs, *agent.uses) if k in inputs}, before)
+            _give_up(db, task_id, attempt, project_id, title, TaskStatus.PENDING if "again_at" in failure else TaskStatus.FAILED, why, failure)
 
 
-def _finish(db: Session, task_id: str, attempt: int, status: TaskStatus, note: str = "") -> bool:
+def _give_up(db: Session, task_id: str, attempt: int, project_id: str, title: str, status: TaskStatus, why: str, failure: dict) -> None:
+    """End this try with its reason on record. A task that Dagsmith tries again by itself goes back into the queue."""
+    if _finish(db, task_id, attempt, status, why, failure):
+        _settle(db, project_id)
+        audit(db, "task.fail", SafetyClass.RESEARCH, "failed", f"{title}: {failure['name']}. {why}", project_id)
+        db.commit()
+
+
+def _finish(db: Session, task_id: str, attempt: int, status: TaskStatus, note: str = "", failure: dict | None = None) -> bool:
     """True only if this very attempt is still the one running."""
     return bool(db.execute(update(EngineeringTask)
                            .where(EngineeringTask.id == task_id, EngineeringTask.status == TaskStatus.RUNNING, EngineeringTask.attempts == attempt)
-                           .values(status=status, note=note, finished_at=now())).rowcount)
+                           .values(status=status, note=note, failure=failure, finished_at=now())).rowcount)
 
 
 def _made(db: Session, rows: list[EngineeringTask]) -> list[Artifact]:
@@ -383,10 +425,16 @@ def _store(db: Session, task: EngineeringTask, project: Project, agent, ctx: Con
         db.rollback()
         return  # stopped meanwhile
     db.add(Artifact(project_id=project.id, task_id=task.id, type=agent.output, version=version, author=agent.id, model=ctx.model, state=done.state, content=content,
-                    made_with={"inputs": {k: inputs[k] for k in ("EngineeringPlan", *agent.inputs, *agent.uses) if k in inputs}, "tools": ctx.ran}))
+                    made_with={"inputs": {k: inputs[k] for k in ("EngineeringPlan", *agent.inputs, *agent.uses) if k in inputs}, "tools": ctx.ran} | ({"library": ctx.library} if ctx.library else {}) | ({"models": asked} if (asked := ctx.models) else {})))
     if isinstance(result, EngineeringPlan):
         _add_tasks(db, task, result)
     db.flush()
+    rows = latest_round(db, project.id)
+    needs = _needs(db, rows)
+    # It failed before, and these went on without it. Only now, so a retry that fails again costs no good result.
+    if ran := [t for t in rows if task.id in needs[t.id] and t.status in (TaskStatus.SUCCEEDED, TaskStatus.RUNNING)]:
+        again = _repeat(db, rows, ran, f"{task.title} is now there")
+        audit(db, "task.redo", SafetyClass.RESEARCH, "ok", f"{len(again)} tasks are done again, because {task.title} is now there", project.id)
     _settle(db, project.id)
     audit(db, "artifact.create", SafetyClass.FILE_MODIFICATION, "ok", f"{agent.output} version {version} by {agent.name}: {note}", project.id)
     db.commit()

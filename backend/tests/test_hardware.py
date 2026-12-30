@@ -68,7 +68,8 @@ def web(pc, engine):  # noqa: F811
         add(s, "CircuitDesign", "static_checked", approved=True)
         add(s, "FirmwarePackage", "compiled", firmware(sha256(b"firmware")))
         add(s, "TestReport", "logic_tested")
-        add(s, "AuditReport", "audited_on_paper", {"concerns": ["It can flood"], "requirements": [{"text": "Rain", "verdict": "not_covered"}]})
+        add(s, "AuditReport", "audited_on_paper", {"concerns": ["It can flood"], "requirements": [{"text": "Rain", "verdict": "not_covered"}, {"text": "Dry", "verdict": "PASS"}, {"text": "Stop", "verdict": "NOT TESTED"}],
+                                                        "safety": [{"name": "The real stop button", "verdict": "NOT TESTED", "reason": "Nobody pressed it"}]})
     app = FastAPI()
     app.include_router(hardware.router)
     app.add_exception_handler(core.Conflict, lambda _, e: JSONResponse({"detail": str(e)}, 409))
@@ -350,3 +351,5 @@ def test_a_failed_bench_test_is_read_before_the_next_approval(web):
     web.post(url, json={"item": 0, "result": "failed", "value": 2.1, "unit": "V"})
     concerns = next(a for a in web.get("/hardware/approvals").json()["approvals"] if a["id"] == ident)["concerns"]
     assert "Measure 3V3" in concerns[0] and "measured 2.1 V" in concerns[0] and "It can flood" in concerns
+    assert "Not covered: Rain" in concerns and "Not tested: Stop" in concerns and "Protection NOT TESTED: The real stop button. Nobody pressed it" in concerns
+    assert not [c for c in concerns if "Dry" in c]

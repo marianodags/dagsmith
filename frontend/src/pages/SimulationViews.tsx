@@ -21,7 +21,13 @@ type Eda = {
   files: string[]; status: 'checked' | 'problems' | 'not_checked' | 'error'; tool: string; summary: string; help: string
   violations: { severity: string; type: string; text: string; where: string[] }[]; limits: string[]
 }
+/** The sorting machine: its compiled firmware logic in the digital twin. */
+export type SorterSimulation = {
+  family: 'microfactory'; simulated_logic: string; findings: string[]; adapted: string[]; not_simulated: string[]; circuit: CircuitRun; kicad: Eda
+  scenarios: { id: string; name: string; expect: string; passed: boolean; checks: { name: string; passed: boolean }[]; codes: string[]; noticed_after_s: number | null }[]
+}
 export type Simulation = {
+  family?: undefined
   simulated_logic: string; findings: string[]; scenarios: Scenario[]; assumptions: Assumption[]; not_simulated: string[]
   circuit: CircuitRun; kicad: Eda
 }
@@ -77,6 +83,23 @@ function EdaView({ c }: { c: Eda }) {
     </div>
   )
 }
+
+export const SorterSimulationView = ({ c }: { c: SorterSimulation }) => (
+  <div className="space-y-5">
+    <h3 className="font-semibold">Firmware logic in the digital twin</h3>
+    <p className="rounded border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
+    <List title="Result" items={c.findings} />
+    <Table caption="All situations, simulated" head={['Situation', 'Expected', 'Checks', 'Fault codes', 'Noticed after']} rows={c.scenarios.map((s) => [
+      s.name, s.expect,
+      <details><summary className="cursor-pointer"><Badge tone={s.passed ? 'good' : 'bad'}>{s.passed ? `${s.checks.length} held` : `${s.checks.filter((k) => !k.passed).length} broken`}</Badge></summary>
+        <List title="" items={s.checks.map((k) => <><span className={k.passed ? 'text-good' : 'text-bad'}>{k.passed ? 'Held' : 'Broken'}.</span> {k.name}</>)} /></details>,
+      s.codes.join(', ') || 'none', s.noticed_after_s === null ? '' : `${s.noticed_after_s} s`])} />
+    <List title="Where the simulation differs from the twin's own controller" items={c.adapted} />
+    <List title="Not tested" tone="text-warn" items={c.not_simulated} />
+    <p className="text-dim">{c.circuit.summary}</p>
+    <EdaView c={c.kicad} />
+  </div>
+)
 
 export function SimulationView({ c }: { c: Simulation }) {
   const [id, setId] = useState(c.scenarios[0].id)

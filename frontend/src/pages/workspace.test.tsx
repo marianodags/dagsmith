@@ -163,3 +163,16 @@ test('the lower area keeps failures and every version, and a project opens witho
   fireEvent.click(screen.getByRole('tab', { name: /^History/ }))
   expect(screen.getAllByRole('link', { name: 'Circuit design' }).map((x) => x.getAttribute('href'))).toEqual(['#/workspace/p1/a2', '#/workspace/p1/a1'])
 })
+
+test('a result shows checked quotes of your library, and says what was left out', () => {
+  const library = { read: ['pump.pdf'], quotes: [{ document_id: 'd', title: 'pump.pdf', page: 4, quote: 'uses 500 mA', used_for: 'It sets the fuse' }], dropped: 1 }
+  const { rerender } = render(<ArtifactPanel a={{ ...newest, made_with: { inputs: {}, tools: [], library } } as Artifact} decided={async () => {}} />)
+  screen.getByText('“uses 500 mA”')
+  screen.getByText('pump.pdf, page 4')
+  screen.getByText('It sets the fuse')
+  screen.getByText('1 quote was left out: the words are not in the document.')
+  rerender(<ArtifactPanel a={{ ...newest, made_with: { inputs: {}, tools: [], library: { read: ['pump.pdf'], quotes: [], dropped: 0 } } } as Artifact} decided={async () => {}} />)
+  screen.getByText('The model saw passages of your documents, but no quote of it was kept.')
+  rerender(<ArtifactPanel a={newest} decided={async () => {}} />)
+  expect(screen.queryByText('Quotes from your library')).toBeNull()
+})

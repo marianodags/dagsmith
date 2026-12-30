@@ -1,7 +1,12 @@
 import os
+import sys
 import tempfile
+from pathlib import Path
 
-# Must be set before dagsmith is imported, so tests never touch the real database or projects.
+# Must be set before dagsmith is imported, so tests never touch the real database or projects. On 30 December 2026 a script
+# imported dagsmith first and then started pytest, and the `client` fixture below emptied the real database.
+if "dagsmith" in sys.modules:
+    raise RuntimeError("dagsmith was loaded before the tests chose their own folder, so they would empty the real database. Start pytest without importing dagsmith first")
 os.environ["DAGSMITH_HOME"] = tempfile.mkdtemp(prefix="dagsmith-test-")
 os.environ["DAGSMITH_API_TOKEN"] = "test-token"
 for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DAGSMITH_DATABASE_URL"):
@@ -11,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from dagsmith import config, db, providers
+from dagsmith import config, db, providers, recovery
 from dagsmith.main import app
 
 
@@ -25,8 +30,15 @@ def vault(monkeypatch):
     return keys
 
 
+@pytest.fixture(autouse=True)
+def no_second_try(monkeypatch):
+    """A failed task stays failed at once. Tests of the tries that Dagsmith makes by itself set this again."""
+    monkeypatch.setattr(recovery, "PAUSES", ())
+
+
 @pytest.fixture
 def client():
+    assert Path(db.engine.url.database).resolve().is_relative_to(Path(os.environ["DAGSMITH_HOME"]).resolve()), "This is not the tests' own database"
     config.DATA.mkdir(parents=True, exist_ok=True)
     db.Base.metadata.drop_all(db.engine)
     with db.engine.begin() as c:

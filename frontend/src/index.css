@@ -34,10 +34,12 @@
 /* Each page has its own accent. App.tsx names the page on <html>, and every link, tab and glow follows. */
 :root {
   --hue-command: #4cc4ff; --hue-projects: #b79bff; --hue-workspace: #4cc4ff; --hue-electronics: #c3e94f; --hue-testing: #86a8ff;
-  --hue-agents: #f39af0; --hue-knowledge: #7fe3ff; --hue-assistant: #b79bff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc;
+  --hue-microfactory: #ffb454; --hue-components: #6fe0b0; --hue-agents: #f39af0; --hue-knowledge: #7fe3ff; --hue-assistant: #b79bff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc;
 }
 :root[data-page='projects'] { --color-accent: var(--hue-projects); }
 :root[data-page='electronics'] { --color-accent: var(--hue-electronics); }
+:root[data-page='microfactory'] { --color-accent: var(--hue-microfactory); }
+:root[data-page='components'] { --color-accent: var(--hue-components); }
 :root[data-page='testing'] { --color-accent: var(--hue-testing); }
 :root[data-page='agents'] { --color-accent: var(--hue-agents); }
 :root[data-page='knowledge'] { --color-accent: var(--hue-knowledge); }

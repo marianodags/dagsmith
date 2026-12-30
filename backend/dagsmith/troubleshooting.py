@@ -10,27 +10,34 @@ from .providers import ProviderError
 # --- procurement ---
 
 UNKNOWN = "unknown: no supplier connected"
-SPARES = {"fuse": (2, "A fuse blows once"), "resistor": (2, "Cheap and easy to lose"), "diode": (1, "Easy to fit the wrong way round"),
+SPARES = {"fuse": (2, "A fuse blows once"), "resistor": (2, "Cheap and easy to lose"), "diode": (1, "Easy to fit the wrong way round"), "power_diode": (1, "Easy to fit the wrong way round"),
           "mosfet": (1, "Small and sensitive to static"), "capacitor": (1, "Damaged when fitted the wrong way round")}
 
 
 def list_parts(ctx: Context) -> Result:
     components = ctx.artifacts["CircuitDesign"].get("components")
     if not components:
-        raise AgentError("The circuit has no parts, so there is nothing to list")
+        raise AgentError("The circuit has no parts, so there is nothing to list", "invalid_input")
     known = {p["id"]: p for p in ctx.artifacts.get("ResearchReport", {}).get("parts", [])}
     items: dict[tuple, dict] = {}
     for c in components:
         part = known.get(c["part"], {})
-        item = items.setdefault((c["kind"], c["name"]), {
+        item = items.setdefault(c["name"], {
+            "kind": c["kind"],
             "name": c["name"], "refs": [], "needed": 0, "pages": sorted({f["source"] for f in part.get("facts", {}).values() if f["source"].startswith("https://")}),
             "note": part.get("note", "") if part else "Any maker, if it fits this description", "price": UNKNOWN, "stock": UNKNOWN})
         item["refs"].append(c["ref"])
         item["needed"] += 1
-    for (kind, _), item in items.items():
-        item["spares"], item["spares_why"] = SPARES.get(kind, (0, ""))
+    for item in items.values():
+        item["spares"], item["spares_why"] = SPARES.get(item.pop("kind"), (0, ""))
         item["buy"] = item["needed"] + item["spares"]
-    return Result({"items": list(items.values()), "warnings": ["Dagsmith never buys anything. You order the parts yourself.",
+    content = {}
+    if ctx.artifacts["CircuitDesign"].get("family") == "microfactory":
+        from . import components as library  # it needs the whole design
+        content["shortlist"] = [{"job": s["job"], "name": s["name"], "needs_review": s["needs_review"], "in_design": s["in_design"],
+                                 "options": [{"part": f"{(c := library.library()[o['component_id']]).manufacturer} {c.mpn}", "page": c.product_url or c.datasheet_url, "component_id": o["component_id"],
+                                              **{k: o[k] for k in ("verdict", "reason", "missing", "status")}} for o in s["options"]]} for s in library.shortlist_microfactory()]
+    return Result(content | {"items": list(items.values()), "warnings": ["Dagsmith never buys anything. You order the parts yourself.",
                                                                "Prices and stock are unknown, because no supplier is connected.",
                                                                "Spares are a suggestion by rule. Leave them out if you like."]}, "proposed")
 
@@ -40,7 +47,7 @@ def list_parts(ctx: Context) -> Result:
 LOG_BYTES = 500_000
 HOW = ("There is nothing to diagnose yet. Open a serial monitor at 115200 baud, let the board run for two minutes, and save the text as logs/serial.log "
        "in the project folder. Or write what goes wrong in the project description, such as: the pump does not start")
-READING = re.compile(r"raw=(\d{1,5}) moisture=(-?\d{1,3})% state=(WATERING|RESTING|CHECK SENSOR|LOCKED|STOPPED|IDLE|NOT CALIBRATED)")
+READING = re.compile(r"(?:^|[^\d,])\d{1,10},(\d{1,5}),(\d{0,3}),(WATERING|RESTING|CHECK SENSOR|LOCKED|STOPPED|IDLE|NOT CALIBRATED)\s*$")
 BOOT = re.compile(r"\brst:0x[0-9a-f]+ \([A-Z0-9_]+\)", re.I)
 CRASH = re.compile(r"Guru Meditation Error|Task watchdog got triggered|abort\(\) was called")
 BROWNOUT = re.compile(r"Brownout detector was triggered|BROWN_?OUT\w*", re.I)
@@ -114,7 +121,7 @@ def _longest(flags: list[bool]) -> tuple[int, int]:
 def read_evidence(lines: list[str]) -> tuple[dict[str, list[str]], dict]:
     """Cause -> what in the log points to it, and a summary of the log."""
     found: dict[str, list[str]] = {}
-    readings = [(n, int(m[1]), int(m[2]), m[3], m[0]) for n, line in enumerate(lines, 1) if (m := READING.search(line))]
+    readings = [(n, int(m[1]), int(m[2] or -1), m[3], m[0].strip()) for n, line in enumerate(lines, 1) if (m := READING.search(line))]
     hits = lambda pattern: [(n, m[0]) for n, line in enumerate(lines, 1) if (m := pattern.search(line))]
     boots, crashes, brownouts = hits(BOOT), hits(CRASH), hits(BROWNOUT)
     quote = lambda rows: [f"Line {n}: {text}" for n, text in rows[:3]]
@@ -167,7 +174,7 @@ def diagnose(ctx: Context) -> Result:
         if m := re.search(pattern, ctx.description, re.I):
             said[cause] = f"You wrote: \"{' '.join(m[0].split())}\""
     if not log_used and not said and not TROUBLE.search(ctx.description):
-        raise AgentError(HOW)
+        raise AgentError(HOW, "missing_data")
     order = [*(c for c in CAUSES if c in found), *(c for c in CAUSES if c in said and c not in found)]
     causes = [{"rank": i, "id": c, "cause": CAUSES[c][0], "strength": "seen in the log" if c in found else "only from your description",
                "evidence": [*found.get(c, []), *([said[c]] if c in said else [])], "next": CAUSES[c][1], "tells": CAUSES[c][2]} for i, c in enumerate(order, 1)]
@@ -179,7 +186,7 @@ def diagnose(ctx: Context) -> Result:
     except (ProviderError, AgentError) as e:  # the rules stand on their own
         note = f"The AI model gave no opinion: {e}"[:300]
     if not (log_used or causes or opinions):
-        raise AgentError(f"Your description fits no fault Dagsmith knows. {note}. {HOW}")
+        raise AgentError(f"Your description fits no fault Dagsmith knows. {note}. {HOW}", "missing_data")
     return Result({"log": log if log_used else None, "causes": causes, "opinions": [h.model_dump() for h in opinions], "opinion_note": note,
                    "warnings": ["These are likely causes, not proven ones. The measurement decides.", "Switch the power off before you touch or move a wire.",
                                 *(["No serial log was found, so this rests on your description only."] if not log_used else []),

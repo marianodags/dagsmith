@@ -14,11 +14,13 @@ from pydantic import BaseModel, Field, model_validator
 from . import config
 from .base import HONESTY, AgentError, Context, Result, Text
 from .capabilities import TOOLS_PY
+from .registry import SORTER
 from .safety import SafetyClass
 
 BASE = Path(__file__).parent / "firmware_base"
 TEMPLATE = ["include/control.h", "src/main.cpp", "test/test_control.cpp"]
 PLATFORM, LIBRARIES = "espressif32@9.0.0", ["adafruit/Adafruit SSD1306@2.5.18", "adafruit/Adafruit GFX Library@2.0.1", "adafruit/Adafruit BusIO@1.17.4"]
+COMMAND = ["-I", "-m", "platformio", "run"]
 _building = threading.Lock()  # one compile at a time, it uses every core
 
 
@@ -61,19 +63,8 @@ def platformio_ini(oled: bool) -> str:
     return f"[env:esp32dev]\nplatform = {PLATFORM}\nboard = esp32dev\nframework = arduino\nmonitor_speed = 115200\n{libs}"
 
 
-def write_firmware(ctx: Context) -> Result:
-    circuit = ctx.artifacts["CircuitDesign"]
-    pins = {"PIN_SOIL": pin_of(circuit, "SOIL"), "PIN_PUMP": pin_of(circuit, "PUMP_CTRL"), "PIN_SDA": pin_of(circuit, "SDA"), "PIN_SCL": pin_of(circuit, "SCL")}
-    if pins["PIN_SOIL"] is None or pins["PIN_PUMP"] is None:
-        raise AgentError("Dagsmith only has tested firmware for watering: it needs both the soil sensor and the pump")
-    if not TOOLS_PY.exists():
-        raise AgentError("PlatformIO is not installed. The README shows how to add the tool environment")
-    limits = ctx.ask(Limits, f"{HONESTY} Choose safe starting limits for an automatic plant waterer. Follow any limit the requirements give. "
-                     "The pump moves about 100 mL per minute. When unsure, water less. "
-                     "The daily limit must allow one watering from dry to wet and still not flood one pot.", ctx.brief())
-    files = {f"firmware/{f}": (BASE / f).read_text("utf-8") for f in TEMPLATE}
-    files |= {"firmware/include/config.h": config_h(pins, limits), "firmware/platformio.ini": platformio_ini(pins["PIN_SDA"] is not None),
-              "firmware/.gitignore": ".pio/\n"}
+def compile_firmware(ctx: Context, files: dict[str, str]) -> dict:
+    """Saves these files in the project, compiles a private copy of them and says what the compiler really answered."""
     with _building:
         ctx.save("Write firmware", files)
         kept = ctx.folder / "firmware/.pio/build/esp32dev"
@@ -89,12 +80,12 @@ def write_firmware(ctx: Context) -> Result:
             target.write_text(body, "utf-8", newline="\n")
         binary = folder / ".pio/build/esp32dev/firmware.bin"
         started = time.monotonic()
-        built = ctx.tool("PlatformIO build", TOOLS_PY, ["-I", "-m", "platformio", "run"], SafetyClass.BUILD_OPERATION, 1800, cwd=folder,
+        built = ctx.tool("PlatformIO build", TOOLS_PY, COMMAND, SafetyClass.BUILD_OPERATION, 1800, cwd=folder,
                          env={"PLATFORMIO_BUILD_CACHE_DIR": str(config.DATA / "pio-cache"), "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"})
         seconds = round(time.monotonic() - started)
         if not built.ok or not binary.exists():
             errors = re.findall(r"(?im)^.*\berror\b.*$", built.output)
-            raise AgentError("The firmware did not compile. " + ("It took over 30 minutes" if built.timed_out else " | ".join(errors[:4])[:800] or built.output[-500:]))
+            raise AgentError("The firmware did not compile. " + ("It took over 30 minutes" if built.timed_out else " | ".join(errors[:4])[:800] or built.output[-500:]), "compile_failed")
         image = binary.read_bytes()
         kept.mkdir(parents=True, exist_ok=True)
         images = {}
@@ -102,12 +93,37 @@ def write_firmware(ctx: Context) -> Result:
             images[f.name] = sha256(f.read_bytes())
             shutil.copyfile(f, kept / f.name)
     size = {k: [int(x) for x in m.groups()] if (m := re.search(rf"{k}:.*used (\d+) bytes from (\d+)", built.output)) else None for k in ("RAM", "Flash")}
+    lines = lambda word: list(dict.fromkeys(x.strip()[:300] for x in re.findall(rf"(?im)^.*\b{word}:.*$", built.output)))
+    return {"tool": "PlatformIO", "command": "python " + " ".join(COMMAND), "exit_code": built.exit_code, "seconds": seconds, "ram": size["RAM"], "flash": size["Flash"],
+            "warnings": lines("warning")[:20], "errors": lines("error")[:20], "from_cache": len(re.findall(r"(?m)^Retrieved .* from cache", built.output)),
+            "versions": [x.strip() for x in re.findall(r"(?m)^(?:PLATFORM:.*| - (?:framework|toolchain|tool)-.*)$", built.output)],
+            "binary": "firmware/.pio/build/esp32dev/firmware.bin", "binary_bytes": len(image), "binary_sha256": sha256(image), "images": images}
+
+
+def write_firmware(ctx: Context) -> Result:
+    circuit = ctx.artifacts["CircuitDesign"]
+    if circuit.get("family") == SORTER:
+        from . import microfactory_firmware  # it needs this module
+        return microfactory_firmware.write_firmware(ctx)
+    if circuit.get("family"):
+        raise AgentError("Dagsmith has no tested firmware for this machine yet, so it writes none", "missing_ability")
+    pins = {"PIN_SOIL": pin_of(circuit, "SOIL"), "PIN_PUMP": pin_of(circuit, "PUMP_CTRL"), "PIN_SDA": pin_of(circuit, "SDA"), "PIN_SCL": pin_of(circuit, "SCL")}
+    if pins["PIN_SOIL"] is None or pins["PIN_PUMP"] is None:
+        raise AgentError("Dagsmith only has tested firmware for watering: it needs both the soil sensor and the pump", "missing_data")
+    if not TOOLS_PY.exists():
+        raise AgentError("PlatformIO is not installed. The README shows how to add the tool environment", "missing_tool")
+    limits = ctx.ask(Limits, f"{HONESTY} Choose safe starting limits for an automatic plant waterer. Follow any limit the requirements give. "
+                     "The pump moves about 100 mL per minute. When unsure, water less. "
+                     "The daily limit must allow one watering from dry to wet and still not flood one pot.", ctx.brief())
+    files = {f"firmware/{f}": (BASE / f).read_text("utf-8") for f in TEMPLATE}
+    files |= {"firmware/include/config.h": config_h(pins, limits), "firmware/platformio.ini": platformio_ini(pins["PIN_SDA"] is not None),
+              "firmware/.gitignore": ".pio/\n"}
+    build = compile_firmware(ctx, files)
     return Result({
         "board": "esp32dev", "platform": PLATFORM, "libraries": LIBRARIES if pins["PIN_SDA"] is not None else [],
         "pins": {k: v for k, v in pins.items() if v is not None}, "limits": limits.model_dump(),
         "files": {k: sha256(v.encode()) for k, v in files.items()},
-        "build": {"tool": "PlatformIO", "exit_code": built.exit_code, "seconds": seconds, "ram": size["RAM"], "flash": size["Flash"],
-                  "binary": "firmware/.pio/build/esp32dev/firmware.bin", "binary_bytes": len(image), "binary_sha256": sha256(image), "images": images},
+        "build": build,
         "notes": ["The pump stays off until you calibrate and start it: send DRY with the sensor in dry soil, WET in wet soil, then RUN.",
                   "After RUN it also goes on by itself after a restart or a power cut, always with the rest time first. STOP and LOCKED are remembered.",
                   f"It locks after {limits.max_daily_seconds} seconds of pumping in 24 hours. Look for a leak before you send RUN: RUN starts that count again.",

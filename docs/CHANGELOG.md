@@ -10,6 +10,29 @@
 - Each result says which versions of other results and which programs made it.
 - "Do it again" for one finished task, with your reason.
 - Self-tests for engineering tools, with date and version.
+- Code lab: a model writes a small Python program with tests, or you paste one. You read it, press a button, and it runs in a locked Docker container without network. Nothing written by a model runs outside it.
+- Boards: the watering circuit becomes a two-layer KiCad board with KiCad's rule check, Gerber and drill files and a parts list. Never reviewed or built.
+- A second reference project, a programmable DC power supply: calculations, sources, simulation, firmware with tests, board and safety review. It is on the Electronics page and was never built.
+- Watering: a second diode keeps USB power away from the pump, also with the hand switch on. The design rules, the audit and a bench test each check it. The board sends real CSV lines, and three bench tests are new: USB and pump, wet limit, saved log.
+- Six more known circuits, two cursors, zoom, CSV and a second run in the waveform view, net highlighting in the schematic, and a browser for KiCad's 22,937 library parts.
+- Library quotes: every specialist that asks a model sees fitting passages of your own documents and may quote them. Code checks each quote word for word, drops false ones and says how many. Shown under each result and in the project report.
+- Microfactory: requirements, architecture and a digital twin of a small sorting machine, with 17 fault scenarios, its own page and kept runs. Simulated only.
+- Microfactory electronics: real parts with sources, calculations, wiring rules, simulations beside formulas, KiCad schematic and board, risks and bench steps. Research and the Electronics Engineer can hand it over in a project, and you approve it there. Never built.
+- A failed task stops only the tasks that need its result. The others go on, and are done again when a retry works. Your approval still stops everything behind it, also through a failed task in between.
+- Fixed: the Electrical Engineer guessed a 7.5 A fuse beside a Microfactory circuit with 2 A, and it passed. In a new plan it now waits for your approval of the circuit and uses its numbers. For the Microfactory code fills them in and no model is asked. For other circuits the model sees the parts, and an answer with another fuse than the circuit has is refused. New: a calculation for switch and relay contacts.
+- The Mechanical Engineer calculates belts on rollers and an arm or chute turned by a servo. For the Microfactory it uses the numbers of the design, not a guess and not the 25 mm roller of an older plan.
+- AI providers: Dagsmith reads each provider's model list, remembers which model failed and why, and lets it rest. If a model is gone, busy or too small for the question, the next fitting one answers, and the hop is on record. It picks other models by itself only from a provider on this computer, or where you allow it. Settings shows the health of each provider and model.
+- The audit gives each requirement a verdict from evidence that code found: PASS, FAIL, BLOCKED, NOT TESTED or NOT APPLICABLE. It needs no AI model. An AI model may add concerns, never a pass. The real stop button has its own line and stays NOT TESTED until you report a bench test.
+- 47 fixed formulas, 32 before: conveyor flow, belt grip, shafts with bending, bearings, chutes, beams, motors and starting, fuse against starting current and wire, wire heat, connectors and power budget. Each names its assumptions and limits, and a test checks the units.
+- Components: 40 real parts whose numbers code found on the makers' pages, a choice by rule with reasons and missing numbers, and your review for safety parts.
+- Vision: colour and shape from picture files by fixed rules, measured on drawn pictures. One picture from a camera, only when you press the button.
+- Microfactory firmware for the ESP32, with its own tests, a real compile, and all 17 fault scenarios against the compiled logic. A PC program for its pictures and records. Never on a board.
+- A list of abilities: what each agent can do, how it is checked and where it ends. The planner uses it. Work that no entry covers is blocked before it starts.
+- A failed task says what kind of trouble it is and what helps. Dagsmith tries a passing trouble again by itself, twice at most. It never repeats a missing ability.
+- Firmware for a machine without its own safety checklist cannot be loaded onto a board.
+- Boards come with their schematic, for KiCad and as a PDF.
+- Fixed: KiCad's board report could name the wrong one of several equal parts, because Dagsmith gave copies the same ids.
+- Fixed: a test run started from a script that had already loaded Dagsmith emptied the real database. Tests now refuse to start outside their own temporary folder.
 - A livelier design: a 3D agent core, a color and a moving drawing for each page, a picture for each agent, dials for test results, circuit symbols on the examples, and the newest circuit first in the workspace. A page for all simulations and tests.
 
 Fixed after four audits of the code:

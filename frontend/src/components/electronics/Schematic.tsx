@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import type { Parsed, Part } from './types'
 
 /** What the person chose in the picture. */
@@ -50,33 +50,68 @@ export function layout(p: Parsed) {
   return { rows, y, parts, width: right + 8, height: TOP + Math.max(0, rows.length - 1) * ROW + 40 }
 }
 
-const Choice = ({ label, on, choose, children }: { label: string; on: boolean; choose: () => void; children: ReactNode }) => (
-  <g role="button" tabIndex={0} aria-label={label} aria-pressed={on} onClick={choose} className={`cursor-pointer ${on ? 'stroke-accent text-accent' : 'stroke-text text-text hover:stroke-accent'}`} strokeWidth={on ? 3 : 1.5}
+const list = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(''))
+/** What touches the chosen part or net, and the same in words. Ground is not followed from a part, because nearly every part is on it. */
+export function connected(p: Parsed, pick: Pick) {
+  if ('net' in pick) {
+    const joins = p.nets.find((n) => n.name === pick.net)?.joins ?? []
+    return { nets: new Set([pick.net]), parts: new Set(joins.map((j) => j.slice(0, j.lastIndexOf('.')))), text: joins.length ? `Net ${pick.net} joins ${list(joins.map((j) => `${j.slice(0, j.lastIndexOf('.'))} pin ${j.slice(j.lastIndexOf('.') + 1)}`))}.` : `Nothing is on net ${pick.net}.` }
+  }
+  const pins = Object.entries(p.components.find((c) => c.ref === pick.part)?.pins ?? {}), nets = new Set(pins.map(([, n]) => n))
+  const near = p.components.filter((c) => c.ref !== pick.part && Object.values(c.pins).some((n) => n !== p.ground && nets.has(n))).map((c) => c.ref)
+  return { nets, parts: new Set([pick.part, ...near]), text: `Part ${pick.part}: ${list(pins.map(([pin, n]) => `pin ${pin} on net ${n}`))}. ${near.length ? `It is joined to ${list(near)}` : 'It is joined to no other part'}${nets.has(p.ground ?? '') ? ', not counting ground' : ''}.` }
+}
+
+const Choice = ({ label, about, on, near, dim, choose, over, children }: { label: string; about: string; on: boolean; near: boolean; dim: boolean; choose: () => void; over: (on: boolean) => void; children: ReactNode }) => (
+  <g role="button" tabIndex={0} aria-label={label} aria-description={about} aria-pressed={on} data-near={near || undefined} opacity={dim ? 0.35 : 1} onClick={choose} onFocus={() => over(true)} onBlur={() => over(false)}
+    className={`cursor-pointer ${on || near ? 'stroke-accent text-accent' : 'stroke-text text-text hover:stroke-accent'}`} strokeWidth={on ? 3 : near ? 2 : 1.5}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose() } }}>{children}</g>
 )
 
 /** The netlist as a picture: one rail for each net, one box for each part. It is made from the joints only, not from a drawing. */
 export function Schematic({ parsed, pick, onPick }: { parsed: Parsed; pick?: Pick; onPick: (p?: Pick) => void }) {
-  const toggle = (p: Pick) => () => onPick(same(p, pick) ? undefined : p)
+  const [focus, setFocus] = useState<Pick>(), [zoom, setZoom] = useState(1)
+  const box = useRef<HTMLDivElement>(null), grip = useRef<[number, number]>(undefined)
+  const toggle = (p: Pick) => () => { const off = same(p, pick); if (off) setFocus(undefined); onPick(off ? undefined : p) }
+  const now = [focus, pick].find((p) => p && ('net' in p ? parsed.nets.some((n) => n.name === p.net) : parsed.components.some((c) => c.ref === p.part))), touch = now && connected(parsed, now)
+  const words = touch && <p className="mt-2 break-words" data-connected>{touch.text}</p>
   if (parsed.components.length > DRAWN) return (
     <div className="max-h-[36rem] overflow-auto"><p className="text-dim">{parsed.components.length} parts are too many for a clear picture. Choose from the lists.</p>
       {([['Parts', parsed.components.map((c): Pick => ({ part: c.ref }))], ['Nets', parsed.nets.map((n): Pick => ({ net: n.name }))]] as const).map(([title, all]) => (
         <section key={title} className="mt-3"><h3 className="font-semibold">{title}</h3><div className="flex flex-wrap gap-x-3 font-mono text-xs">{all.map((p) => { const name = 'part' in p ? p.part : p.net; return <button key={name} type="button" aria-pressed={same(p, pick)} className={same(p, pick) ? 'font-semibold underline' : 'link'} onClick={toggle(p)}>{name}</button> })}</div></section>
-      ))}</div>
+      ))}{words}</div>
   )
   const { rows, y, parts, width, height } = layout(parsed)
-  const chosen = pick && 'part' in pick ? parsed.components.find((c) => c.ref === pick.part) : undefined
+  const state = (p: Pick, near?: boolean) => ({ about: connected(parsed, p).text, on: same(pick, p), near: !!near, dim: !!touch && !near, choose: toggle(p), over: (on: boolean) => setFocus(on ? p : undefined) })
+  const size = (z: number) => setZoom(Math.min(4, Math.max(0.25, z)))
+  const fit = () => { const b = box.current; if (b?.clientWidth) size(Math.min(b.clientWidth / width, 574 / height)) /* the box is at most 36rem high, with its border */ }
+  const pan = (e: PointerEvent<HTMLDivElement>) => {
+    const from = grip.current
+    if (!from) return
+    e.currentTarget.scrollBy(from[0] - e.clientX, from[1] - e.clientY)
+    grip.current = [e.clientX, e.clientY]
+  }
+  const letGo = () => { grip.current = undefined }
   return (
     <figure>
-      <div className="max-h-[36rem] overflow-auto rounded-md border border-line bg-ink">
-        <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="group" aria-label={`Connections of ${parsed.title || 'the circuit'}`} className="mx-auto max-w-none font-mono text-[11px]" fill="none">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="btn" aria-label="Zoom in on the circuit" disabled={zoom >= 4} onClick={() => size(zoom * 1.25)}>Zoom in</button>
+        <button type="button" className="btn" aria-label="Zoom out of the circuit" disabled={zoom <= 0.25} onClick={() => size(zoom / 1.25)}>Zoom out</button>
+        <button type="button" className="btn" aria-label="Fit the circuit" onClick={fit}>Fit</button>
+        <span className="font-mono text-xs text-dim">{Math.round(zoom * 100)} %</span>
+      </div>
+      {/* A finger and the arrow keys scroll by themselves. The mouse drags the empty paper. */}
+      <div ref={box} tabIndex={0} role="group" aria-label="Circuit, scrolls" className="max-h-[36rem] cursor-grab overflow-auto rounded-md border border-line bg-ink active:cursor-grabbing"
+        onPointerDown={(e) => { if (e.button || e.pointerType === 'touch' || !(e.target as Element).closest('svg') || (e.target as Element).closest('[role="button"]')) return; e.currentTarget.setPointerCapture?.(e.pointerId); grip.current = [e.clientX, e.clientY] }}
+        onPointerMove={pan} onPointerUp={letGo} onPointerCancel={letGo}>
+        <svg viewBox={`0 0 ${width} ${height}`} width={width * zoom} height={height * zoom} role="group" aria-label={`Connections of ${parsed.title || 'the circuit'}`} className="mx-auto max-w-none font-mono text-[11px]" fill="none">
           {rows.map((n) => {
             const ends = parts.flatMap((p) => p.wires.filter((w) => w.net === n).map((w) => w.x)), ground = n === parsed.ground
             return (
-              <Choice key={n} label={`Net ${n}${ground ? ', ground' : ''}`} on={same(pick, { net: n })} choose={toggle({ net: n })}>
+              <Choice key={n} label={`Net ${n}${ground ? ', ground' : ''}`} {...state({ net: n }, touch?.nets.has(n))}>
                 <title>{n}</title>
                 <path d={`M${LEFT - 14} ${y(n)}H${Math.max(LEFT, ...ends)}`} stroke="transparent" strokeWidth={16} pointerEvents="stroke" />
-                <path data-net={n} d={`M${LEFT - 14} ${y(n)}H${Math.max(LEFT, ...ends)}`} opacity={chosen && Object.values(chosen.pins).includes(n) ? 1 : pick && !same(pick, { net: n }) ? 0.5 : 0.8} />
+                <path data-net={n} d={`M${LEFT - 14} ${y(n)}H${Math.max(LEFT, ...ends)}`} />
                 {ground && <path d={`M${LEFT - 6} ${y(n)}v10M${LEFT - 16} ${y(n) + 10}h20M${LEFT - 12} ${y(n) + 15}h12M${LEFT - 8} ${y(n) + 20}h4`} />}
                 <text x={LEFT - 20} y={y(n) + 4} textAnchor="end" fill="currentColor" stroke="none">{cut(n, 13)}</text>
               </Choice>
@@ -85,7 +120,7 @@ export function Schematic({ parsed, pick, onPick }: { parsed: Parsed; pick?: Pic
           {parts.map(({ c, x, cy, wide, wires, upside, simple }) => {
             const kind = c.ref[0]?.toUpperCase(), drawn = simple && SYMBOL[kind], text = x + (drawn ? 18 : wide / 2 + 3)
             return (
-              <Choice key={c.ref} label={`Part ${c.ref}${c.value ? `, ${c.value}` : ''}`} on={same(pick, { part: c.ref })} choose={toggle({ part: c.ref })}>
+              <Choice key={c.ref} label={`Part ${c.ref}${c.value ? `, ${c.value}` : ''}`} {...state({ part: c.ref }, touch?.parts.has(c.ref))}>
                 <title>{`${c.ref} ${c.value || c.model || ''}`}</title>
                 {wires.map((w) => <g key={w.pin}><path d={`M${w.x} ${w.edge}V${w.y}`} /><circle cx={w.x} cy={w.y} r={3} fill="currentColor" stroke="none" /></g>)}
                 <rect x={x - wide / 2} y={cy - BOX / 2} width={wide} height={BOX} rx={4} className={drawn ? 'fill-transparent' : 'fill-panel'} stroke={drawn ? 'none' : undefined} />
@@ -99,6 +134,7 @@ export function Schematic({ parsed, pick, onPick }: { parsed: Parsed; pick?: Pic
           })}
         </svg>
       </div>
+      {words}
       <figcaption className="mt-1 text-xs text-dim">Drawn from the joints in the netlist. It is not the original schematic. A dot is a joint; lines that cross without a dot do not touch.</figcaption>
     </figure>
   )

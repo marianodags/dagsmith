@@ -33,7 +33,7 @@ Each result also stores the versions of the results it was made from, and the pr
 |---|---|---|
 | Research Scientist (`research.py`) | Which known blocks fit, what is missing | Part list, and whether each number's line is in the maker's document |
 | Electronics Engineer (`circuit.py`) | Nothing | Wiring, parts list and design rules |
-| Embedded Engineer (`firmware.py`) | Watering limits, inside hard bounds | Pins from the approved circuit, tested firmware base, real compile |
+| Embedded Engineer (`firmware.py`) | Watering limits, inside hard bounds. Nothing for the Microfactory | Pins from the approved circuit, a tested program for each of the two machines, real compile |
 | Test Engineer (`quality.py`) | Nothing | Runs Dagsmith's own logic tests; refuses changed code |
 | Independent Auditor (`quality.py`) | An opinion per requirement, with a quote | Its own rechecks of wiring, pins, sums and file hashes, and that each quote is in the real files or results |
 | Invention Architect, Systems Engineer (`architects.py`) | Concepts and scores, links between requirements and design | Weighted sums, power budget, which links really exist |
@@ -49,4 +49,8 @@ Each result also stores the versions of the results it was made from, and the pr
 |---|---|
 | Invention Architect, Scientific Research, Systems, Electronics and PCB, Embedded, Software, Simulation, Test and Validation, Independent Auditor, Documentation | Electrical, Mechanical, Robotics, AI and Vision, Civil and Structural, Chemical and Materials, Aerospace and Automotive, Energy and Power, Procurement, Debugging |
 
-A specialist ships only when it has checks of its own (calculation, tool or rule), not just a persona. The auditor recomputes from the stored files. What it cannot check it marks as not proven, not covered or in need of a physical test.
+A specialist ships only when it has checks of its own (calculation, tool or rule), not just a persona. The auditor recomputes from the stored files. Its verdicts need no AI model. What it cannot check it marks as NOT TESTED or BLOCKED. `registry.py` lists what each agent can do, and the queue refuses work that no entry covers.
+
+## SDLC specialist roles (proposed, not built)
+
+The 22 agent definitions above remain unchanged. The proposed SDLC and Hybrid design adds 20 role definitions (Product Manager, Business Analyst, Requirements Engineer, Software Architect, UI/UX Designer, Frontend/Backend/Full-Stack Developer, Database Engineer, API Integration Engineer, QA Engineer, Test Automation Engineer, Security Engineer, Performance Engineer, DevOps Engineer, CI/CD Engineer, Release Manager, Site Reliability Engineer, Maintenance Engineer, Independent Code Auditor) inside the same registry pattern, not as separate processes. Each role has explicit inputs, structured outputs, tool permissions and review boundaries; roles reuse existing agents and checks where possible. Full role matrix, review chains, permissions and mapping to current agents are in [research/competitive-analysis/AGENT_ARCHITECTURE.md](research/competitive-analysis/AGENT_ARCHITECTURE.md).

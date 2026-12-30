@@ -40,6 +40,27 @@ test('every kind of check has its plain name, its counts and what was not covere
   expect(outcomes(made('DocumentSet', {}))).toEqual([])
 })
 
+test('the sorting machine shows its own firmware and its scenarios in the digital twin', async () => {
+  const twin = made('SimulationReport', {
+    family: 'microfactory', simulated_logic: 'It is no test of a real machine.', findings: [], adapted: ['Pressed twice'], not_simulated: ['No board took part'],
+    scenarios: [{ id: 'F06', name: 'Belt stalled', expect: 'Stop', passed: true, checks: [{ name: 'The belt stands still', passed: true }], codes: ['E_STALL'], noticed_after_s: 0.4 }],
+    circuit: { status: 'not_run', tool: '', summary: 'No circuit was simulated here.', checks: [], assumptions: [], not_modelled: [] }, kicad: { status: 'not_checked', tool: '', summary: 'No KiCad.', files: [], help: '', violations: [], limits: [] },
+  })
+  expect(outcomes(twin)[0]).toMatchObject({ passed: 1, failed: 0, text: '1 situations in the digital twin.', open: ['No board took part'] })
+  render(<ArtifactPanel a={twin} decided={async () => {}} />)
+  expect((await screen.findByText('E_STALL')).closest('tr')!.textContent).toMatch(/Belt stalled.*1 held.*0.4 s/)
+  expect(screen.queryByText(/soil/)).toBeNull()
+  cleanup()
+  render(<ArtifactPanel a={made('FirmwarePackage', {
+    family: 'microfactory', firmware_version: '1.0.0', protocol: 1, board: 'esp32dev', pins: { PIN_ENTRY: 36 }, notes: ['Never ran on a board'], numbers: [{ name: 'STEP_MS', value: 10, unit: 'ms', source: 'The design' }],
+    fault_codes: [{ code: 'E_JAM', meaning: 'It did not arrive', action: 'Clear the belt' }], limits: { belt_speed_mm_s: 120, host_silence_ms: 1000, questions_to_the_camera: 3, sure_percent: 70, supply_low_mv: 10800, supply_high_mv: 13200, why: 'Design numbers' },
+    build: { tool: 'PlatformIO', seconds: 120, ram: [1, 10], flash: [1, 10], binary: 'firmware.bin', binary_bytes: 5, binary_sha256: 'ab' },
+  })} decided={async () => {}} />)
+  expect((await screen.findByText('E_JAM')).closest('tr')!.textContent).toContain('Clear the belt')
+  expect(screen.getByText(/120 mm a second/)).toBeTruthy()
+  expect(screen.queryByText(/watering/)).toBeNull()
+})
+
 test('the page shows results, failed tasks and bench reports, and only a bench report is green', async () => {
   render(<WorkProvider><Testing /></WorkProvider>)
   expect((await screen.findAllByText('Bench, reported by you')).length).toBe(2)

@@ -138,6 +138,9 @@ def interfaces(circuit: dict, firmware: dict | None) -> tuple[list[dict], list[s
 
 def power_budget(circuit: dict, research: dict) -> tuple[dict, list[str]]:
     """Adds up the makers' currents again, without the circuit's own total."""
+    if circuit.get("family"):  # it has several voltages, so currents cannot simply be added
+        needs, gives = circuit["supply"]["needs_ma"], circuit["supply"]["gives_ma"]
+        return {"rows": [], "total_ma": needs, "supply_ma": gives, "spare_ma": gives - needs, "assumption": "Taken from the design's own power calculation, at 12 V"}, []
     facts = {p["id"]: p["facts"] for p in research["parts"]}
     rows, gaps = [], []
     for c in circuit["components"]:
@@ -164,10 +167,10 @@ def trace(ctx: Context) -> Result:
     made = {k: ctx.artifacts[k] for k in WORK if k in ctx.artifacts}
     requirements = ctx.artifacts.get("EngineeringPlan", {}).get("requirements", [])
     if not requirements:
-        raise AgentError("The plan has no requirements to trace")
+        raise AgentError("The plan has no requirements to trace", "missing_data")
     listed = elements(made)
     if not listed:
-        raise AgentError("There is no engineering work to trace the requirements to yet")
+        raise AgentError("There is no engineering work to trace the requirements to yet", "missing_data")
     menu = "\n".join(f"- {k}: {v['label']}" for k, v in listed.items())
     answer = ctx.ask(Links, f"{HONESTY} You are the systems engineer. For every requirement, list the design elements that carry it out and the tests that show it. "
                      "Choose only ids from the list. Leave elements empty when nothing in the list does it. Do not stretch a link.", f"{ctx.brief()}\n\nElements:\n{menu}")

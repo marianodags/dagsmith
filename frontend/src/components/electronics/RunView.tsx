@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { call } from '../../api'
-import { Badge, Facts, List, Problem, useAction, useNotify, when, words, type Tone } from '../../ui'
+import { call, useLoad } from '../../api'
+import { Badge, Facts, Field, List, Loading, Problem, useAction, useNotify, when, words, type Tone } from '../../ui'
 import { Copyable, Table } from '../Table'
 import type { Pick } from './Schematic'
-import type { Exported, Family, Kind, Measurement, Parsed, Run, RunStatus, Signal } from './types'
+import type { Exported, Family, Kind, Measurement, Parsed, Run, RunLine, RunStatus, Signal } from './types'
 import { eng } from './units'
-import { Waves, type Trace } from './Waves'
+import { save, Waves, type Trace } from './Waves'
 
 export const STATUS: Record<RunStatus, [string, Tone]> = { ran: ['Ran', 'accent'], failed: ['Failed', 'bad'], refused: ['Refused', 'warn'], timed_out: ['Took too long', 'bad'] }
 export const RunBadge = ({ status }: { status: RunStatus }) => { const [text, tone] = STATUS[status] ?? [words(String(status)), 'dim']; return <Badge tone={tone} open={status !== 'ran'}>{text}</Badge> }
@@ -21,9 +21,9 @@ export function Measured({ items }: { items: Measurement[] }) {
   ])} />
 }
 
-/** Every signal as a line. A phase is a line of its own with its own unit. Only the first ones are drawn at once: the server puts the measured signals there. */
-export function traces(x: number[], y: Signal[], from = '', first = 3): Trace[] {
-  const line = (s: Signal, phase: boolean): Trace => ({ key: `${from}${s.name}${phase ? ' phase' : ''}`, name: `${from}${s.name}${phase ? ' phase' : ''}`, unit: phase ? '°' : s.unit, x, values: phase ? s.phase! : s.values, off: y.indexOf(s) >= first })
+/** Every signal as a line. A size of exactly 0 has no decibels (the server writes -6000), so it gives no point. A phase is a line of its own with its own unit. Only the first ones are drawn at once: the server puts the measured signals there. */
+export function traces(x: number[], y: Signal[], from = '', first = 3, reduced?: string | null): Trace[] {
+  const line = (s: Signal, phase: boolean): Trace => ({ key: `${from}${s.name}${phase ? ' phase' : ''}`, name: `${from}${s.name}${phase ? ' phase' : ''}`, unit: phase ? '°' : s.unit, x, values: phase ? s.phase! : s.unit === 'dB' ? s.values.map((v) => (v !== null && v <= -5999 ? null : v)) : s.values, off: y.indexOf(s) >= first, reduced })
   return [...y.map((s) => line(s, false)), ...y.filter((s) => s.phase).map((s) => line(s, true))]
 }
 
@@ -59,11 +59,7 @@ export function Export({ netlist }: { netlist: string }) {
   const get = (format: string) => run(async () => {
     setLast(undefined)
     const made = await call<Exported>('/electronics/export', 'POST', { netlist, format })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([made.text], { type: 'text/plain' }))
-    a.download = made.name
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    save(made.name, made.text)
     setLast(made)
     say(`Made ${made.name}`)
   })
@@ -82,6 +78,38 @@ export function Export({ netlist }: { netlist: string }) {
   )
 }
 
+/** Chooses a second run for the same chart. Only a run with a result and the same kind of analysis can lie over this one. */
+function Second({ run, id, onChange }: { run: Run; id: string; onChange: (id: string) => void }) {
+  const { data, error, reload } = useLoad<RunLine[]>('/electronics/runs?limit=200')
+  const others = data?.filter((r) => r.id !== run.id && r.status === 'ran' && r.analysis?.kind === run.analysis.kind)
+  if (!others) return error ? <Problem retry={reload}>{error}</Problem> : <Loading what="Loading the runs" lines={1} />
+  if (!others.length) return <p className="text-dim">There is no other run with a result and this kind of analysis.</p>
+  return <Field label="Second run"><select className="max-w-md" value={id} onChange={(e) => onChange(e.target.value)}><option value="">None</option>{others.map((r) => <option key={r.id} value={r.id}>{r.name}, {r.simulator} {r.version}, {when(r.at)}</option>)}</select></Field>
+}
+
+/** The chart of a run, and of a second one over it. */
+function Chart({ run, lit }: { run: Run; lit: (t: Trace) => boolean }) {
+  const [asked, ask] = useState(false), [id, setId] = useState(''), [other, setOther] = useState<Run>()
+  const { busy, error, run: go } = useAction()
+  const w = run.waveforms!, first = run.family ? Infinity : 3
+  const pick = (next: string) => { setId(next); setOther(undefined); if (next) void go(async () => {
+    const found = await call<Run>(`/electronics/runs/${encodeURIComponent(next)}`), x = found.waveforms?.x
+    if (found.status !== 'ran' || !x || x.values.length < 2) throw new Error(`${found.name} has no curve.`)
+    if (found.analysis.kind !== run.analysis.kind || x.unit !== w.x.unit) throw new Error(`${found.name} is drawn over ${x.name} in ${x.unit || 'no unit'}, not over ${w.x.name} in ${w.x.unit || 'no unit'}, so it cannot lie over this run.`)
+    setOther(found)
+  }) }
+  const o = other?.id === id ? other?.waveforms : undefined
+  return (
+    <section className="space-y-2">
+      <Waves title={`Waveforms of ${run.name}`} traces={[...traces(w.x.values, w.y, '', first, w.reduced ?? null), ...(o ? traces(o.x.values, o.y, 'Second: ', 3, o.reduced ?? null) : [])]} xName={w.x.name} xUnit={w.x.unit} frequency={run.analysis.kind === 'ac' || run.analysis.kind === 'noise'} lit={lit} />
+      {w.reduced && <p className="text-dim">{w.reduced}.</p>}
+      {o && <p className="text-dim">Second is {other!.name}, {when(other!.at)}.{o.reduced && ` ${o.reduced}.`}{o.x.name !== w.x.name && ` It was drawn over ${o.x.name}, not ${w.x.name}.`}</p>}
+      {asked ? <Second run={run} id={id} onChange={pick} /> : <button type="button" className="btn" onClick={() => ask(true)}>Lay another run over this one</button>}
+      {busy && <Loading what="Loading the second run" lines={1} />}<Problem>{error}</Problem>
+    </section>
+  )
+}
+
 /** Everything one run gave. A run without a result shows its reason and no chart. */
 export function RunView({ run, formula, pick, parsed, action }: { run: Run; formula?: string; pick?: Pick; parsed?: Parsed; action?: ReactNode }) {
   const ran = run.status === 'ran', w = ran ? run.waveforms : null
@@ -93,8 +121,7 @@ export function RunView({ run, formula, pick, parsed, action }: { run: Run; form
       </div>
       {ran && !!run.measurements?.length && <section><Measured items={run.measurements} />{formula && <p className="mt-1 break-words text-dim">Expected values come from: <span className="font-mono text-xs">{formula}</span></p>}</section>}
       {w && (w.x.values.length > 1
-        ? <section className="space-y-1"><Waves key={run.id} title={`Waveforms of ${run.name}`} traces={traces(w.x.values, w.y, '', run.family ? Infinity : 3)} xName={w.x.name} xUnit={w.x.unit} frequency={run.analysis.kind === 'ac' || run.analysis.kind === 'noise'} lit={lights(pick, parsed)} />
-          {w.reduced && <p className="text-dim">{w.reduced}.</p>}</section>
+        ? <Chart key={run.id} run={run} lit={lights(pick, parsed)} />
         : <Table caption="Values at the operating point" head={['Signal', 'Value']} rows={w.y.map((s) => [s.name, <span className="font-mono">{eng(s.values[0], s.unit)}</span>])} />)}
       {ran && run.family && <Varied family={run.family} />}
       <div className="grid gap-5 md:grid-cols-2"><List title="Warnings" tone="text-warn" items={run.warnings ?? []} /><List title="Assumptions" items={run.assumptions ?? []} /></div>

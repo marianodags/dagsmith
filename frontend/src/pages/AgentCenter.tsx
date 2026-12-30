@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { useLoad, type Agent, type Capability, type Disciplines, type ModelConfig, type ProjectWork } from '../api'
+import { Abilities } from '../components/Abilities'
 import { Table } from '../components/Table'
 import { AgentIcon, familyColor, Meter } from '../components/Family'
 import { Icon } from '../components/Icon'
@@ -121,6 +122,7 @@ export function AgentCenter() {
           </ul>
         )}
       </Panel>
+      <Abilities agents={data} />
       <Panel title="Disciplines">
         <p className="mb-2 text-dim">How far each discipline really is. Only the last level means tested on the real thing.</p>
         <Problem retry={() => void disciplines.reload()}>{disciplines.error}</Problem>

@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import moisture_monitor as mm
 
-GOOD = "t=7 raw=2100 moisture=41% state=IDLE\n"
+GOOD = "7,2100,41,IDLE\n"
 
 
 def run(*args):
@@ -22,20 +22,19 @@ def run(*args):
 
 def reads_a_line(t):
     assert mm.parse(GOOD) == (7, 2100, 41, "IDLE")
-    assert mm.parse("raw=2100 moisture=41% state=IDLE") == (None, 2100, 41, "IDLE")  # older firmware
-    assert mm.parse("raw=0 moisture=-1% state=NOT CALIBRATED\r\n") == (None, 0, None, "NOT CALIBRATED")
+    assert mm.parse("9,0,,NOT CALIBRATED\r\n") == (9, 0, None, "NOT CALIBRATED")
 
 
 def refuses_damaged_lines(t):
-    for bad in ("", "raw=21", "raw=5000 moisture=41% state=IDLE", "raw=10 moisture=101% state=IDLE", "raw=10 moisture=-5% state=IDLE",
-                "raw=1raw=2100 moisture=41% state=IDLE", "raw=10 moisture=4% state==1+1", "DRY saved: 2800. Calibration ready"):
+    for bad in ("", "7,21", "7,5000,41,IDLE", "7,10,101,IDLE", "7,10,-5,IDLE", ",2100,41,IDLE", "00,41,IDLE", "7,2100,41,", "7,2100,4,=1+1",
+                "seconds,raw,moisture_percent,state", "# DRY saved: 2800. Calibration ready", "t=7 raw=2100 moisture=41% state=IDLE"):
         assert mm.parse(bad) is None, bad
 
 
 def summary_counts(t):
     s = mm.Summary()
-    mm.collect([GOOD, "boot text\n", "\n", "raw=2500 moisture=20% state=WATERING\n", "raw=2400 moisture=30% state=WATERING\n",
-                "raw=0 moisture=-1% state=CHECK SENSOR\n", "raw=2500 moisture=20% state=WATERING\n"], s)
+    mm.collect([GOOD, "boot text\n", "\n", "8,2500,20,WATERING\n", "8,2400,30,WATERING\n",
+                "8,0,,CHECK SENSOR\n", "8,2500,20,WATERING\n"], s)
     assert (s.count, s.ignored, s.pump_starts, s.last) == (5, 1, 2, "WATERING")
     text = s.text()
     assert "lowest 20%, average 27.8%, highest 41%" in text and "Unusable moisture readings: 1" in text
@@ -43,10 +42,10 @@ def summary_counts(t):
 
 def writes_and_extends_csv(t):
     log, out = t / "log.txt", t / "out.csv"
-    log.write_text(GOOD + "raw=0 moisture=-1% state=CHECK SENSOR\n", "utf-8")
+    log.write_text(GOOD + "8,0,,CHECK SENSOR\n", "utf-8")
     assert run(log, "--csv", out)[0] == 0 and run(log, "--csv", out)[0] == 0
     rows = list(csv.reader(out.open(newline="")))
-    assert rows == [mm.HEADER] + [["", "7", "2100", "41", "IDLE"], ["", "", "0", "", "CHECK SENSOR"]] * 2
+    assert rows == [mm.HEADER] + [["", "7", "2100", "41", "IDLE"], ["", "8", "0", "", "CHECK SENSOR"]] * 2
 
 
 def leaves_other_files_alone(t):
@@ -99,7 +98,7 @@ def reads_a_port_until_stopped(t):
 
 
 def goes_on_after_a_pulled_cable(t):
-    events = [GOOD, "pulled", "gone", "gone", "t=2 raw=2200 moisture=38% state=RESTING\n", "stop"]
+    events = [GOOD, "pulled", "gone", "gone", "2,2200,38,RESTING\n", "stop"]
 
     class Port:
         def __init__(self, **_): pass

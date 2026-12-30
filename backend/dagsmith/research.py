@@ -15,7 +15,7 @@ import httpx
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
-from . import config
+from . import config, reference
 from .base import HONESTY, AgentError, Context, Result, Short, Text
 from .safety import SafetyClass, audit
 
@@ -68,10 +68,13 @@ CATALOGUE = {
     "diode": ("1N5819 Schottky diode", "water_pump", "The stripe marks the cathode", {
         "ma": ("Carries 1 A on average", 1000, "diode", 1, r"IF\(AV\) 1 ?A"),
         "max_v": ("Blocks 40 V", 40, "diode", 1, r"VRRM 40 V"),
+        "drop_v": ("Takes at most 0.55 V at 1 A", 0.55, "diode", 2, r"IF = 1 A 0\.45 0\.50 0\.55 V"),
     }),
 }
 BLOCKS = {"soil_moisture": "Capacitive soil moisture sensor, calibrated by the user", "oled_display": "Small I2C screen for moisture and status, with pull-up resistors",
-          "water_pump": "Small 5 V water pump, with its MOSFET switch, gate resistors, flyback diode, fuse and hand switch that cuts the pump"}
+          "water_pump": "Small 5 V water pump, with its MOSFET switch, gate resistors, flyback diode, fuse, hand switch that cuts the pump, and a diode that keeps USB power away from it",
+          "sorting_machine": "The complete 12 V electronics of a small desktop sorting machine: belt motor with driver and encoder, chute servo, five light beams, emergency stop, input protection and controller. It cannot be mixed with the other blocks"}
+FAMILIES = {"sorting_machine": "microfactory"}  # block: the design in reference.DESIGNS
 ALWAYS = "an ESP32 controller board, a 5 V 3 A power supply that feeds everything, common ground and a supply capacitor"
 
 
@@ -88,7 +91,7 @@ class PartsChoice(BaseModel):
 def fetch(url: str) -> tuple[Path, bool]:
     """The document, from the saved copy when there is one. The second value says whether it was downloaded now."""
     folder = config.DATA / "datasheets"
-    file = folder / (hashlib.sha256(url.encode()).hexdigest()[:24] + (".pdf" if url.endswith(".pdf") else ".html"))
+    file = folder / (hashlib.sha256(url.encode()).hexdigest()[:24] + (".pdf" if url.lower().endswith(".pdf") else ".html"))
     if file.exists():
         return file, False
     body = bytearray()
@@ -98,7 +101,7 @@ def fetch(url: str) -> tuple[Path, bool]:
             body += chunk
             if len(body) > MAX_BYTES:
                 raise ValueError("the document is too large")
-    if url.endswith(".pdf") and not body.startswith(b"%PDF"):
+    if url.lower().endswith(".pdf") and not body.startswith(b"%PDF"):
         raise ValueError("the maker's site did not send a PDF")
     folder.mkdir(parents=True, exist_ok=True)
     part = file.with_suffix(".part")
@@ -128,29 +131,29 @@ class Document:
         return None
 
 
-def check_parts(ids: list[str], load=fetch) -> tuple[list[dict], list[dict]]:
+def check_parts(ids: list[str], load=fetch, catalogue=CATALOGUE, docs=DOCS) -> tuple[list[dict], list[dict]]:
     """Every fact of the chosen parts, each marked as found or not found in the maker's document."""
     documents, sources, parts = {}, [], []
-    for name in dict.fromkeys(f[2] for i in ids for f in CATALOGUE[i][3].values()):
-        source = {"id": name, "url": DOCS[name], "sha256": "", "saved_at": "", "error": ""}
+    for name in dict.fromkeys(f[2] for i in ids for f in catalogue[i][3].values()):
+        source = {"id": name, "url": docs[name], "sha256": "", "saved_at": "", "error": ""}
         try:
-            documents[name] = d = Document(load(DOCS[name])[0])
+            documents[name] = d = Document(load(docs[name])[0])
             source |= {"sha256": d.sha256, "saved_at": d.saved_at}
         except Exception as e:  # a missing or broken document makes facts unconfirmed, it does not stop the work
             source["error"] = f"{type(e).__name__}: {e}"[:300]
         sources.append(source)
     for i in ids:
-        name, block, note, facts = CATALOGUE[i]
+        name, block, note, facts = catalogue[i]
         checked = {}
         for key, (meaning, value, doc, page, pattern) in facts.items():
             hit = None
-            if doc in documents:
+            if pattern and doc in documents:
                 try:
                     hit = documents[doc].find(pattern, page)
                 except Exception as e:
                     next(s for s in sources if s["id"] == doc)["error"] = f"Cannot read it: {type(e).__name__}"
-            checked[key] = {"meaning": meaning, "value": value, "confirmed": hit is not None, "source": DOCS[doc],
-                            "page": hit[0] if hit and DOCS[doc].endswith(".pdf") else None, "quote": hit[1] if hit else ""}
+            checked[key] = {"meaning": meaning, "value": value, "confirmed": hit is not None, "source": docs[doc],
+                            "page": hit[0] if hit and docs[doc].lower().endswith(".pdf") else None, "quote": hit[1] if hit else ""}
         parts.append({"id": i, "name": name, "block": block, "note": note, "facts": checked})
     return parts, sources
 
@@ -161,8 +164,15 @@ def research(ctx: Context) -> Result:
                      f"blocks do not cover. Always included: {ALWAYS}. Everything named in a block is covered by it. Do not name parts yourself.\n\nBlocks:\n{menu}", ctx.brief())
     chosen = {b.id: b.why for b in choice.blocks}
     if not chosen:
-        raise AgentError("Dagsmith has no checked parts for this project yet. It knows soil moisture, a small screen and a small water pump")
-    parts, sources = check_parts([i for i, p in CATALOGUE.items() if p[1] == "controller" or p[1] in chosen])
+        raise AgentError("Dagsmith has no checked parts for this project yet. It knows soil moisture, a small screen, a small water pump, and a desktop sorting machine", "missing_data")
+    if family := FAMILIES.get(next((b for b in chosen if b in FAMILIES), "")):  # a complete design: nothing else is added to it
+        dropped = [f"{BLOCKS[b]}. It cannot be added to this design" for b in chosen if b not in FAMILIES]
+        chosen = {b: why for b, why in chosen.items() if b in FAMILIES}
+        catalogue, docs = reference.load(family).catalogue()
+        parts, sources = check_parts(list(catalogue), catalogue=catalogue, docs=docs)
+    else:
+        dropped = []
+        parts, sources = check_parts([i for i, p in CATALOGUE.items() if p[1] == "controller" or p[1] in chosen])
     for s in sources:
         audit(ctx.db, "datasheet.read", SafetyClass.RESEARCH, "failed" if s["error"] else "ok", f"{s['url']} {s['error']}", ctx.project_id)
     facts = [f for p in parts for f in p["facts"].values()]
@@ -172,7 +182,7 @@ def research(ctx: Context) -> Result:
         for f in p["facts"].values():
             proof = f'"{f["quote"]}"' + (f", page {f['page']}" if f["page"] else "") if f["confirmed"] else "**NOT CONFIRMED, check it yourself**"
             lines.append(f"- {f['meaning']}. {proof}. <{f['source']}>")
-    content = {"blocks": [{"id": k, "why": v} for k, v in chosen.items()], "parts": parts, "sources": sources, "not_covered": choice.not_covered}
+    content = {"blocks": [{"id": k, "why": v} for k, v in chosen.items()], "parts": parts, "sources": sources, "not_covered": [*choice.not_covered, *dropped]} | ({"family": family} if family else {})
     return Result(content, "sources_checked" if all(f["confirmed"] for f in facts) else "partly_confirmed", {"research/parts.md": "\n".join(lines) + "\n"})
 
 

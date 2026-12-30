@@ -74,3 +74,20 @@ The screens are described in [Frontend](FRONTEND.md).
 | D7 | No vector database | SQLite full-text search is enough for one person's library | Built |
 | D10 | One read-only route, `/work`, for everything that is going on | The screens would otherwise ask twice per project every few seconds | Built |
 | D11 | Your own KokoroTTS for reading aloud, with no other voice | You chose it | Built |
+
+## SDLC extension (proposed, not built)
+
+The existing Engineering Project Lifecycle and Dagsmith Core stay as they are. A coordinated Software Development Lifecycle (SDLC) and a Hybrid lifecycle are designed as additions around Core, not a replacement for it. Full design and phased plan are in [docs/research/competitive-analysis/](research/competitive-analysis/); start with `SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md` and `SHARED_CORE_ARCHITECTURE.md`.
+
+| Area | Today | Proposed |
+|---|---|---|
+| Project model | `projects` has status, disciplines and description; no lifecycle or software type | Add `lifecycle_type` (`engineering` default, `software`, `hybrid`) and `project_type` (13 SDLC types plus engineering) by additive migration |
+| Lifecycle stages | Engineering flow is task/artifact driven; no enforced stage records | Separate lifecycle stage records for the 10 engineering stages and 10 SDLC stages; keep `Project.status` backward compatible |
+| Requirements and traceability | Requirements live inside the versioned `EngineeringPlan` | Requirements, user stories, acceptance criteria, risks, ADRs and trace links as queryable records linked to versioned artifacts |
+| QA | Fixed firmware logic tests and manually entered bench results | Generic test plans, cases and runs with six states: `not_executed`, `passed`, `failed`, `skipped`, `blocked`, `inconclusive`; compilation never counts as verification |
+| Delivery | Local project Git auto-commit only; no CI, build, release, deployment or operations subsystem | Git branches/changes/review, CI adapter (CI first), builds/releases with channels, staging and approval-gated production deployment, operations records |
+| Agents | 22 agent definitions (2 Core + 20 specialists) | Keep current 22; add SDLC roles as registry definitions with explicit inputs, outputs, permissions and review boundaries; no 20 new processes |
+| Tools | `capabilities.py`, `eda_registry.py`, `toolcheck.py`, single `safety.run_tool` | Unified adapter manifest and permission levels 1–11 mapped onto existing `SafetyClass` and approvals; MCP and desktop automation deferred |
+| Voice | KokoroTTS `am_liam`, optional local faster-whisper STT; assistant cannot approve | Same Core and same authorization rules; voice can query and propose, never approve physical, production, destructive or other high-impact actions |
+
+Design decisions D12–D25 in [ARCHITECTURE_DECISION_RECORDS.md](research/competitive-analysis/ARCHITECTURE_DECISION_RECORDS.md) extend D1–D11 without changing them. No SDLC schema, API, agent role or UI exists in this checkout yet; implementation phases are listed in the [SDLC roadmap](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md).

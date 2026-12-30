@@ -144,6 +144,8 @@ def evidence(db: Session, project: Project, images: dict[str, str]) -> dict[str,
         raise Refused("The audit is older than the firmware or its tests")
     if firmware.state != "compiled" or firmware.content["board"] != BOARD:
         raise Refused("This firmware was not compiled for the board Dagsmith knows")
+    if family := firmware.content.get("family"):  # the checklist below is about a pump and water
+        raise Refused(f"Dagsmith has no safety checklist for loading {family} firmware yet, so it does not load it")
     build = firmware.content["build"]
     if images["firmware.bin"] != build["binary_sha256"] or any(images[k] != v for k, v in build.get("images", {}).items() if k in images):
         raise Refused("The firmware file is not the one Dagsmith compiled")

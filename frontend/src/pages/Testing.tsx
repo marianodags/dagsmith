@@ -4,7 +4,7 @@ import { Badge, Empty, Field, Loading, Page, Panel, Problem, TaskBadge, typeName
 import { useWork } from '../work'
 import { PLACE } from './Plan'
 import type { Calculation } from './DisciplineViews'
-import type { Simulation } from './SimulationViews'
+import type { Simulation, SorterSimulation } from './SimulationViews'
 
 /** One check of one result. `ran` false: nothing was checked, so there are no counts. */
 type Outcome = { kind: string; tool?: string; ran: boolean; passed: number; look?: number; failed: number; text?: string; open: string[] }
@@ -16,10 +16,11 @@ const count = (checks: { result: Check['result'] }[]) => {
 const passes = (tests: { passed: boolean }[]) => ({ passed: tests.filter((t) => t.passed).length, failed: tests.filter((t) => !t.passed).length })
 
 /** Older reports miss some parts, and newer ones may have more. What is missing is left out, never guessed. */
-function simulation(c: Partial<Simulation>): Outcome[] {
+function simulation(c: Partial<Simulation> | Partial<SorterSimulation>): Outcome[] {
   const { circuit, kicad, scenarios } = c
+  const rules = scenarios?.flatMap((s) => ('checks' in s ? s.checks : s.properties))
   return [
-    ...(scenarios ? [{ kind: 'Firmware logic on this PC', ran: true, ...passes(scenarios.flatMap((s) => s.properties)), text: `${scenarios.length} situations with invented soil.`, open: c.not_simulated ?? [] }] : []),
+    ...(scenarios && rules ? [{ kind: 'Firmware logic on this PC', ran: true, ...passes(rules), text: `${scenarios.length} situations ${c.family ? 'in the digital twin' : 'with invented soil'}.`, open: c.not_simulated ?? [] }] : []),
     ...(circuit ? [{ kind: 'Circuit simulation (ngspice)', tool: circuit.tool, ran: circuit.status === 'ran', ...count(circuit.checks ?? []), text: circuit.summary, open: circuit.not_modelled ?? [] }] : []),
     ...(kicad ? [{ kind: 'Rule check', tool: kicad.tool, ran: kicad.status === 'checked' || kicad.status === 'problems', passed: 0, failed: kicad.violations?.filter((v) => v.severity === 'error').length ?? 0,
       look: kicad.violations?.filter((v) => v.severity !== 'error').length, text: kicad.summary, open: kicad.limits ?? [] }] : []),
@@ -34,7 +35,7 @@ export function outcomes(a: Artifact): Outcome[] {
     case 'FirmwarePackage': return [{ kind: 'Compiled', tool: a.content.build.tool, ran: true, passed: 0, failed: 0, text: 'It compiled. It has never run on a board.', open: [] }]
     case 'TestReport': return [{ kind: 'Firmware logic on this PC', ran: true, ...passes(a.content.logic_tests), open: a.content.not_tested }]
     case 'AuditReport': return [{ kind: 'Paper audit', ran: true, ...count(a.content.checks), text: a.content.conclusion,
-      open: [...a.content.requirements.filter((r) => r.verdict !== 'covered').map((r) => `${r.id} ${r.text}: ${r.reason}`), ...(a.content.calculations_failed ?? [])] }]
+      open: [...a.content.requirements.filter((r) => !['covered', 'PASS', 'NOT APPLICABLE'].includes(r.verdict)).map((r) => `${r.id} ${r.text}: ${r.reason}`), ...(a.content.safety ?? []).filter((x) => !['PASS', 'NOT APPLICABLE'].includes(x.verdict)).map((x) => `${x.name}: ${x.reason}`), ...(a.content.calculations_failed ?? [])] }]
     default: {
       if (!a.type.endsWith('Calculation')) return []
       const c = a.content as Calculation

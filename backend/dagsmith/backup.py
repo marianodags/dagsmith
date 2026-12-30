@@ -1,4 +1,4 @@
-"""Backup and restore. A backup holds the database, projects and library. It leaves out the Windows keychain and the access token.
+"""Backup and restore. A backup holds the database, projects, library, boards and reference builds. It leaves out the Windows keychain and the access token.
 It does hold everything you typed: a key you wrote in a project or a message is in there too, if Dagsmith did not recognise it.
 
 python -m dagsmith.backup                         makes one
@@ -14,7 +14,7 @@ from contextlib import closing, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-from . import config, projects
+from . import config, pcb, projects, reference
 from .safety import is_link
 
 FOLDER = config.HOME / "backups"
@@ -60,7 +60,8 @@ def create() -> Path:
                 raise RuntimeError("The database is damaged or empty, so no backup was made")
             z.write(copy, "data/dagsmith.db")
             # shortcut: this holds off Git only inside this process. Take a lock file when backups run beside Dagsmith often.
-            for name, root, still in (("projects", config.PROJECTS, projects._saving), ("data/library", config.DATA / "library", nullcontext())):
+            for name, root, still in (("projects", config.PROJECTS, projects._saving), ("data/library", config.DATA / "library", nullcontext()),
+                                      ("data/boards", config.DATA / "boards", pcb._files), ("data/reference", config.DATA / "reference", reference._files)):
                 with still:
                     for f in _files(root):
                         z.write(f, f"{name}/{f.relative_to(root).as_posix()}")
@@ -80,7 +81,7 @@ def restore(file: Path, home: Path) -> None:
         if "data/dagsmith.db" not in z.namelist() or any(not n.startswith(("data/", "projects/")) or ".." in n.split("/") for n in z.namelist()):
             raise ValueError("This is not a Dagsmith backup")
         # Only what a backup is made of. An access token or a build setting in it would work for whoever put it there.
-        if odd := [n for n in z.namelist() if n != "data/dagsmith.db" and not n.startswith(("data/library/", "projects/"))]:
+        if odd := [n for n in z.namelist() if n != "data/dagsmith.db" and not n.startswith(("data/library/", "data/boards/", "data/reference/", "projects/"))]:
             raise ValueError(f"This backup holds a file that Dagsmith never puts there, so it was not unpacked: {odd[0][:100]}")
         if any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist()):
             raise ValueError("This backup holds a link to another place. Dagsmith never makes one, so it was not unpacked")

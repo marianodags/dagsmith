@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { makePart, tintPart } from './parts'
 
 const tone = new THREE.Color('white')
-const WIDE: Record<string, number> = { supply: 2, controller: 3, sensor: 0.7, display: 2, motor: 2, fuse: 2, switch: 2, mosfet: 1.2, diode: 1.4, capacitor: 1.2, resistor: 1.4, pot: 2, tank: 2, unheard: 2 }
+const WIDE: Record<string, number> = { supply: 2, controller: 3, sensor: 0.7, display: 2, motor: 2, fuse: 2, switch: 2, mosfet: 1.2, diode: 1.4, power_diode: 1.4, capacitor: 1.2, resistor: 1.4, pot: 2, tank: 2, unheard: 2 }
 const materials = (group: THREE.Group) => {
   const found: THREE.MeshBasicMaterial[] = []
   group.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) found.push(m as THREE.MeshBasicMaterial) })

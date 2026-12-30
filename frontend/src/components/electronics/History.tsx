@@ -81,7 +81,7 @@ export function Compare({ first = '' }: { first?: string }) {
         <p>{pair.made.same_netlist ? 'Both runs used the same netlist.' : 'The netlists are different.'} {pair.made.same_simulator ? 'Both used the same simulator.' : 'The simulators are different.'} <span className="text-dim">Both are simulations. That they agree does not prove the real circuit.</span></p>
         {pair.made.notes?.length > 0 && <ul aria-label="Notes" className="list-disc space-y-1 break-words pl-5">{pair.made.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
         {pair.made.rows.length ? <Table caption="" head={['Name', 'A', 'B', 'Difference']} rows={pair.made.rows.map((r) => [r.name, eng(r.a, r.unit, 5), eng(r.b, r.unit, 5), typeof r.difference_percent === 'number' ? `${+r.difference_percent.toPrecision(3)} %` : <span className="text-dim">Not known</span>])} /> : <p className="text-dim">The runs have no measurement in common.</p>}
-        {fits ? <Waves key={pair.a.id + pair.b.id} title="Both runs" traces={[...traces(wa.x.values, wa.y, 'A: '), ...traces(wb.x.values, wb.y, 'B: ')]} xName={wa.x.name} xUnit={wa.x.unit} frequency={[pair.a, pair.b].every((r) => r.analysis.kind === 'ac' || r.analysis.kind === 'noise')} />
+        {fits ? <Waves key={pair.a.id + pair.b.id} title="Both runs" traces={[...traces(wa.x.values, wa.y, 'A: ', 3, wa.reduced ?? null), ...traces(wb.x.values, wb.y, 'B: ', 3, wb.reduced ?? null)]} xName={wa.x.name} xUnit={wa.x.unit} frequency={[pair.a, pair.b].every((r) => r.analysis.kind === 'ac' || r.analysis.kind === 'noise')} />
           : <p className="text-dim">The waveforms do not share an axis, so they are not drawn together.</p>}
       </div></Panel>}
     </div>

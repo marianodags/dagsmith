@@ -1,8 +1,8 @@
 # From circuit to board
 
-Dagsmith makes a schematic and has it checked. It does not make a board.
+Dagsmith draws the schematic of a checked circuit and can make a two-layer board from the same wiring. It never orders a board, and no board from it was ever built.
 
-## What works today
+## Steps
 
 | Step | Who does it | State |
 |---|---|---|
@@ -10,16 +10,23 @@ Dagsmith makes a schematic and has it checked. It does not make a board.
 | KiCad schematic and netlist, in `electronics/kicad/` of the project | Dagsmith | Supported |
 | Electrical rule check of the schematic (`kicad-cli sch erc`) | KiCad, started by Dagsmith | Supported, when KiCad is installed |
 | Simulation of the pump switch | ngspice, started by Dagsmith | Supported, with generic part models |
+| Footprints and places of the parts | Dagsmith, from KiCad's library | Supported for the watering circuit, the power supply and the Microfactory |
+| Track widths | Dagsmith, IPC-2221 formula for 10 °C warmer | Calculated, not measured |
+| Tracks and ground area, two layers | Dagsmith's own simple router, because KiCad has none | Supported. A dense board can end as "not routed" |
+| Board rule check (`kicad-cli pcb drc`) | KiCad, started by Dagsmith | Supported |
+| Gerber, drill, position and parts files, layer drawing, picture | KiCad, started by Dagsmith | Supported, only for a board without errors |
+| Ordering a board | Nobody | Unavailable |
 
-## What does not work today
+Open Electronics, then Board, and choose a project. A board can be made before you approved its circuit, and it says so then.
 
-| Step | State |
-|---|---|
-| Footprints. None are chosen, and pin numbers are pin names | Unavailable. Set both yourself in KiCad |
-| Board layout, placing parts, routing | Unavailable. Draw it yourself in KiCad |
-| Board rule check (`kicad-cli pcb drc`) | Unavailable. KiCad has it, Dagsmith does not use it |
-| Gerber, drill and placement files | Unavailable. KiCad can export them, Dagsmith does not |
-| Ordering a board | Unavailable |
+## What a board without errors does not prove
+
+- The check uses KiCad's usual limits, not those of a factory. Load the limits of your board maker into KiCad and check again.
+- The schematic has pin names and the board has pad numbers, so KiCad cannot compare the two. The pads come from the same checked wiring, and a person must compare them.
+- Heat, radio noise and mechanical fit were not checked.
+- The watering board has no protection against a reversed 5 V supply.
+- The power supply board needs a factory that can make 0.15 mm gaps and 0.2 mm tracks. KiCad warns that the name of Q1 is cut off at the edge.
+- The two rows for the ESP32 board are 25.4 mm apart, as in Espressif's drawing. Copies of that board can differ, so measure yours.
 
 ## If you draw the board yourself
 

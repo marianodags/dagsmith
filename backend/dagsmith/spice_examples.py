@@ -23,6 +23,20 @@ def m(kind: str, signal: str, name: str, expected: float | None = None, percent:
     return {"kind": kind, "signal": signal, "name": name, **where} | ({"expected": expected, "tolerance_percent": percent} if expected is not None else {})
 
 
+def _amplifier():
+    """The common-emitter amplifier: its gain at a frequency as a complex number, and its current without a signal."""
+    base, feed = 12 * 10 / 57, 1 / (1 / 47e3 + 1 / 10e3)
+    current = solve(lambda i: base - i / 150 * feed - drop(i, 1e-14) - i * (1 + 1 / 150) * 1000, 1e-6, 0.01)
+
+    def gain(f: float) -> complex:
+        s = 2j * math.pi * f
+        into = 150 * VT / current + 151 * (100 + 1 / (1 / 900 + s * 100e-6))
+        all_in = 1 / (1 / feed + 1 / into)
+        amps = 150 / into * all_in / (all_in + 1 / (s * 10e-6))
+        return -amps * 4.7e3 * 10e3 / (4.7e3 + 10e3 + 1 / (s * 10e-6))
+    return gain, current
+
+
 def _all() -> list[dict]:
     rc = 1e3 * 100e-9
     gain = 1e5  # of the op-amp
@@ -45,6 +59,22 @@ def _all() -> list[dict]:
     held = solve(lambda v: (5 - v) / 70 - 10 * ((gate - 3) * v - v * v / 2), 0, gate - 3)
     relay = (5 - held) / 70
     noise = math.sqrt(4 * 1.380649e-23 * 300.15 * 1000)
+    # High-pass: size and angle of j w RC / (1 + j w RC)
+    edge = 1 / (2 * math.pi * rc)
+    # Zener: past its breakdown the voltage is BV + Vt ln(I / IBV). The resistor's current is the load's and the Zener's together.
+    zener = lambda volts: solve(lambda v: (volts - v) / 220 - v / 1000 - 0.02 * math.exp((v - 5.1) / VT), 0, 6)
+    gain_at, collector = _amplifier()
+    # Boost: over a whole period the coil's voltage is 0 on average: Vin = D I Ron + (1 - D) (Vout + Vd), with I = Vout / (R (1 - D)).
+    lift = solve(lambda v: 5 - 0.6 * v / (25 * 0.4) * 0.01 - 0.4 * (v + drop(v / (25 * 0.4), 1e-6, 1, 0.02)), 5, 13)
+    coil_amps = lift / (25 * 0.4)
+    swing = (5 - coil_amps * 0.01) * 0.6 / (100e3 * 100e-6)
+    # PWM: the MOSFET in its linear part, with the gate behind 100 ohm and 100 kohm
+    pwm_gate = 5 * 100e3 / 100.1e3
+    left = solve(lambda v: (12 - v) / 10 - 5 * ((pwm_gate - 2) * v - v * v / 2), 0, 2)
+    load = (12 - left) / 10
+    # Battery: 3000 F behind 0.1 ohm, 1 A until the charger's 4.2 V less its own 1 mohm is reached, then e^(-t / ((R + Ro) C))
+    full = (4.2 - 1 * 0.101 - 3) * 3000 / 1
+    fade = 0.101 * 3000
     return [
         {"id": "divider", "name": "Voltage divider", "group": "Basics", "what": "Two resistors share 12 V.",
          "netlist": "Voltage divider\nV1 in 0 DC 12\nR1 in out 10k\nR2 out 0 4.7k\n.end\n",
@@ -123,6 +153,48 @@ def _all() -> list[dict]:
          "analysis": {"kind": "noise", "output": "v(out)", "source": "V1", "sweep": "dec", "points": 10, "start": 1, "stop": 1e5},
          "measures": [m("at", "onoise", "Noise density at 1 kHz", noise, 0.1, at=1000), m("total", "onoise", "Noise from 1 Hz to 10 kHz", noise * math.sqrt(9999), 0.1, **{"from": 1, "to": 10000})],
          "formula": "Density = sqrt(4 k T R), with k = 1.380649e-23 J/K and T = 300.15 K. Over a range it is that times sqrt(the width of the range)", "assumptions": ["27 degrees C", "Heat noise only. A real resistor also has noise that grows towards low frequencies"]},
+        {"id": "rc-highpass", "name": "RC high-pass filter", "group": "Filters", "what": "Lets high frequencies through and stops DC. The corner is where the output has fallen by 3 dB.",
+         "netlist": "RC high-pass\nV1 in 0 DC 0 AC 1\nC1 in out 100n\nR1 out 0 1k\n.end\n",
+         "analysis": {"kind": "ac", "sweep": "dec", "points": 100, "start": 10, "stop": 1e5},
+         "measures": [m("at", "v(out)", "Output at the corner", 1 / math.sqrt(2), 0.1, at=edge), m("phase", "v(out)", "Phase at the corner", 45, 0.1, at=edge), m("at", "v(out)", "Output ten times below the corner", 1 / math.sqrt(101), 0.1, at=edge / 10)],
+         "formula": "f = 1 / (2 pi R C). Output = x / sqrt(1 + x^2), with x = frequency / f. At the corner that is 1/sqrt(2), and the output is 45 degrees early", "assumptions": ["Nothing is connected to the output", "The input is 1 V at every frequency"]},
+        {"id": "zener", "name": "Zener regulator", "group": "Power", "what": "The input rises from 0 to 15 V. From about 6.2 V on, the Zener diode holds the output near 5.1 V.",
+         "netlist": "Zener regulator\nV1 in 0 DC 12\nR1 in out 220\nD1 0 out DZ\nR2 out 0 1k\n.model DZ D(IS=1e-14 N=1 BV=5.1 IBV=20m)\n.end\n",
+         "analysis": {"kind": "dc", "source": "V1", "start": 0, "stop": 15, "step": 0.05},
+         "measures": [m("at", "v(out)", "Output at 5 V, too low to regulate", 5 * 1000 / 1220, 0.05, at=5), *(m("at", "v(out)", f"Output at {v} V", zener(v), 0.05, at=v) for v in (10, 12, 15))],
+         "formula": "Below: Vin x R2 / (R1 + R2). Above: (Vin - Vz) / R1 = Vz / R2 + Iz, with Iz = IBV x e^((Vz - BV) / Vt), solved for Vz",
+         "assumptions": ["The Zener model is made up: 5.1 V at 20 mA and a very sharp bend. A real one is softer, differs by 5% from part to part and moves with the temperature", "At 15 V the Zener takes about 40 mA and turns 0.2 W into heat. The model does not get warm"]},
+        {"id": "common-emitter", "name": "Transistor amplifier", "group": "Amplifiers", "what": "One NPN transistor makes a small signal about 27 times larger and turns its sign around.",
+         "netlist": "Common-emitter amplifier\nV2 in 0 DC 0 AC 1\nC1 in base 10u\nV1 vcc 0 DC 12\nR1 vcc base 47k\nR2 base 0 10k\nQ1 col base emit QX\nR3 vcc col 4.7k\nR4 emit mid 100\nR5 mid 0 900\nC2 mid 0 100u\nC3 col out 10u\nR6 out 0 10k\n.model QX NPN(IS=1e-14 BF=150)\n.end\n",
+         "analysis": {"kind": "ac", "sweep": "dec", "points": 100, "start": 1, "stop": 1e5},
+         "measures": [m("at", "v(out)", "Gain at 1 kHz", abs(gain_at(1000)), 0.2, at=1000), m("at", "v(out)", "Gain at 20 Hz", abs(gain_at(20)), 0.2, at=20), m("phase", "v(out)", "Phase at 20 Hz", math.degrees(math.atan2(gain_at(20).imag, gain_at(20).real)), 0.2, at=20)],
+         "formula": f"First the current without a signal: Vb - Ib x Rb = Vbe + Ie x (R4 + R5), Vbe = Vt ln(Ic / Is), which gives Ic = {collector * 1000:.3f} mA. Then gm = Ic / Vt, and gain = -BF x Vb / Zin x (R3 beside R6), with Zin = BF / gm + (BF + 1) x Ze and every capacitor as 1 / (j 2 pi f C)",
+         "assumptions": ["The input is 1 V in the calculation only. This analysis is for very small signals: a real output cannot leave the 12 V supply, so keep the real input below about 0.1 V", "The transistor is the simplest one: a fixed current gain of 150, no Early effect, no capacitances. A real one varies from part to part, and its gain falls at high frequencies"]},
+        {"id": "boost", "name": "Boost converter", "group": "Power", "what": "A switch that is on for 60% of the time makes about 12 V from 5 V.",
+         "netlist": "Boost converter, 100 kHz, on for 60% of the time\nV1 vin 0 DC 5\nL1 vin sw 100u IC=1.2\nS1 sw 0 gate 0 SX\nV2 gate 0 PULSE(0 5 0 10n 10n 5.99u 10u)\nD1 sw out DX\nC1 out 0 22u IC=12\nR1 out 0 25\n"
+                    ".model SX SW(VT=2.5 VH=0 RON=10m ROFF=10meg)\n.model DX D(IS=1e-6 N=1 RS=0.02)\n.end\n",
+         "analysis": {"kind": "tran", "step": 1e-7, "stop": 1e-2, "start": 0, "max_step": 1e-7, "uic": True},
+         "measures": [m("avg", "v(out)", "Average output against Vin / (1 - D)", 12.5, 5, **{"from": 9e-3, "to": 1e-2}), m("avg", "v(out)", "Average output with the losses", lift, 0.5, **{"from": 9e-3, "to": 1e-2}),
+                      m("avg", "i(l1)", "Average coil current", coil_amps, 0.5, **{"from": 9e-3, "to": 1e-2}), m("pp", "i(l1)", "Ripple of the coil current in the last period", swing, 1, **{"from": 9.99e-3, "to": 1e-2}),
+                      m("pp", "v(out)", "Ripple of the output in the last period", lift / 25 * 0.6 / (100e3 * 22e-6), 2, **{"from": 9.99e-3, "to": 1e-2})],
+         "formula": "Vout = Vin / (1 - D), D = 0.6. With the losses: Vin = D x I x Ron + (1 - D) x (Vout + Vd), I = Vout / (R x (1 - D)). Ripple of the coil = (Vin - I x Ron) x D / (f x L), of the output = Vout / R x D / (f x C)",
+         "assumptions": ["5% is allowed against Vin / (1 - D) because that formula forgets the losses. The diode alone takes about 0.4 V. The second value counts the losses", "It starts near its final state, and the average is taken after 9 ms, eight times the 1.1 ms in which the slow swing dies away",
+                         "The coil current never reaches 0. The formulas hold only then", "Nothing controls the switch here. With another load or input the output changes, and without a load it rises until a part breaks", "The capacitor has no resistance of its own. In a real circuit that makes the ripple larger"]},
+        {"id": "pwm-load", "name": "MOSFET dims a load with PWM", "group": "Power", "what": "A MOSFET turns a 12 V heater or lamp on and off 1000 times a second, on for 30% of the time.",
+         "netlist": "MOSFET PWM load\nV1 vcc 0 DC 12\nV2 vcc top DC 0\nR1 top drain 10\nM1 drain gate 0 0 MX\nV3 pin 0 PULSE(0 5 0 100n 100n 299.9u 1m)\nR2 pin gate 100\nR3 gate 0 100k\n.model MX NMOS(LEVEL=1 VTO=2 KP=5)\n.end\n",
+         "analysis": {"kind": "tran", "step": 1e-6, "stop": 4e-3},
+         "measures": [m("at", "i(v2)", "Load current when on", load, 0.1, at=1.5e-4), m("at", "v(drain)", "Voltage left across the MOSFET", left, 0.5, at=1.5e-4), m("avg", "i(v2)", "Average load current", 0.3 * load, 0.2, **{"from": 0, "to": 4e-3}), m("rms", "i(v2)", "RMS load current", math.sqrt(0.3) * load, 0.2, **{"from": 0, "to": 4e-3})],
+         "formula": "On: KP x ((Vgs - Vto) Vds - Vds^2 / 2) = (12 V - Vds) / R1, Vgs = 5 V x R3 / (R2 + R3). Average = D x I, RMS = sqrt(D) x I. The heat in the load is RMS^2 x R1, so it is D times that of full power",
+         "assumptions": [LEVEL1, "The load is a plain resistor. A motor or a relay is a coil and needs a diode: see the example with the coil", "A cold lamp takes many times its normal current for a moment. That is not in it", "The MOSFET has no gate capacitance here, so it switches as fast as the pin. In a real one the 100 ohm and the gate charge slow it down",
+                         "V2 is 0 V. It is only there to measure the current"]},
+        {"id": "battery", "name": "Charging a battery", "group": "Power", "what": "1 A until the battery is at 4.2 V, then a constant 4.2 V while the current fades away.",
+         "netlist": "Battery charging, constant current then constant voltage\nB1 0 plus I={min(1,(4.2-v(plus))/1m)}\nV1 plus bat DC 0\nR1 bat cell 0.1\nC1 cell 0 3000\n.ic v(cell)=3\n.end\n",
+         "analysis": {"kind": "tran", "step": 1, "stop": 4800},
+         "measures": [m("at", "v(bat)", "Battery voltage after 20 minutes", 3 + 1200 / 3000 + 0.1, 0.05, at=1200), m("at", "i(v1)", "Current after 20 minutes", 1, 0.05, at=1200), m("at", "v(bat)", "Battery voltage near the end", 4.2 - 0.001 * math.exp(-(4500 - full) / fade), 0.05, at=4500),
+                      m("at", "i(v1)", "Current one time constant after the change", math.exp(-1), 0.5, at=full + fade), m("avg", "i(v1)", "Average current", (full + fade * (1 - math.exp(-(4800 - full) / fade))) / 4800, 0.1, **{"from": 0, "to": 4800})],
+         "formula": f"First V = 3 V + I x t / C + I x R1. The change comes at t = (4.2 V - I x (R1 + Ro) - 3 V) x C / I = {full:.0f} s. After it I = 1 A x e^(-(t - {full:.0f} s) / ((R1 + Ro) x C)), with Ro = 1 mohm of the charger",
+         "assumptions": ["The battery model is very simple: a capacitor of 3000 F, which takes 1 Ah between 3.0 and 4.2 V, behind 0.1 ohm. The voltage of a real lithium cell does not rise in a straight line, and its resistance changes with charge, age and temperature. So the times here are not those of your battery",
+                         "The charger is a formula, not a chip. It does not stop at a low current, does not start gently and knows no temperature", "Never charge a lithium cell from this circuit. A real charger needs a charging chip and the limits from the cell's datasheet"]},
     ]
 
 

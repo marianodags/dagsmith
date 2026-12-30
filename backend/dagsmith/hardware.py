@@ -215,11 +215,15 @@ class ApprovalOut(BaseModel):
     concerns: list[str]  # what the auditor did not like, so nobody approves without having seen it
 
 
+OPEN = ("not_covered", "not_proven", "FAIL", "BLOCKED", "NOT TESTED")  # verdicts that you must see before you approve. The first two are from older audits
+
+
 def approval_out(db: Session, a: PhysicalApproval) -> ApprovalOut:
     times = {k: _iso(getattr(a, k)) for k in ("created_at", "expires_at", "decided_at", "used_at")}
     report = db.scalar(select(Artifact).where(Artifact.project_id == a.project_id, Artifact.type == "AuditReport").order_by(Artifact.version.desc()).limit(1))
     audited = report.content if report else {}
-    concerns = [*(f"Calculation: {c}" for c in audited.get("calculations_failed", [])), *audited.get("concerns", []), *(f"{r['verdict'].replace('_', ' ').capitalize()}: {r['text']}" for r in audited.get("requirements", []) if r["verdict"] in ("not_covered", "not_proven"))]
+    concerns = [*(f"Calculation: {c}" for c in audited.get("calculations_failed", [])), *audited.get("concerns", []), *(f"{r['verdict'].replace('_', ' ').capitalize()}: {r['text']}" for r in audited.get("requirements", []) if r["verdict"] in OPEN),
+                *(f"Protection {s['verdict']}: {s['name']}. {s['reason']}" for s in audited.get("safety", []) if s["verdict"] in OPEN)]
     tests = db.scalar(select(Artifact).where(Artifact.project_id == a.project_id, Artifact.type == "TestReport").order_by(Artifact.version.desc()).limit(1))
     told = core._with_bench(db, tests).get("bench_tests", []) if tests else []
     concerns = [*(f"A bench test that you reported: {t['do']}. Result: {t['result']}" for t in told if t.get("reported") == "failed"), *concerns]

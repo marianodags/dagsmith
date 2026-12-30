@@ -230,11 +230,13 @@ def test_dialect_differences_are_named():
 # --- the examples and their formulas ---
 
 def test_every_example_is_complete_and_can_be_read():
-    assert {e["id"] for e in EXAMPLES} == {"divider", "rc-charge", "rc-lowpass", "rlc", "opamp", "rectifier", "flyback", "buck", "inverter", "nand", "noise", "mcu-led", "thermistor-relay"}
+    assert {e["id"] for e in EXAMPLES} == {"divider", "rc-charge", "rc-lowpass", "rlc", "opamp", "rectifier", "flyback", "buck", "inverter", "nand", "noise", "mcu-led", "thermistor-relay",
+                                         "rc-highpass", "zener", "common-emitter", "boost", "pwm-load", "battery"}
     for e in EXAMPLES:
         net = spice.read(e["netlist"])
         spice.plan(e["analysis"], net)
         assert e["id"] != "mcu-led" or "No firmware runs" in e["assumptions"][0]
+        assert e["id"] != "battery" or "battery model is very simple" in e["assumptions"][0]
         assert any("expected" in m for m in spice._measures(e["measures"], net, e["analysis"]["kind"])) and e["formula"] and e["assumptions"], e["id"]
 
 

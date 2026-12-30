@@ -5,7 +5,9 @@ import { Checks, Proof, PROOF } from '../components/Proof'
 import { Copyable, FoldedList, Table } from '../components/Table'
 import { ConceptView, DocumentsView, SoftwareView, SystemsView } from './DesignViews'
 import { CalculationView, DiagnosisView, ProcurementView } from './DisciplineViews'
-import { SimulationView } from './SimulationViews'
+import { Quote } from './Knowledge'
+import { AuditJudged } from './AuditViews'
+import { SimulationView, SorterSimulationView } from './SimulationViews'
 import { Badge, Facts, Field, List, Loading, Panel, Problem, typeName, useAction, when, words, type Tone } from '../ui'
 
 export const Source = ({ a }: { a: Artifact }) => (
@@ -81,10 +83,17 @@ function CircuitView({ c, shared }: { c: Circuit; shared?: Picking }) {
 
 const share = (x: [number, number] | null) => (x ? `${((100 * x[0]) / x[1]).toFixed(1)}%, ${x[0].toLocaleString()} of ${x[1].toLocaleString()} bytes` : 'unknown')
 
+const SorterRules = ({ f }: { f: Extract<Firmware, { family: 'microfactory' }> }) => (
+  <>
+    <p>Version {f.firmware_version}, protocol {f.protocol}. The belt runs at {f.limits.belt_speed_mm_s} mm a second. It stops when the PC is silent for {f.limits.host_silence_ms / 1000} s, or after {f.limits.questions_to_the_camera} questions to the camera without an answer. An object goes to the unknown bin when the camera is less than {f.limits.sure_percent}% sure.</p>
+    <p className="text-dim">{f.limits.why}.</p>
+  </>
+)
+
 const FirmwareView = ({ f }: { f: Firmware }) => (
   <div className="space-y-4">
-    <p>Starts watering at {f.limits.dry_percent}% moisture, stops at {f.limits.wet_percent}%. The pump runs {f.limits.max_run_seconds} seconds at most, then rests {f.limits.rest_minutes} minutes.{f.limits.max_daily_seconds && ` It locks after ${f.limits.max_daily_seconds} seconds of pumping in 24 hours.`}</p>
-    <p className="text-dim">Why, in the AI model's opinion: {f.limits.why}</p>
+    {f.family ? <SorterRules f={f} /> : <><p>Starts watering at {f.limits.dry_percent}% moisture, stops at {f.limits.wet_percent}%. The pump runs {f.limits.max_run_seconds} seconds at most, then rests {f.limits.rest_minutes} minutes.{f.limits.max_daily_seconds && ` It locks after ${f.limits.max_daily_seconds} seconds of pumping in 24 hours.`}</p>
+    <p className="text-dim">Why, in the AI model's opinion: {f.limits.why}</p></>}
     <List title="Before first use" tone="text-warn" items={f.notes} />
     <div className="grid items-start gap-5 @3xl:grid-cols-2">
       <div>
@@ -96,6 +105,9 @@ const FirmwareView = ({ f }: { f: Firmware }) => (
       </div>
       <Table caption="Pins in the firmware" head={['Name', 'Pin']} rows={Object.entries(f.pins).map(([name, pin]) => [<Id>{name}</Id>, <Id>GPIO{pin}</Id>])} />
     </div>
+    {f.family && <Table caption="Fault codes" head={['Code', 'Meaning', 'What to do']} rows={f.fault_codes.map((c) => [<Id>{c.code}</Id>, c.meaning, c.action])} />}
+    {f.family && <details><summary className="cursor-pointer font-semibold">Numbers in the firmware ({f.numbers.length})</summary>
+      <Table caption="" head={['Name', 'Value', 'Source']} rows={f.numbers.map((n) => [<Id>{n.name}</Id>, `${n.value} ${n.unit}`, n.source])} /></details>}
   </div>
 )
 
@@ -123,7 +135,7 @@ const VERDICT: Record<string, [string, Tone]> = {
   needs_physical_test: ['Needs a real test', 'warn'], not_reviewed: ['Not reviewed', 'dim'], not_proven: ['Not proven', 'bad'],
 }
 
-const AuditView = ({ a }: { a: Audit }) => (
+const AuditView = ({ a }: { a: Audit }) => a.reviewer ? <AuditJudged a={a} opinions={VERDICT} /> : (
   <div className="space-y-4">
     <p className="font-medium">{a.conclusion}</p>
     <Checks checks={a.checks} />
@@ -170,7 +182,7 @@ function view(a: Artifact, shared?: Picking): [string, ReactNode] {
     case 'ConceptReport': return ['Concepts', <ConceptView c={a.content} />]
     case 'SystemsReport': return ['Traceability and power', <SystemsView c={a.content} />]
     case 'SoftwarePackage': return ['PC program', <SoftwareView c={a.content} />]
-    case 'SimulationReport': return ['Simulation', <SimulationView c={a.content} />]
+    case 'SimulationReport': return ['Simulation', a.content.family ? <SorterSimulationView c={a.content} /> : <SimulationView c={a.content} />]
     case 'DocumentSet': return ['Documents', <DocumentsView c={a.content} />]
     case 'ProcurementList': return ['Shopping list', <ProcurementView c={a.content} />]
     case 'DiagnosisReport': return ['Diagnosis', <DiagnosisView c={a.content} />]
@@ -194,9 +206,28 @@ export const About = ({ a }: { a: Artifact }) => (
       ['Written by', a.model.startsWith('fixed rules') ? 'Fixed rules, no AI model' : <span className="text-teal">AI model, {a.model}</span>], ['State', words(a.state)], ['Approval', approval(a)],
       ['Made from', !a.made_with ? 'Not recorded' : Object.entries(a.made_with.inputs).map(([k, v]) => `${typeName(k)} ${v}`).join(', ') || 'Your description'],
       ...(a.made_with?.tools.length ? [['Tools', [...new Set(a.made_with.tools.map((t) => t.tool))].join(', ')]] : []),
+      ...(a.made_with?.library ? [['Read from your library', a.made_with.library.read.join(', ')]] : []),
     ] as [string, ReactNode][]).map(([name, value]) => <div key={name} className="flex gap-1.5"><dt className="text-dim">{name}</dt><dd className="min-w-0 break-words">{value}</dd></div>)}
   </dl>
 )
+
+function LibraryQuotes({ a }: { a: Artifact }) {
+  const used = a.made_with?.library
+  if (!used) return null
+  return (
+    <section aria-label="Quotes from your library" className="space-y-3 border-t border-line pt-3">
+      <h3 className="font-semibold">Quotes from your library</h3>
+      {used.quotes.map((q, i) => (
+        <div key={i} className="space-y-2 rounded-md border border-line p-3">
+          <Quote {...q} />
+          <div className="border-l-2 border-teal pl-3"><p className="text-xs font-medium text-teal">What the model used it for</p><p className="break-words">{q.used_for}</p></div>
+        </div>
+      ))}
+      <p className="text-dim">{used.quotes.length ? 'Dagsmith checked that these words are in the document, not that they are true or fit this design.' : 'The model saw passages of your documents, but no quote of it was kept.'}</p>
+      {used.dropped > 0 && <p className="text-warn">{used.dropped} {used.dropped === 1 ? 'quote was' : 'quotes were'} left out: the words are not in the document.</p>}
+    </section>
+  )
+}
 
 /**
  * One result: what it is, how far it was checked, its content, then the decision if it needs one. Every page shows results through this.
@@ -207,7 +238,7 @@ export function ArtifactPanel({ a, decided, shared, beside = false }: { a: Artif
   return (
     <Panel title={title} className="@container">
       {/* The decision comes last, so the warnings, the wiring and the checks are read before the buttons. */}
-      <div className="space-y-4">{beside && !a.needs_decision ? <p className="text-dim">{PROOF[a.state] ?? words(a.state)}</p> : <><About a={a} /><Proof a={a} /></>}{body}<Approval a={a} decided={decided} /></div>
+      <div className="space-y-4">{beside && !a.needs_decision ? <p className="text-dim">{PROOF[a.state] ?? words(a.state)}</p> : <><About a={a} /><Proof a={a} /></>}{body}<LibraryQuotes a={a} /><Approval a={a} decided={decided} /></div>
     </Panel>
   )
 }

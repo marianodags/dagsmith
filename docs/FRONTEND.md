@@ -29,6 +29,7 @@ Addresses live after the `#`, so a page can be linked and the back button works.
 | `#/projects` | Projects | `Projects.tsx` |
 | `#/projects/<id>/<tab>` | One project: overview, plan, research, design, build, simulation, testing, audit, documents, files, history | `ProjectWorkspace.tsx`, `Plan.tsx` |
 | `#/assistant` (old: `#/talk`) | Assistant | `Talk.tsx` |
+| `#/components` | Real parts with proven numbers | `Components.tsx` |
 | `#/agents` | Agents and workflow | `AgentCenter.tsx` |
 | `#/workspace` | All results of all projects | `Workspace.tsx` |
 | `#/workspace/<project>/<result>` | Engineering workspace: results and tasks on the left, the document, workflow, systems and files in the middle, facts and proof on the right, activity, tests, errors and history below | `Workspace.tsx` |
@@ -91,9 +92,10 @@ The schematic is drawn from the joints in the netlist, so it is not the original
 | Knowledge | `/knowledge/documents`, `/knowledge/search`, `/knowledge/ask` |
 | Safety center | `/hardware/ports`, `/projects/{id}/hardware/approvals`, `/hardware/approvals/{id}/...`, `/artifacts/{id}/bench-results`, `/events` |
 | Electronics | `/electronics/examples`, `/parse`, `/runs`, `/compare`, `/export`, `/tools`, `/recommend`, `/projects/{id}/pump-switch` |
-| Agents | `/agents`, `/disciplines`, `/capabilities`, `/models` |
+| Agents | `/agents`, `/registry`, `/disciplines`, `/capabilities`, `/models` |
 | Simulation and tests | `/projects/{id}/artifacts`, `/artifacts/{id}/bench-results` |
-| Settings | `/settings`, `/overview`, `/providers`, `/models`, `/capabilities`, `/tool-checks`, `/tools/{id}/check`, `/backups`, `/voice/status` |
+| Components | `/components`, `/components/shortlist` |
+| Settings | `/settings`, `/overview`, `/providers`, `/providers/health`, `/models`, `/capabilities`, `/tool-checks`, `/tools/{id}/check`, `/backups`, `/voice/status` |
 
 Every request carries the access token. A key that was saved is never sent back to the page.
 

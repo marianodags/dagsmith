@@ -365,3 +365,12 @@ def test_a_refused_request_is_on_record(s):
     with pytest.raises(Refused):
         ask(s)
     assert trail(s) == [("request", "refused")]
+
+
+def test_a_machine_without_its_own_checklist_is_never_loaded(s):
+    """The checklist is about a pump. Ticking it says nothing about a belt, a servo and a stop button."""
+    made = s.scalar(select(Artifact).where(Artifact.type == "FirmwarePackage"))
+    made.content = {**firmware(), "family": "microfactory"}
+    s.commit()
+    with pytest.raises(Refused, match="no safety checklist"):
+        ask(s)

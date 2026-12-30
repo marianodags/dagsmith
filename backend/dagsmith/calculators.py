@@ -1,5 +1,5 @@
 """Textbook formulas as pure functions. Units are in the names. Material values and limits are always inputs."""
-from math import acos, atan, atan2, cos, degrees, hypot, pi, radians, sin
+from math import acos, atan, atan2, cos, degrees, exp, hypot, pi, radians, sin, sqrt
 
 G = 9.80665  # standard gravity, m/s2
 
@@ -7,16 +7,46 @@ G = 9.80665  # standard gravity, m/s2
 # --- electrical ---
 
 def cable_voltage_drop(supply_v, current_a, length_m, area_mm2, resistivity_ohm_mm2_per_m, max_drop_percent):
-    drop = current_a * resistivity_ohm_mm2_per_m * 2 * length_m / area_mm2
-    return {"drop_v": drop, "drop_percent": 100 * drop / supply_v}
+    ohm = resistivity_ohm_mm2_per_m * 2 * length_m / area_mm2
+    return {"resistance_mohm": 1000 * ohm, "drop_v": current_a * ohm, "drop_percent": 100 * current_a * ohm / supply_v, "heat_w": current_a**2 * ohm}
 
 
 def wire_current(load_w, supply_v, wire_limit_a):
     return {"current_a": load_w / supply_v}
 
 
-def fuse_size(load_a, headroom_factor, fuse_a, wire_limit_a):
-    return {"smallest_fuse_a": load_a * headroom_factor}
+def wire_heat(current_a, rated_a, rated_rise_k, ambient_c, insulation_c):
+    rise = rated_rise_k * (current_a / rated_a) ** 2
+    return {"rise_k": rise, "allowed_rise_k": insulation_c - ambient_c, "wire_c": ambient_c + rise}
+
+
+def fuse_size(load_a, headroom_factor, start_a, start_factor, fuse_a, wire_limit_a):
+    """Three limits at once, because the normal current alone never picks a fuse."""
+    return {"smallest_fuse_a": load_a * headroom_factor, "smallest_for_start_a": start_a / start_factor}
+
+
+def fuse_pair(near_supply_a, near_load_a, needed_ratio):
+    return {"ratio": near_supply_a / near_load_a}
+
+
+def motor_start(rated_v, stall_a, supply_v, series_ohm, limit_a, part_a):
+    """A motor that stands still is only a resistor, so it starts with its blocked current."""
+    winding = rated_v / stall_a
+    start = supply_v / (winding + series_ohm)
+    return {"winding_ohm": winding, "start_a": start, "limited_a": min(start, limit_a)}
+
+
+def connector_pin(load_a, pins, headroom_factor, pin_a, supply_v, rated_v):
+    return {"smallest_pin_a": headroom_factor * load_a / pins}
+
+
+def rail_budget(rail_v, steady_a, extra_a, headroom_factor, source_a):
+    worst = steady_a + extra_a
+    return {"worst_a": worst, "worst_w": worst * rail_v, "smallest_source_a": worst * headroom_factor}
+
+
+def switch_contact(load_a, headroom_factor, contact_a):
+    return {"smallest_contact_a": load_a * headroom_factor}
 
 
 def led_resistor(supply_v, forward_v, resistor_ohm, led_limit_ma, resistor_rating_w):
@@ -40,6 +70,38 @@ def shaft_torsion(torque_nm, diameter_mm, allowed_shear_mpa):
     return {"shear_mpa": 16 * torque_nm * 1000 / (pi * diameter_mm**3)}
 
 
+def _bar(moment_nmm, shear_n, deflection_mm, width_mm, height_mm):
+    return {"stress_mpa": 6 * moment_nmm / (width_mm * height_mm**2), "shear_mpa": 1.5 * shear_n / (width_mm * height_mm), "deflection_mm": deflection_mm}
+
+
+def bar_two_supports(load_n, load_n_per_m, length_mm, width_mm, height_mm, modulus_gpa, allowed_stress_mpa, allowed_shear_mpa, allowed_deflection_mm):
+    """Both loads are worked out alone and added up. That is right as long as the bar bends little."""
+    per_mm, ei = load_n_per_m / 1000, modulus_gpa * 1000 * width_mm * height_mm**3 / 12
+    return _bar(load_n * length_mm / 4 + per_mm * length_mm**2 / 8, (load_n + per_mm * length_mm) / 2,
+                load_n * length_mm**3 / (48 * ei) + 5 * per_mm * length_mm**4 / (384 * ei), width_mm, height_mm)
+
+
+def bar_one_end(load_n, load_n_per_m, length_mm, width_mm, height_mm, modulus_gpa, allowed_stress_mpa, allowed_shear_mpa, allowed_deflection_mm):
+    per_mm, ei = load_n_per_m / 1000, modulus_gpa * 1000 * width_mm * height_mm**3 / 12
+    return _bar(load_n * length_mm + per_mm * length_mm**2 / 2, load_n + per_mm * length_mm,
+                load_n * length_mm**3 / (3 * ei) + per_mm * length_mm**4 / (8 * ei), width_mm, height_mm)
+
+
+def shaft_combined(torque_nm, load_n, span_mm, load_at_mm, diameter_mm, yield_mpa, modulus_gpa, needed_safety, allowed_deflection_mm):
+    """Bending and torsion together, by von Mises. The equivalent torque alone would give the same greatest shear stress."""
+    rest = span_mm - load_at_mm
+    moment = load_n * load_at_mm * rest / span_mm / 1000
+    bending, shear = 32000 * moment / (pi * diameter_mm**3), 16000 * torque_nm / (pi * diameter_mm**3)
+    mises = sqrt(bending**2 + 3 * shear**2)
+    return {"bearing_a_n": load_n * rest / span_mm, "bearing_b_n": load_n * load_at_mm / span_mm, "moment_nm": moment, "bending_mpa": bending, "shear_mpa": shear, "equivalent_nm": hypot(moment, torque_nm),
+            "mises_mpa": mises, "safety": yield_mpa / mises, "deflection_mm": load_n * (load_at_mm * rest) ** 2 / (3 * modulus_gpa * 1000 * pi * diameter_mm**4 / 64 * span_mm)}
+
+
+def bearing_life(rating_n, load_n, exponent, speed_rpm, needed_h):
+    millions = (rating_n / load_n) ** exponent
+    return {"life_million": millions, "life_h": millions * 1e6 / (60 * speed_rpm)}
+
+
 def bolt_shear(load_n, bolts, diameter_mm, allowed_shear_mpa):
     return {"shear_mpa": load_n / (bolts * pi * diameter_mm**2 / 4)}
 
@@ -47,6 +109,56 @@ def bolt_shear(load_n, bolts, diameter_mm, allowed_shear_mpa):
 def gear_pair(driver_teeth, driven_teeth, motor_torque_nm, motor_rpm, efficiency_percent, needed_torque_nm, needed_rpm):
     ratio = driven_teeth / driver_teeth
     return {"ratio": ratio, "output_torque_nm": motor_torque_nm * ratio * efficiency_percent / 100, "output_rpm": motor_rpm / ratio}
+
+
+def belt_drive(roller_mm, speed_mm_s, mass_kg, friction, reserve_factor, motor_rpm, motor_torque_nm, braking_mm_s2, max_stop_mm):
+    pull = mass_kg * G * friction
+    return {"roller_rpm": 60 * speed_mm_s / (pi * roller_mm), "smallest_roller_mm": 60 * speed_mm_s / (pi * motor_rpm), "pull_n": pull, "torque_nm": reserve_factor * pull * roller_mm / 2000, "power_w": reserve_factor * pull * speed_mm_s / 1000,
+            "stop_mm": speed_mm_s**2 / (2 * braking_mm_s2)}
+
+
+def conveyor_flow(speed_mm_s, roller_mm, length_mm, object_mm, spacing_mm, pause_s, min_gap_mm, needed_per_min):
+    return {"roller_rpm": 60 * speed_mm_s / (pi * roller_mm), "travel_s": length_mm / speed_mm_s, "gap_mm": spacing_mm - object_mm, "per_min": 60 / (spacing_mm / speed_mm_s + pause_s)}
+
+
+def belt_tension(pull_n, reserve_factor, grip_friction, wrap_deg, slack_n):
+    """Euler and Eytelwein: at the edge of slipping, tight side / slack side = e^(friction x wrap)."""
+    pull, wrap = pull_n * reserve_factor, radians(wrap_deg)
+    ratio, tight = exp(grip_friction * wrap), slack_n + pull
+    return {"grip_ratio": ratio, "needed_slack_n": pull / (ratio - 1), "tight_n": tight, "roller_load_n": sqrt(max(0, tight**2 + slack_n**2 - 2 * tight * slack_n * cos(wrap)))}
+
+
+def belt_start(mass_kg, friction, breakaway_factor, speedup_mm_s2, roller_mm, roller_kg, rollers, motor_nm):
+    """A solid roller resists like half its mass on the belt."""
+    rub, speedup = mass_kg * G * friction * breakaway_factor, (mass_kg + rollers * roller_kg / 2) * speedup_mm_s2 / 1000
+    return {"friction_n": rub, "inertia_n": speedup, "start_nm": (rub + speedup) * roller_mm / 2000}
+
+
+def chute_slide(angle_deg, friction, length_mm, entry_mm_s, max_exit_mm_s, width_mm, object_mm, min_clearance_mm):
+    """No time means that the object stops on the chute."""
+    speedup = 1000 * G * (sin(radians(angle_deg)) - friction * cos(radians(angle_deg)))
+    leave = sqrt(max(0, entry_mm_s**2 + 2 * speedup * length_mm))
+    return {"friction_angle_deg": degrees(atan(friction)), "speedup_mm_s2": speedup, "exit_mm_s": leave, "slide_s": 2 * length_mm / (entry_mm_s + leave) if leave else None, "clearance_mm": width_mm - object_mm}
+
+
+def dc_motor(free_rpm, stall_nm, free_a, stall_a, supply_percent, load_nm, gear_ratio, efficiency_percent, usable_nm, needed_rpm):
+    """The straight line from free speed to blocked. Less voltage moves the whole line down."""
+    share, torque = supply_percent / 100, load_nm / (gear_ratio * efficiency_percent / 100)
+    rpm = max(0, free_rpm * (share - torque / stall_nm)) / gear_ratio
+    return {"motor_nm": torque, "stall_now_nm": stall_nm * share, "output_rpm": rpm, "current_a": min(stall_a * share, free_a + (stall_a - free_a) * torque / stall_nm), "output_w": load_nm * rpm * 2 * pi / 60}
+
+
+def spin_up(load_kg_cm2, rotor_kg_cm2, gear_ratio, efficiency_percent, motor_nm, load_nm, target_rpm, allowed_ms):
+    total, speed = (load_kg_cm2 + rotor_kg_cm2 * gear_ratio**2) / 10_000, target_rpm * 2 * pi / 60
+    given = motor_nm * gear_ratio * efficiency_percent / 100
+    return {"reflected_kg_cm2": load_kg_cm2 / gear_ratio**2, "available_nm": given, "needed_nm": load_nm + total * speed / (allowed_ms / 1000),
+            "spin_ms": 1000 * total * speed / (given - load_nm) if given > load_nm else None}
+
+
+def swing_arm(arm_kg, arm_mm, load_kg, travel_deg, speed_deg_s, speedup_ms, reserve_factor, servo_torque_nm, max_turn_ms):
+    """A thin, even arm around its end, with the load at its tip. It speeds up and slows down evenly."""
+    inertia = (arm_kg / 3 + load_kg) * (arm_mm / 1000) ** 2
+    return {"turn_ms": 1000 * travel_deg / speed_deg_s + speedup_ms, "torque_nm": reserve_factor * inertia * radians(speed_deg_s) / (speedup_ms / 1000)}
 
 
 # --- robotics ---

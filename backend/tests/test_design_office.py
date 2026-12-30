@@ -136,7 +136,7 @@ def test_a_planted_module_is_not_imported(lab):
 
 def test_the_pc_program_must_match_the_firmware(lab):
     lab.tool = lambda *a, **k: pytest.fail("it ran")
-    text = (lab.folder / MAIN).read_text("utf-8").replace("moisture=%d", "wetness=%d")
+    text = (lab.folder / MAIN).read_text("utf-8").replace("%lu,%d,%s,%s", "%lu;%d;%s;%s")
     lab.save("", {MAIN: text})
     with pytest.raises(AgentError, match="changed after the build"):
         software.write_software(lab)
@@ -172,6 +172,16 @@ def test_documents_come_from_artifacts_and_name_them(lab):
     assert "GATE: join Q1 G, R1 2" in guide and "Source: CircuitDesign" in guide and "Do not build this yet: Flyback diode" in guide
     assert all("Nothing here is physically verified" in text for text in done.files.values())
     assert "Result: not done" in guide and "Moving parts" in done.files["documentation/safety_sheet.md"]
+
+
+def test_a_new_audit_is_shown_as_rules_and_an_old_one_as_an_opinion():
+    old = {"checks": [], "conclusion": "c", "concerns": [], "requirements": [{"id": "R1", "verdict": "not_covered", "reason": "r"}]}
+    new = {**old, "reviewer": "rules", "ai_review": {"done": False, "reason": "AI review not done: offline"}, "safety": [{"name": "Power loss", "verdict": "FAIL", "level": "simulated", "reason": "It starts"}],
+           "requirements": [{"id": "R1", "verdict": "PASS", "level": "simulated", "reason": "r"}]}
+    text = {k: str(documentation.build({"AuditReport": a})) for k, a in (("old", old), ("new", new))}
+    assert "in the AI auditor's opinion" in text["old"] and "R1: not covered. r" in text["old"] and "Each protection" not in text["old"]
+    assert "R1: PASS, simulated. r" in text["new"] and "Power loss: FAIL" in text["new"] and "AI review not done: offline" in text["new"] and "Requirements, in the AI" not in text["new"]
+    assert "Power loss" in documentation.cautions({"AuditReport": new})[-1]
 
 
 def test_a_missing_artifact_is_said_to_be_missing(ctx):

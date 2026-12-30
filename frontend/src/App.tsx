@@ -2,8 +2,11 @@ import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } fr
 import { Icon, type IconName } from './components/Icon'
 import { StatusBar } from './components/StatusBar'
 import { AgentCenter } from './pages/AgentCenter'
+import { CodeLab } from './pages/CodeLab'
 import { CommandCenter } from './pages/CommandCenter'
+import { Components } from './pages/Components'
 import { Knowledge } from './pages/Knowledge'
+import { Microfactory } from './pages/Microfactory'
 import { Projects } from './pages/Projects'
 import { ProjectWorkspace } from './pages/ProjectWorkspace'
 import { SafetyCenter } from './pages/SafetyCenter'
@@ -22,6 +25,9 @@ const NAV: [string, string, IconName][] = [
   ['projects', 'Projects', 'projects'],
   ['workspace', 'Workspace', 'workspace'],
   ['electronics', 'Electronics', 'electronics'],
+  ['code', 'Code lab', 'code'],
+  ['microfactory', 'Microfactory', 'factory'],
+  ['components', 'Components', 'parts'],
   ['testing', 'Simulation and tests', 'testing'],
   ['agents', 'Agents', 'agents'],
   ['knowledge', 'Knowledge', 'knowledge'],
@@ -52,6 +58,9 @@ const Content = memo(({ route: [page, id, part] }: { route: string[] }) => {
     case 'agents': return <AgentCenter />
     case 'workspace': return <Workspace project={id} result={part} />
     case 'electronics': return <Suspense fallback={<Loading what="Loading Electronics" lines={6} />}><Electronics tab={id} item={part} /></Suspense>
+    case 'code': return <CodeLab id={id} />
+    case 'microfactory': return <Microfactory tab={id} item={part} />
+    case 'components': return <Components tab={id} item={part} />
     case 'testing': return <Testing />
     case 'knowledge': return <Knowledge />
     case 'safety': return <SafetyCenter />

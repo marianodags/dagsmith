@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react'
 import { call, useLoad, type Agent, type Capability, type Completion, type ModelConfig, type Overview, type Provider, type Settings as AppSettings, type ToolCheck } from '../api'
+import { ModelHealth } from '../components/ModelHealth'
 import { MODELS_CHANGED, reach } from '../components/StatusBar'
 import { ago, Badge, Confirm, Empty, Facts, Field, List, Loading, Page, Panel, Problem, useAction, useNotify, when, words } from '../ui'
 
@@ -100,8 +101,8 @@ function ModelForm({ role, label, providers, current, changed }: { role: string;
         <button type="button" className="btn" disabled={busy || !saved} aria-label={busy ? undefined : `Test model${of}`} onClick={() => run(async () => { setResult(undefined); setResult(await call<Completion>(`/models/${role}/test`, 'POST')) })}>
           {busy ? 'Working…' : 'Test model'}</button>
       </div>
-      {result?.used_fallback && <p className="text-warn">The model for this role did not answer. The default model answered instead.</p>}
-      {result && <p role="status" className="break-words text-good">{result.model} answered: {result.text.slice(0, 200) || '(empty answer)'}</p>}
+      {result?.used_fallback && <p className="text-warn">The model for this role did not answer. Another model answered instead. Model health shows why.</p>}
+      {result && <p role="status" className="break-words text-good">{result.answered || result.model} answered: {result.text.slice(0, 200) || '(empty answer)'}</p>}
     </form>
   )
 }
@@ -302,6 +303,7 @@ export function Settings() {
         <ul className="divide-y divide-line">{providers.data?.map((p) => <ProviderRow key={p.id} p={p} changed={changed} />)}</ul>
         <AddProvider changed={changed} />
       </Panel>)],
+    ['Model health', <ModelHealth />],
     ['Models', (
       <div className="grid items-start gap-5 2xl:grid-cols-2">
         <Panel title="Default model">{modelsOf((p, m) => <ModelForm role="default" providers={p} current={m.find((x) => x.role === 'default')} changed={changed} />)}</Panel>

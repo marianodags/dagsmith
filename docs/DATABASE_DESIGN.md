@@ -20,6 +20,12 @@ Dagsmith runs Alembic migrations at every start. To add tables: edit `db.py`, th
 
 0007: `artifacts.made_with` (versions of the inputs and tools), `bench_results.value` and `unit`.
 
+0008: `code_programs`, the text of each written program with its author and hash, where a change is a new row with a parent, and `sandbox_runs`, one row for each run with file hashes, image, limits, time, status and output. Boards are files in `data/boards`, not rows.
+
+0009: `microfactory_runs`, one row for each run of the Microfactory's digital twin, with its events, log and pictures, or for one round of all fault scenarios. Library quotes need no table: they stand in `made_with` of the result that used them.
+
+0010: `ai_models`, what each provider says about a model and how it did when it was asked. `ai_providers.auto_pick`, whether Dagsmith may pick another model there. `engineering_tasks.failure`, why a task failed or waits. `component_reviews`, your word on one component record with the hash of that record. The records themselves ship as a file, and their newest checks are in `data/component_checks.json`.
+
 `audit_logs` also serves as the system event feed. Large files stay in the project folder.
 
 ## Planned, each with the phase that uses it
@@ -27,5 +33,9 @@ Dagsmith runs Alembic migrations at every start. To add tables: edit `db.py`, th
 | Phase | Tables |
 |---|---|
 | Later | `engineering_decisions`, `risk_assessments`. Simulations and tests live in their artifacts |
+| SDLC Phase S1 (proposed, not built) | Additive columns `projects.lifecycle_type` and `projects.project_type`; tables for lifecycle stages, requirements/links, risks, decisions/ADRs, reviews and design changes. Exact proposed schema and migration order are in [SHARED_CORE_ARCHITECTURE.md](research/competitive-analysis/SHARED_CORE_ARCHITECTURE.md) |
+| SDLC Phases S2–S6 (proposed, not built) | Requirements/stories, test plans/cases/runs, builds/releases, CI runs, environments/deployments, operations and trace links. No SDLC table exists yet |
+
+No SDLC migration exists in `migrations/versions/`; the newest migration is still `0010`. All proposed schema changes are additive and default existing projects to `lifecycle_type='engineering'`.
 
 Differences from the prompt's list: `artifacts` holds one row per version, so it replaces `artifact_versions`. `ai_calls` plus the attempt count on each task replace `agent_runs`. Requirements live inside the plan artifact until phase 6 needs to link them to tests. `agents`, `agent_capabilities`, `tools` and `tool_permissions` live in code, because a permission that sits in an editable table is weaker than one in reviewed code. `users` and `project_members` wait until more than one person uses Dagsmith.

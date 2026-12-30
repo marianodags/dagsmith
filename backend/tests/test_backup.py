@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dagsmith import backup, config, projects
+from dagsmith import backup, config, pcb, projects, reference
 
 
 @pytest.fixture(autouse=True)
@@ -88,11 +88,11 @@ def test_no_project_is_saved_while_its_files_are_copied(client, monkeypatch):
     real, held = backup._files, {}
 
     def look(root):
-        held[root] = projects._saving.locked()
+        held[root] = {config.PROJECTS: projects._saving, config.DATA / "boards": pcb._files, config.DATA / "reference": reference._files}.get(root, projects._saving).locked()
         yield from real(root)
     monkeypatch.setattr(backup, "_files", look)
     backup.create()
-    assert held[config.PROJECTS] and not projects._saving.locked()
+    assert held[config.PROJECTS] and held[config.DATA / "boards"] and held[config.DATA / "reference"] and not projects._saving.locked()
 
 
 @pytest.mark.parametrize("name", ["data/api_token", "data/build/platformio.ini", "data/dagsmith.db-wal"])

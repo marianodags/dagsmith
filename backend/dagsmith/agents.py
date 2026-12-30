@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, StringConstraints, model_validator
 from pydantic import Field as F
 
+from . import registry
 from .architects import compare, trace
 from .base import HONESTY, Agent, Context, Short, Text
 from .circuit import design
@@ -30,24 +31,24 @@ SPECIALISTS = [
           "SystemsReport", "architecture/systems.json", trace, uses=("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SoftwarePackage")),
     Agent("electronics_engineer", "Electronics Engineer", "Electronics", "Draws up the wiring and parts list, and checks design rules", 3,
           "CircuitDesign", "electronics/circuit.json", design, inputs=("ResearchReport",), gate=True),
-    Agent("embedded_engineer", "Embedded Engineer", "Embedded", "Sets up controller firmware and compiles it", 3,
+    Agent("embedded_engineer", "Embedded Engineer", "Embedded", "Sets up controller firmware for a plant waterer or the sorting machine and compiles it", 3,
           "FirmwarePackage", "firmware/build.json", write_firmware, inputs=("CircuitDesign",)),
-    Agent("software_engineer", "Software Engineer", "Software", "Delivers and tests a PC program that logs the watering controller's readings", 3,
+    Agent("software_engineer", "Software Engineer", "Software", "Delivers and tests the PC program of the machine: a log for the plant waterer, picture answers and records for the sorting machine", 3,
           "SoftwarePackage", "software/build.json", write_software, inputs=("FirmwarePackage",)),
-    Agent("simulation_engineer", "Simulation Engineer", "Simulation", "Runs the real pump logic against invented soil, simulates the pump switch if ngspice is installed, and writes KiCad files", 3,
+    Agent("simulation_engineer", "Simulation Engineer", "Simulation", "Runs the compiled firmware logic against invented soil or the digital twin of the sorting machine. For a plant waterer it also simulates the pump switch and writes KiCad files", 3,
           "SimulationReport", "simulation/report.json", simulate, inputs=("ResearchReport", "CircuitDesign", "FirmwarePackage")),
     Agent("test_engineer", "Test and Validation Engineer", "Testing", "Runs the firmware logic tests and writes the bench test list", 3,
           "TestReport", "tests/test_report.json", run_tests, inputs=("FirmwarePackage",)),
-    Agent("independent_auditor", "Independent Auditor", "Quality", "Rechecks the other agents' work and judges every requirement", 3,
+    Agent("independent_auditor", "Independent Auditor", "Quality", "Gives every requirement a verdict from evidence that code found. An AI model may add a second look", 3,
           "AuditReport", "documentation/audit_report.json", review,
           uses=("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SimulationReport", "SoftwarePackage", *(f"{d}Calculation" for d in CALCULATORS))),
     Agent("documentation_engineer", "Documentation Engineer", "Documentation", "Writes the manual, assembly guide, safety sheet and project report from the results", 3,
           "DocumentSet", "documentation/documents.json", write_documents,
           uses=("ResearchReport", "CircuitDesign", "FirmwarePackage", "TestReport", "SimulationReport", "SoftwarePackage", "SystemsReport", "ConceptReport", "AuditReport")),
-    Agent("electrical_engineer", "Electrical Engineer", "Electrical", "Calculates cable voltage drop, wire current, fuses, LEDs and relays", 7,
-          "ElectricalCalculation", "documentation/calculations/electrical_engineer.json", calculate),
-    Agent("mechanical_engineer", "Mechanical Engineer", "Mechanical", "Calculates beams, shafts, bolts and gears", 7,
-          "MechanicalCalculation", "documentation/calculations/mechanical_engineer.json", calculate),
+    Agent("electrical_engineer", "Electrical Engineer", "Electrical", "Calculates fuses, wires, voltage drop, switches, connectors, motor starting current, power budgets, chip heat, LEDs and relays, with the numbers of your circuit once you approved it", 7,
+          "ElectricalCalculation", "documentation/calculations/electrical_engineer.json", calculate, uses=("CircuitDesign",)),
+    Agent("mechanical_engineer", "Mechanical Engineer", "Mechanical", "Calculates conveyors, belt grip, shafts, bearings, chutes, beams, bolts, gears, motor size and turning arms, with the numbers of a complete design if research chose one", 7,
+          "MechanicalCalculation", "documentation/calculations/mechanical_engineer.json", calculate, uses=("ResearchReport",)),
     Agent("robotics_engineer", "Robotics Engineer", "Robotics", "Calculates two-link arm positions, joint torque and servo margin", 7,
           "RoboticsCalculation", "documentation/calculations/robotics_engineer.json", calculate),
     Agent("vision_engineer", "AI and Vision Engineer", "AI and vision", "Calculates lens view, pixels on target, delay and camera data rate", 7,
@@ -136,13 +137,13 @@ def understand(ctx: Context) -> InventionBrief:
 
 
 def make_plan(ctx: Context) -> EngineeringPlan:
-    team = "\n".join(f"- {a.id}: {a.role}" for a in READY)
+    team = "\n".join(f"- {a.id}: {a.role}. {registry.brief(a.id)}" for a in READY)
     return ctx.ask(EngineeringPlan,
                    f"{HONESTY} Turn the brief into an engineering plan. Use only the listed specialists, only those this project needs, and give each "
                    f"at most one task that covers all its work. List work nobody covers under not_covered. A design should end with an "
                    f"independent_auditor task and a documentation_engineer task. Do not add voltages, parts or features the user did not ask for, unless safety needs them. Anything physical is prepared for a person to do, never done by Dagsmith. "
                    f"In Dagsmith's watering circuit the emergency stop is the pump's hand switch or unplugging the 5 V supply, never the USB cable. The pump runs from that 5 V supply. "
-                   f"USB and the 5 V supply are never connected together, so a PC cannot log while the pump runs.\n\nSpecialists:\n{team}",
+                   f"USB and the 5 V supply are never connected together, so a PC cannot log while the pump runs. A diode keeps USB power away from the pump. The firmware measures five times a second and sends one CSV line a second: seconds since start, raw reading, moisture percent, pump state. Its display shows moisture and pump state only. No specialist designs an enclosure or labels plugs: list such work under not_covered, not as a requirement.\n\nSpecialists:\n{team}",
                    f"Project: {ctx.name}\n\nIdea:\n{ctx.description}\n\nBrief:\n{json.dumps(ctx.artifacts['InventionBrief'], ensure_ascii=False)}")
 
 

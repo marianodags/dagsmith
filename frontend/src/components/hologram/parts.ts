@@ -80,6 +80,7 @@ export function makePart(kind: string, tone: THREE.Color): THREE.Group {
       add(row(3, (i) => box(0.1, 0.6, 0.06).translate(i * 0.4, 0, 0)), [-0.4, -0.67, 0], 0.25)
       break
     case 'diode':
+    case 'power_diode':
       leads()
       add(along('x', rod(0.24, 0.75)), [0, 0, 0], 0.12)
       add(along('x', rod(0.25, 0.12)), [0.24, 0, 0], 0.5)

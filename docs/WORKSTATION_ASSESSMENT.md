@@ -85,8 +85,26 @@ Each line is one slice: change, test, document, next.
 | 3 | 4 | Self-test for each tool with date and version. Circuit simulation with KiCad's ngspice | Done |
 | 4 | 5 | Your bench results count in the report and audit, with measured values. Which input versions and tool versions made a result | Done |
 | 5 | 6 | A beam in CalculiX beside the formula, with a mesh check | Done |
-| 6 | 5 | Agents may quote your library | Not done |
+| 6 | 5 | Agents may quote your library | Done on 2026-12-30 |
 | 7 | 7 | Speech to text with faster-whisper. Needs your yes to install | Waits for you |
 | 8 | 8 | Security review, separate audit, release report | In work |
 
 Not planned, because nothing here needs them yet: ROS 2, Gazebo, ESP-IDF beside PlatformIO, Wokwi, automatic board layout, a workflow framework.
+
+## 10. Complete laboratory: gaps and ranked plan
+
+Written on 2026-12-30 against the order for a complete invention and engineering laboratory. The state column is changed only when the proof exists.
+
+| Order | Gap | Why this place | State |
+|---|---|---|---|
+| 1 | No sandbox, so no code from a model can run | Security comes before every feature that needs code | Done. A person starts each run |
+| 2 | No footprints, board, board rule check or Gerber files | The largest hole in the electronics workflow | Done for the watering circuit |
+| 3 | One circuit family only. No second reference project | Proves that the workflow is not built around watering | Done on paper: a programmable power supply, calculated, simulated, compiled and laid out. Never built |
+| 4 | Too few known circuits, weak waveform tools, no part browser | Daily use of the electronics lab | Done: 19 known circuits, cursors, part browser |
+| 5 | Specialists cannot quote your library | Better sources for every discipline | Done. Each quote is checked word for word |
+| 6 | Materials and aerospace have no engineering behind them | Honest labels exist, so this can wait | Planned |
+| 7 | No speech to text | Needs a download and your yes | Waits for you |
+| 8 | LTspice and QSPICE are not installed | Their licences are yours to accept | Waits for you |
+| 9 | Final separate audit and release report | Only useful after the rest | Planned |
+
+The irrigation project is the first reference project. It stops at its circuit until a person approves it.

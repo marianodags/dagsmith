@@ -1,0 +1,17 @@
+{"dur":60,"drop":5.0,"logo":56.0,"voice":"af_heart","speed":1.0,"lines":[
+ {"at":0.4,"say":"You have an idea for a machine."},
+ {"at":2.5,"say":"But will it work? And is it safe?"},
+ {"at":5.05,"say":"Meet Dagsmith."},
+ {"at":6.6,"say":"An engineering lab, on your own computer."},
+ {"at":9.6,"say":"Say what you want to build. A desk machine, that sorts objects by color."},
+ {"at":14.7,"say":"Twenty specialist agents share the work. Research. Electronics. Mechanics. Vision."},
+ {"at":20.4,"say":"They choose real parts, and look up the numbers in the makers' own data sheets."},
+ {"at":25.4,"say":"They draw the circuit, and check it against fixed rules."},
+ {"at":29.0,"say":"A real simulator runs it. Forget one diode? About five hundred volts. Put it back. Five and a half."},
+ {"at":36.4,"say":"Key Cad checks the board. Thirty six nets. Zero errors."},
+ {"at":40.8,"say":"Now break its digital twin. Unplug a sensor. Jam the belt. Watch it stop."},
+ {"at":46.2,"say":"An independent auditor must quote its proof."},
+ {"at":49.4,"say":"And nothing moves, until you say yes."},
+ {"at":52.6,"say":"Every result says, how far it was proven."},
+ {"at":56.1,"say":"Dagsmith. From idea, to evidence."}
+]}

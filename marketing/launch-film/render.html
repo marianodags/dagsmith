@@ -1,0 +1,5 @@
+<!DOCTYPE html><meta charset=utf-8><style>@font-face{font-family:Inter;font-weight:100 900;src:url(fonts/inter.woff2)}body{margin:0;background:#000}</style><canvas id=c width=1920 height=1080></canvas>
+<script type=importmap>{"imports":{"three":"./lib/three.module.js"}}</script>
+<script type=module>import {build} from './film.js';const X=c.getContext('2d',{alpha:false});
+const b64=b=>new Promise(r=>{const f=new FileReader;f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(b)});window.b64=b64;
+window.ready=build().then(f=>{window.shot=(t,n=1,q=.95)=>{f(t,X,n);return new Promise(r=>c.toBlob(r,'image/jpeg',q)).then(b64)};return true});</script>

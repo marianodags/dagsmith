@@ -6,9 +6,11 @@ import csv
 import io
 import re
 
+from . import reference
 from .base import AgentError, Context, Result
 
-VOLTS = {"+5V": 5.0, "PUMP_FUSED": 5.0, "PUMP_5V": 5.0, "+3V3": 3.3}
+VOLTS = {"+5V": 5.0, "PUMP_FUSED": 5.0, "PUMP_5V": 5.0, "BOARD_5V": 5.0, "+3V3": 3.3}
+USB_LOW_V = 4.4  # USB 2.0 lets a port sink to this, so a board made for USB has to live with it
 # ESP32 pin facts, from the ESP32 datasheet pin tables.
 INPUT_ONLY, STRAPPING, FLASH, SERIAL, ADC1 = {34, 35, 36, 39}, {0, 2, 5, 12, 15}, set(range(6, 12)), {1, 3}, set(range(32, 40))
 PIN_LIMIT_MA = 20  # our own limit, half of what the pin can source
@@ -21,7 +23,8 @@ FUSE_HOLDS, FUSE_OPENS = 1.5, 2.1
 
 def build(research: dict) -> dict:
     parts = {p["id"]: p for p in research["parts"]}
-    pins = {"5V": "+5V", "3V3": "+3V3", "GND": "GND"}
+    # With a pump, the board gets its 5 V through a diode, so power from its USB plug cannot flow back to the pump.
+    pins = {"5V": "BOARD_5V" if "pump" in parts else "+5V", "3V3": "+3V3", "GND": "GND"}
     c = [{"ref": "PS1", "kind": "supply", "part": "", "name": "5 V DC power supply, 3 A or more", "pins": {"+": "+5V", "-": "GND"}},
          {"ref": "U1", "kind": "controller", "part": "controller", "name": parts["controller"]["name"], "pins": pins}]
 
@@ -44,12 +47,28 @@ def build(research: dict) -> dict:
               {"ref": "S1", "kind": "switch", "part": "", "name": "Hand switch for the pump, 3 A or more", "pins": {"1": "PUMP_FUSED", "2": "PUMP_5V"}},
               {"ref": "Q1", "kind": "mosfet", "part": "mosfet", "name": parts["mosfet"]["name"], "pins": {"G": "GATE", "D": "PUMP_LOW", "S": "GND"}},
               {"ref": "D1", "kind": "diode", "part": "diode", "name": parts["diode"]["name"], "pins": {"K": "PUMP_5V", "A": "PUMP_LOW"}},
+              {"ref": "D2", "kind": "power_diode", "part": "diode", "name": parts["diode"]["name"], "pins": {"K": "BOARD_5V", "A": "+5V"}},
               {"ref": "C1", "kind": "capacitor", "part": "", "name": "Electrolytic capacitor 470 uF, 16 V", "pins": {"+": "+5V", "-": "GND"}}]
         resistor("R1", 180, "PUMP_CTRL", "GATE")
         resistor("R2", 10000, "PUMP_CTRL", "GND")
     if not any("+3V3" in x["pins"].values() for x in c if x["kind"] != "controller"):
         del pins["3V3"]
     return {"components": c}
+
+
+def reached(components: list[dict], start: str) -> set[str]:
+    """Every wire that power on this one can flow to. A switch counts as on, and a diode lets it through one way."""
+    found, grew = {start}, True
+    while grew:
+        grew = False
+        for c in components:
+            p = c["pins"]
+            ways = [(p["1"], p["2"]), (p["2"], p["1"])] if c["kind"] in ("fuse", "switch", "resistor") else [(p["A"], p["K"])] if c["kind"] in ("diode", "power_diode") else []
+            for a, b in ways:
+                if a in found and b not in found and b != "GND":
+                    found.add(b)
+                    grew = True
+    return found
 
 
 def current_ma(components: list[dict], value) -> float:
@@ -83,7 +102,7 @@ def check(circuit: dict, research: dict) -> list[dict]:
     ungrounded = [c["ref"] for c in parts if c["pins"].get("GND", c["pins"].get("-" if c["kind"] == "supply" else "GND", "GND")) != "GND"]
     rule("All parts share one ground", not ungrounded and bool(kind("supply")), f"Not grounded: {', '.join(ungrounded)}" if ungrounded else "Everything returns to GND")
 
-    fixed = {"supply": {"+": "+5V", "-": "GND"}, "controller": {"5V": "+5V", "GND": "GND"}, "capacitor": {"+": "+5V", "-": "GND"}, "display": {"DATA": "SDA", "CLK": "SCL"}}
+    fixed = {"supply": {"+": "+5V", "-": "GND"}, "controller": {"5V": "BOARD_5V" if kind("motor") else "+5V", "GND": "GND"}, "capacitor": {"+": "+5V", "-": "GND"}, "display": {"DATA": "SDA", "CLK": "SCL"}}
     wrong = [f"{c['ref']} {pin}" for c in parts for pin, net in fixed.get(c["kind"], {}).items() if c["pins"].get(pin) != net]
     wrong += [f"{c['ref']} 3V3" for c in kind("controller") if c["pins"].get("3V3", "+3V3") != "+3V3"]
     rule("Power and display wires are the right way round", not wrong, f"Wrong: {', '.join(wrong)}" if wrong else "Supply, controller, capacitor and display")
@@ -115,10 +134,19 @@ def check(circuit: dict, research: dict) -> list[dict]:
         drives = [] if reads else [c for c, _ in nets[net] if c["kind"] in ("resistor", "mosfet", "display")]
         if drives:
             rule(f"GPIO {n} can be an output", n not in INPUT_ONLY, "It can" if n not in INPUT_ONLY else "It is input-only")
-        rule(f"GPIO {n} never sees too much voltage", max(seen) <= limit and net not in ("+5V",), f"At most {max(seen)} V, limit {limit} V")
+        rule(f"GPIO {n} never sees too much voltage", max(seen) <= limit and net not in ("+5V", "BOARD_5V"), f"At most {max(seen)} V, limit {limit} V")
         loads = [c["ref"] for c, _ in nets[net] if c["kind"] in ("motor", "diode", "supply")]
         rule(f"GPIO {n} drives no load directly", not loads, f"Connected to {', '.join(loads)}" if loads else "Only small signals")
 
+    if kind("motor"):
+        usb = reached(parts, u1["pins"].get("5V", ""))
+        fed = [m["ref"] for m in kind("motor") if m["pins"]["+"] in usb]
+        rule("USB power cannot reach the pump", not fed and "+5V" not in usb, f"The board's USB plug would feed {', '.join(fed) or 'the supply wire'}" if fed or "+5V" in usb else "Even with the hand switch on, it ends at the board")
+        d = next((d for d in kind("power_diode") if d["pins"] == {"K": u1["pins"].get("5V"), "A": "+5V"}), None)
+        own = value("controller", "supply_ma") + sum(value(c["part"], "ma") for c in parts if c["kind"] in ("sensor", "display"))
+        volts = 5 - value(d["part"], "drop_v") if d else 0
+        rule("The board gets enough power through its diode", d is not None and value(d["part"], "ma") >= own and volts >= USB_LOW_V,
+             f"{d['ref']} is rated {value(d['part'], 'ma')} mA for {own} mA, and leaves {volts:.2f} V at 1 A. A USB port may give as little as {USB_LOW_V} V. A supply below 5 V leaves less, so measure it" if d else "No diode from the 5 V supply to the board, right way round")
     for m in kind("motor"):
         plus, minus = m["pins"]["+"], m["pins"]["-"]
         running, volts = value(m["part"], "ma"), VOLTS.get(plus, 0)
@@ -193,25 +221,41 @@ def sensor_missing(plan: dict, parts: list[dict]) -> dict:
                       "Name it in the project description, then plan again" if lost else "Nothing the plan measures is left out"}
 
 
+def _refuse_broken(checks: list[dict]) -> None:
+    if failed := [f"{c['name']}: {c['detail']}" for c in checks if c["result"] == "fail"]:
+        raise AgentError("The circuit broke a design rule. " + "; ".join(failed), "test_failed")
+
+
 def design(ctx: Context) -> Result:
     research = ctx.artifacts["ResearchReport"]
+    if family := research.get("family"):  # a complete design with rules of its own
+        own = reference.load(family)
+        circuit = own.made()
+        circuit |= {"checks": [*own.results(), wrong_stop(ctx.artifacts.get("EngineeringPlan", {}))], "wiring": wiring(circuit["components"]), "warnings": [*circuit["warnings"], *own.NOT_COVERED], "not_covered": research["not_covered"]}
+        _refuse_broken(circuit["checks"])
+        return _handed_over(circuit, research)
     circuit, plan = build(research), ctx.artifacts.get("EngineeringPlan", {})
     checks = [*check(circuit, research), plan_mismatch(plan), wrong_stop(plan), sensor_missing(plan, circuit["components"])]
-    if failed := [f"{c['name']}: {c['detail']}" for c in checks if c["result"] == "fail"]:
-        raise AgentError("The circuit broke a design rule. " + "; ".join(failed))
+    _refuse_broken(checks)
     parts = circuit["components"]
     value = lambda part, key: next(p for p in research["parts"] if p["id"] == part)["facts"][key]["value"]
     has_oled = any(c["kind"] == "display" for c in parts)
     circuit |= {
         "wiring": wiring(parts), "checks": checks, "supply": {"needs_ma": current_ma(parts, value), "gives_ma": SUPPLY_MA},
         "warnings": ["Never connect USB and the 5 V supply at the same time. Unplug the 5 V supply before you load firmware over USB.",
-                     *(["On USB, keep the pump's hand switch off. The board passes USB power to the pump, and a computer port may not carry it.",
+                     *(["D2 keeps USB power away from the pump. Check that once at the bench, and still keep the pump's hand switch off while you work on USB.",
                        "To stop the pump in an emergency, turn its hand switch off or unplug the 5 V supply. Pulling the USB cable or sending STOP is not an emergency stop.",
+                       "Only the pump has a fuse. The 5 V wire to the ESP32 board has none, so check it for a short before the first power.",
                        "Keep fingers, hair and loose clothes away from the turning pump head, and fix the tube at both ends so it cannot slip off."] if any(c["kind"] == "motor" for c in parts) else []),
                      "Keep water away from the electronics, and put the board higher than the water.",
                      "This was checked by rules on paper. No simulator ran and nothing was built.",
                      *(["The first start needs the display jumpers set to I2C."] if has_oled else [])],
         "not_covered": research["not_covered"]}
+    return _handed_over(circuit, research)
+
+
+def _handed_over(circuit: dict, research: dict) -> Result:
+    parts, checks = circuit["components"], circuit["checks"]
     bom = io.StringIO()
     writer = csv.writer(bom, lineterminator="\n")
     writer.writerow(["Ref", "Part", "Source"])

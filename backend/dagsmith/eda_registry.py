@@ -63,7 +63,7 @@ TOOLS = [
         formats_out=["Gerber", "Drill files", "ODB++", "IPC-2581", "IPC-D-356", "STEP", "PDF", "SVG", "DXF", "Parts list (CSV)", "Netlists: KiCad, SPICE, CADSTAR, OrCAD PCB2, PADS, Allegro"],
         dialects=["Those of ngspice"], analyses=[OP, DC, AC, TRAN, "Pole-zero", NOISE, SP, "FFT"], models="SPICE models that ngspice reads", netlist="Writes a SPICE netlist from a schematic",
         automation="Dagsmith writes a schematic and runs KiCad's electrical rule check on it", cli="kicad-cli: rule checks (sch erc, pcb drc), exports, board import and job sets. It has no command to simulate", result_formats=["Rule check report (JSON or text)"],
-        limitations=["Dagsmith makes no board layout, runs no board rule check and exports no factory files", "Simulation in KiCad works only in its window, and the engine is ngspice", "An imported LTspice schematic can lose its simulation commands"],
+        limitations=["Dagsmith makes a board only for its own circuits, with a simple router of its own, because KiCad has no autorouter", "Simulation in KiCad works only in its window, and the engine is ngspice", "An imported LTspice schematic can lose its simulation commands"],
         install="winget install KiCad.KiCad"),
     _tool("ngspice", "ngspice", "ngspice project", "spice", 1, "Analog circuits, and digital parts by events, from a netlist", [
         ("https://ngspice.sourceforge.io/devel.html", "License: modified BSD, with few exceptions"), OSD,

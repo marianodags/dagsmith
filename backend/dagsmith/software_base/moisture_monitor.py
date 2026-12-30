@@ -1,6 +1,7 @@
 """Reads the watering controller's serial lines, saves them as CSV and prints a summary.
 
-It only listens. It never sends a command to the board. Needs Python 3.8 or newer and nothing else,
+It only listens. It never sends a command to the board. Use it on USB only, with the 5 V supply unplugged:
+never connect both. The pump has no power then, so this never runs while the pump does. Needs Python 3.8 or newer and nothing else,
 except pyserial when you read a serial port directly (pip install pyserial).
 
   python moisture_monitor.py log.txt --csv readings.csv     read a saved log
@@ -16,19 +17,19 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-LINE = re.compile(r"(?:t=(\d{1,10}) )?raw=(\d{1,4}) moisture=(-1|\d{1,3})% state=([A-Z][A-Z ]{0,30})")
+LINE = re.compile(r"(\d{1,10}),(\d{1,4}),(\d{0,3}),([A-Z][A-Z ]{0,30})")
 HEADER = ["received_at", "board_seconds", "raw", "moisture_percent", "state"]
 
 
 def parse(line):
-    """(seconds since the board started or None, raw, moisture or None, state), or None when this is not a complete reading. The board sends -1 for an unusable reading."""
+    """(seconds since the board started, raw, moisture or None, state), or None when this is not a complete reading. The board leaves moisture empty when it cannot trust the reading."""
     m = LINE.fullmatch(line.strip())
     if not m:
         return None
-    raw, moisture = int(m[2]), int(m[3])
-    if raw > 4095 or moisture > 100:  # more than the board's 12-bit input or 100 percent: a damaged line
+    raw, moisture = int(m[2]), int(m[3]) if m[3] else None
+    if raw > 4095 or (moisture or 0) > 100:  # more than the board's 12-bit input or 100 percent: a damaged line
         return None
-    return int(m[1]) if m[1] else None, raw, None if moisture < 0 else moisture, m[4].strip()
+    return int(m[1]), raw, moisture, m[4].strip()
 
 
 class Summary:
@@ -82,7 +83,7 @@ def collect(lines, summary, out=None, live=False):
         if writer:
             seconds, raw, moisture, state = reading
             # A saved log has no times in it, so the column stays empty instead of showing a wrong one.
-            writer.writerow([datetime.now().isoformat(timespec="seconds") if live else "", "" if seconds is None else seconds, raw, "" if moisture is None else moisture, state])
+            writer.writerow([datetime.now().isoformat(timespec="seconds") if live else "", seconds, raw, "" if moisture is None else moisture, state])
             out.flush()
         if live:
             print(line.strip(), flush=True)
@@ -133,6 +134,7 @@ def main(argv=None):
     summary, out = Summary(), None
     try:
         if a.port:
+            print("USB only: keep the 5 V supply unplugged while this runs. The pump has no power then", file=sys.stderr)
             lines = port_lines(a.port)
         elif a.log:
             lines = file_lines(a.log)

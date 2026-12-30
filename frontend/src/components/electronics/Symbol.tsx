@@ -14,6 +14,12 @@ const SYMBOL: Record<string, string> = {
   nand: 'M36 5h14a13 13 0 0 1 0 26H36zM63 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M8 11h28M8 25h28M69 18h35',
   'mcu-led': `M10 6h26v24H10zM4 12h6M4 18h6M4 24h6M36 18h18${DIODE}h34M60 6l5-4M66 8l5-4`,
   'thermistor-relay': `M4 18h12${R}h14M22 28l20-22M61 8h18v20H61zM79 18h25M61 28l18-20`,
+  'rc-highpass': `M4 12h30M34 5v14M42 5v14M42 12h62M76 12v3l-4 2l8 3l-8 3l8 3l-4 2${EARTH}`,
+  zener: `M4 9h10${R}h54M72 9v7M72 16l7 9h-14zM62 18l3-2h14l3-2M72 25v3${EARTH}`,
+  'common-emitter': 'M20 18h20M40 8v20M40 14l16-9M40 22l16 9M50 31h6v-5M56 5h20M4 18c3-6 5-6 8 0s5 6 8 0M80 18c4 17 8 17 12 0s8-17 12 0',
+  boost: `M4 12h8${L}h9${DIODE}h47M44 12v5M44 20l-6 8M44 28v2${EARTH}M86 12v8M78 20h16M78 25h16M86 25v3${EARTH}`,
+  'pwm-load': `M4 26h6v-14h6v14h14v-14h6v14h14v-14h6v14h8M68 18h6${R}h1`,
+  battery: 'M10 9h34v18H10zM44 14h5v8h-5M17 18h8M21 14v8M32 18h6M58 28V12h18c10 0 8 14 24 15',
   noise: `M4 18h30${R}h39M40 6l3-4l3 4l3-4l3 4l3-4l3 4`,
 }
 export const Symbol = ({ id }: { id: string }) => SYMBOL[id] ? (

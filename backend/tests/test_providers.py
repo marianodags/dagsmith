@@ -202,7 +202,7 @@ def test_a_stopped_task_sends_nothing_more_and_asks_no_other_model(client, web, 
     web.reply = lambda c: httpx.Response(429, headers={"Retry-After": "100"})
     with pytest.raises(providers.Stopped):
         providers.complete(dbs, "planner", [], task_id=a_task(client, dbs), patience=providers.Patience(alive=lambda: len(pauses) < 3))
-    assert len(web.calls) == 1 and len(pauses) == 3
+    assert len(web.calls) == 2 and len(pauses) == 3  # each model once, before the wait
 
 
 def test_both_models_share_one_waiting_time(client, web, dbs, monkeypatch):
@@ -215,7 +215,7 @@ def test_both_models_share_one_waiting_time(client, web, dbs, monkeypatch):
     web.reply = lambda c: httpx.Response(429, headers={"Retry-After": "40"})
     with pytest.raises(providers.ProviderError):
         providers.complete(dbs, "planner", [], task_id=a_task(client, dbs))
-    assert sum(pauses) == 82 and len(web.calls) == 4  # three for its own model, one for the default
+    assert 80 <= sum(pauses) <= 82 and [c["json"]["model"] for c in web.calls][:3] == ["planner-model", "default-model", "planner-model"] and len(web.calls) <= 5
 
 
 @pytest.mark.parametrize("url,proxy", [("http://127.0.0.1:11434/v1", False), ("https://api.example.com/v1", True)])

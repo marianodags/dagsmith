@@ -1,6 +1,6 @@
 """KiCad files written straight from the checked wiring, and KiCad's own rule check when KiCad is installed.
 
-No model writes any of this, and there is no board layout.
+No model writes any of this, and the board is made separately in pcb.py.
 """
 import json
 import re
@@ -15,9 +15,10 @@ from .safety import SafetyClass, ToolResult
 
 FOLDER = "electronics/kicad"
 GRID = 2.54
+SHEETS = ((20, 4, "A3"), (88, 8, "A1"))  # at most this many parts, how many in a row, paper
 TYPES = {  # everything else is passive
     ("supply", "+"): "power_out", ("supply", "-"): "power_out", ("controller", "5V"): "power_in", ("controller", "GND"): "power_in",
-    ("controller", "3V3"): "power_out", ("sensor", "VCC"): "power_in", ("sensor", "GND"): "power_in", ("sensor", "AOUT"): "output",
+    ("power_diode", "K"): "power_out", ("converter", "OUT"): "power_out", ("controller", "3V3"): "power_out", ("sensor", "VCC"): "power_in", ("sensor", "GND"): "power_in", ("sensor", "AOUT"): "output",
     ("display", "VIN"): "power_in", ("display", "GND"): "power_in", ("display", "DATA"): "bidirectional", ("display", "CLK"): "input", ("mosfet", "G"): "input"}
 
 
@@ -71,6 +72,7 @@ def _property(key: str, value: str, x: float, y: float, hidden=False) -> str:
 def schematic(circuit: dict) -> str:
     """One sheet. Every pin ends on a global label with the name of its net, so there are no wires to draw wrong."""
     symbols, placed, labels = [], [], []
+    across, paper = next(((n, size) for most, n, size in SHEETS if len(circuit["components"]) <= most), SHEETS[-1][1:])
     root = _id("root")
     path = "/" + root.split('"')[1]
     for i, c in enumerate(parts_of(circuit)):
@@ -78,7 +80,7 @@ def schematic(circuit: dict) -> str:
         left = (len(pins) + 1) // 2
         top = GRID * (left // 2)  # symbol coordinates point up, sheet coordinates point down
         half, end = 4 * GRID, 5 * GRID
-        cx, cy = 50.8 + 101.6 * (i % 4), 40.64 + 50.8 * (i // 4)
+        cx, cy = 50.8 + 101.6 * (i % across), 40.64 + 50.8 * (i // across)
         above, below = top + 2 * GRID, top - GRID * (left + 1)
         drawn = []
         for n, (pin, net) in enumerate(pins):
@@ -97,7 +99,7 @@ def schematic(circuit: dict) -> str:
             + "\n    ".join([_property("Reference", ref, cx, cy - above), _property("Value", c["name"], cx, cy - below), _property("Footprint", "", cx, cy, True), _property("Datasheet", "", cx, cy, True),
                               *(f"(pin {_q(pin)} {_id(ref, pin)})" for pin, _ in pins)])
             + f'\n    (instances (project "circuit" (path "{path}" (reference "{ref}") (unit 1)))))')
-    body = "\n  ".join(['(paper "A3")', '(title_block (title "Wiring from Dagsmith") (comment 1 "Not a board layout. Pin numbers are pin names, and no footprints are chosen."))',
+    body = "\n  ".join([f'(paper "{paper}")', '(title_block (title "Wiring from Dagsmith") (comment 1 "Schematic only. Pin numbers are pin names, and no footprints are chosen."))',
                         "(lib_symbols\n    " + "\n    ".join(symbols) + "\n  )", *labels, *placed, '(sheet_instances (path "/" (page "1")))'])
     return f'(kicad_sch (version 20231120) (generator "dagsmith") (generator_version "8.0")\n  {root}\n  {body}\n)\n'
 
@@ -123,12 +125,24 @@ def rule_check(tool: Callable[..., ToolResult], exe: str, text: str) -> list[dic
         return parse_erc(made.read_text("utf-8", "replace"))
 
 
+def drawing(tool: Callable[..., ToolResult], circuit: dict) -> dict[str, bytes | str]:
+    """The schematic for KiCad, and as a PDF for a person."""
+    text = schematic(circuit)
+    with tempfile.TemporaryDirectory(prefix="dagsmith-kicad-") as temp:
+        (Path(temp) / "circuit.kicad_sch").write_text(text, "utf-8", newline="\n")
+        ran = tool("KiCad schematic PDF", find("kicad").path, ["sch", "export", "pdf", "--output", "schematic.pdf", "circuit.kicad_sch"], SafetyClass.SOFTWARE_EXECUTION, 120, cwd=Path(temp))
+        made = Path(temp) / "schematic.pdf"
+        if not ran.ok or not made.is_file():
+            raise AgentError(ran.output.strip()[-300:] or "KiCad wrote no schematic PDF")
+        return {"circuit.kicad_sch": text, "schematic.pdf": made.read_bytes()}
+
+
 def export(ctx: Context) -> tuple[dict, dict[str, str]]:
     """The report, and the files to save."""
     circuit = ctx.artifacts["CircuitDesign"]
     files = {f"{FOLDER}/circuit.kicad_sch": schematic(circuit), f"{FOLDER}/circuit.net": netlist(circuit)}
     report = {"files": list(files), "status": "not_checked", "tool": "", "violations": [], "help": "",
-              "limits": ["There is no board layout. Dagsmith does not make one.", "No footprints are chosen, and pin numbers are pin names. Set both before you draw a board.",
+              "limits": ["This is only the schematic. The Electronics page can make a board from the same wiring.", "No footprints are chosen, and pin numbers are pin names. Set both before you draw a board.",
                          "This is a drawing of the checked wiring, not a design to send to a factory."]}
     kicad = find("kicad")
     if kicad.status != "available":

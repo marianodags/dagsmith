@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assistant, backup, capabilities, config, core, eda_registry, electronics, hardware, knowledge, maturity, projects, providers, toolcheck, voice
+from . import assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, projects, providers, registry, reference, toolcheck, voice
 from .db import (AICall, AIProvider, Artifact, AuditLog, Decision, EngineeringTask, ModelConfiguration, Project, ProjectStatus, ProviderKind,
                  Setting, TaskDependency, migrate, session)
 from .safety import SafetyClass, audit
@@ -50,7 +50,7 @@ class Guard:
         headers = dict(scope["headers"])
         if not _allowed(headers.get(b"authorization", b"")):
             return await JSONResponse({"detail": NO_TOKEN}, 401)(scope, receive, send)
-        if path.startswith(("/api/knowledge", "/api/voice")):  # files and recordings: these count their own bytes while they read
+        if path.startswith(("/api/knowledge", "/api/voice", "/api/vision")):  # files, recordings and pictures: these count their own bytes while they read
             return await self.app(scope, receive, send)
         size = 0
 
@@ -253,6 +253,7 @@ class TaskOut(BaseModel):
     status: str
     attempts: int
     note: str
+    failure: dict | None  # why it failed or waits, see recovery.py
     needs: list[str]
     started_at: str | None
     finished_at: str | None
@@ -288,6 +289,14 @@ def agents() -> list[AgentOut]:
 @api.get("/disciplines")
 def disciplines():
     return {"levels": maturity.LEVELS, "disciplines": maturity.DISCIPLINES}
+
+
+@api.get("/registry")
+def skills(db: DB):
+    """What each agent can do, and the work of every open plan that needs an ability Dagsmith lacks."""
+    rows = [(p, t) for p in db.scalars(select(Project).where(Project.status != ProjectStatus.ARCHIVED).order_by(Project.name)) for t in core.latest_round(db, p.id)]
+    return {"levels": registry.MATURITY, "machines": registry.MACHINES, "skills": registry.SKILLS,
+            "gaps": [{"project_id": p.id, "project": p.name, "task": t.key, "title": t.title, "agent": t.agent, **t.failure["build"]} for p, t in rows if (t.failure or {}).get("kind") == "missing_ability"]}
 
 
 def task_list(db: Session, project_id: str) -> list[TaskOut]:
@@ -430,6 +439,7 @@ class ProviderPatch(BaseModel):
     name: Name | None = None
     base_url: Url | None = None
     api_key: SecretStr | None = Field(None, max_length=1000)  # empty text removes the stored key
+    auto_pick: bool | None = None  # may Dagsmith use another model of it when the chosen one fails
 
 
 class ProviderOut(BaseModel):
@@ -438,10 +448,11 @@ class ProviderOut(BaseModel):
     kind: ProviderKind
     base_url: str
     key_source: str  # keychain | environment | none
+    auto_pick: bool
 
 
 def provider_out(p: AIProvider) -> ProviderOut:
-    return ProviderOut(id=p.id, name=p.name, kind=p.kind, base_url=p.base_url, key_source=providers.get_key(p)[1])
+    return ProviderOut(id=p.id, name=p.name, kind=p.kind, base_url=p.base_url, key_source=providers.get_key(p)[1], auto_pick=providers.may_pick(p))
 
 
 def find_provider(provider_id: str, db: DB) -> AIProvider:
@@ -491,8 +502,14 @@ def patch_provider(p: FoundProvider, body: ProviderPatch, db: DB) -> ProviderOut
         db.flush()
     except IntegrityError as e:
         raise HTTPException(409, "A provider with this name already exists") from e
+    if moved:
+        model_health.forget(db, p.id)  # another address has other models
+        p.auto_pick = None  # you allowed it for the old address only
+    if body.auto_pick is not None:
+        p.auto_pick = body.auto_pick
     if body.api_key is not None:
         store_key(p.id, body.api_key)
+        model_health.release(db, p.id)  # a new key has its own limits
     elif moved:
         providers.delete_key(p.id)  # a key saved for one address must not be sent to another
     audit(db, "provider.update", SafetyClass.FILE_MODIFICATION, "ok", p.name)
@@ -514,6 +531,31 @@ def delete_provider(p: FoundProvider, db: DB):
 @api.get("/providers/{provider_id}/models")
 def provider_models(p: FoundProvider) -> list[str]:
     return providers.list_models(p)
+
+
+class RetryIn(BaseModel):
+    model: str | None = Field(None, max_length=160)  # none: every model of the provider
+
+
+@api.get("/providers/health")
+def provider_health(db: DB) -> list[dict]:
+    """How each provider and its models did when they were really asked. Sends nothing itself."""
+    chosen: dict[str, set[str]] = {}
+    for c in db.scalars(select(ModelConfiguration)):
+        chosen.setdefault(c.provider_id, set()).add(c.model)
+    return [provider_out(p).model_dump() | model_health.summary(db, p.id, p.name, chosen.get(p.id, set()))
+            for p in db.scalars(select(AIProvider).order_by(AIProvider.name))]
+
+
+@api.post("/providers/{provider_id}/refresh")
+def refresh_provider(p: FoundProvider, db: DB):
+    return {"offered": providers.refresh(db, p)}
+
+
+@api.post("/providers/{provider_id}/models/retry", status_code=204)
+def retry_models(p: FoundProvider, body: RetryIn, db: DB):
+    model_health.release(db, p.id, body.model)
+    db.commit()
 
 
 class ModelIn(BaseModel):
@@ -559,7 +601,10 @@ def delete_model(role: Role, db: DB):
 
 @api.post("/models/{role}/test")
 def test_model(role: Role, db: DB) -> providers.Completion:
-    """A real, very small request, so a green result means the model answered."""
+    """A real, very small request, so a green result means the model answered. You asked for it, so a resting model is asked too."""
+    if cfg := db.get(ModelConfiguration, role):
+        model_health.release(db, cfg.provider_id, cfg.model)
+        db.commit()
     return providers.complete(db, role, [{"role": "user", "content": "Reply with the single word READY."}], max_tokens=512)
 
 
@@ -610,7 +655,7 @@ def make_backup(db: DB) -> BackupOut:
     return backup_out(made)
 
 
-for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry):
+for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components):
     api.include_router(part.router)
 app.include_router(api)
 

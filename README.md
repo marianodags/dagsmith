@@ -18,9 +18,10 @@ Double-click `start.cmd`. Your browser opens Dagsmith with a private link. If it
 - **Projects:** each has its own folder with a Git revision per change. Plan, stop, retry and plan again. Old versions are kept.
 - **Design a small ESP32 waterer:** parts with datasheet lines, wiring, parts list, firmware, simulation of the pump logic, tests, audit, manual. You approve the circuit before firmware is written.
 - **Electronics lab:** simulate your own netlist with ngspice, see the schematic and the curves, compare runs, and try tolerances. Known circuits show how close it is to the formula.
+- **Microfactory:** a virtual sorting machine with camera, belt and chute. Put objects in, break it on purpose, and see what its controller does. Its electronics are designed, simulated and rule checked. Never built.
 - **Calculators** for electrical, mechanical, robotics, vision, civil, chemical, vehicle and energy work, with fixed textbook formulas. A bar fixed at one end is also computed by CalculiX.
 - **Assistant:** ask how things stand, create and plan projects. Answers can be read aloud by your own KokoroTTS server. It can never approve anything.
-- **Knowledge:** add documents, search them, and get answers with exact quotes.
+- **Knowledge:** add documents, search them, and get answers with exact quotes. The specialists read them too, and their quotes are checked.
 - **Tools:** each engineering tool has a self-test with a known answer. A tool that is only listed says so.
 - **Safety Center:** loading firmware on a board or listening to one needs your approval for exact files, port and board. Never tried with a real board.
 - **AI providers:** Anthropic, OpenAI, Ollama or anything OpenAI-compatible. Keys go to the Windows keychain.

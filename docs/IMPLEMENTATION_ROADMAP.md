@@ -12,7 +12,10 @@
 | 7 Other specialists | **Built, tested** | Fixed textbook formulas with known answers. On paper only |
 | 8 Voice | **Conversation and reading aloud work** | Reading aloud was tried with a real KokoroTTS server. Speech to text needs a program and a model that are not installed, so it was tested with a stand-in |
 | 9 Desktop and hardware | **Approval engine built, tested with stand-ins** | No board was ever connected, loaded or listened to |
-| 10 Production readiness | **Backup and restore, tested** | No installer, no automatic updates, no sandbox |
+| Sandbox and code lab | **Built, tested with real attacks** | A model wrote a program, a person's click ran it in a locked container |
+| Circuit boards | **Built, tested with KiCad 10** | The watering board has all 12 nets routed and the power supply board all 32, without an error in KiCad's check. Never built |
+| Second reference project | **Designed, simulated, compiled** | A programmable DC power supply, 0.5 to 10 V. 27 calculations fit and 5 warn. A separate reviewer found 7 faults in it, all corrected. Never built |
+| 10 Production readiness | **Backup and restore, tested** | No installer and no automatic updates |
 
 "Built, tested" means on this computer. Nothing was built, powered or measured. See the [limitations](LIMITATIONS_REGISTER.md).
 
@@ -46,7 +49,7 @@
 | Checked circuit | Tested with 32 circuits damaged on purpose, each one caught. Rules on paper only, no simulator |
 | You approve before firmware starts | Tested: a restart, a stray start, an old approval and a rejection all stay blocked |
 | Firmware compiles | Tested live with PlatformIO for ESP32. Never run on a board |
-| Logic tests | 26 tests, compiled and run on this PC |
+| Logic tests | 32 tests, compiled and run on this PC |
 | Whole chain | Run live twice through FreeLLMAPI in about 5 minutes, the second time by clicking in the browser |
 | Independent audit | Tested, including changed files, moved pins and a reversed diode |
 
@@ -57,7 +60,7 @@ Only soil moisture, a small I2C screen and a 5 V pump on an ESP32 are supported.
 1. **You, at the bench:** build the watering circuit, do the bench test list and report the values. This is the first real proof.
 2. Install LTspice and QSPICE, and compare them with ngspice on the known circuits.
 3. Install speech to text.
-4. Let specialists quote your own library. Today only the assistant does.
+4. Microfactory phases 4 to 6: mechanics, ESP32 firmware and vision. Phase 3, [electronics](microfactory/ELECTRONICS.md), is done on paper. See [its design](microfactory/DESIGN.md) and the [capability matrix](microfactory/CAPABILITY_MATRIX.md).
 5. More parts and firmware blocks, so projects other than watering reach compiled firmware.
 
 ## Decisions needed from you
@@ -65,3 +68,22 @@ Only soil moisture, a small I2C screen and a 5 V pump on an ESP32 are supported.
 1. LTspice and QSPICE: read and accept their licences yourself, then Dagsmith can test them.
 2. `faster-whisper` and a speech model, for talking to Dagsmith.
 3. A paid model key, if the free gateway's limits are too slow.
+
+## SDLC and Hybrid extension roadmap (proposed, not built)
+
+The phases above cover the existing Engineering Project Lifecycle. The requested SDLC and Hybrid work is designed but **not implemented**. The detailed phased plan is in [docs/research/competitive-analysis/IMPLEMENTATION_ROADMAP.md](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md); the design is in [SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md](research/competitive-analysis/SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md) and [SHARED_CORE_ARCHITECTURE.md](research/competitive-analysis/SHARED_CORE_ARCHITECTURE.md).
+
+| Phase | State | Scope |
+|---|---|---|
+| S0 Audit and design | **Completed (documentation only)** | Repository audit, competitive/open-source research, feature matrix, engineering gap analysis, SDLC/shared-core/agent/tool/security/UX/ADR/testing/roadmap documents under `docs/research/competitive-analysis/` |
+| S1 Shared lifecycle foundation | **Proposed** | Additive migration for `lifecycle_type`/`project_type`, stage records, requirements/risks/decisions/reviews/change records, permission levels 1–11 mapped to `SafetyClass`; existing projects default to `engineering` |
+| S2 SDLC foundation | **Proposed** | Stages 1–2 (requirements, planning, architecture), structured PRD/stories/acceptance criteria, milestones, SDLC project types, initial SDLC roles and project overview UI |
+| S3 Development workflow | **Proposed** | Repository-aware coding roles, branches/diffs/conflicts, change records, review, local commit/PR preparation, rollback as new commit, sandboxed execution |
+| S4 QA and testing | **Proposed** | Generic test plans/cases/runs with six honest result states, requirement traceability, local tool adapters, security/dependency checks |
+| S5 CI and release | **Proposed** | CI adapter first (GitHub Actions preferred, GitLab CI; Jenkins/Woodpecker evaluated), builds, versioning, channels (`development`, `alpha`, `beta`, `rc`, `stable`), checksums, changelog |
+| S6 Deployment and operations | **Proposed** | Environments, deployment plans/history, health checks, staging policy, explicit approval-gated production deployment, rollback plans, basic monitoring/incidents; no automatic production or destructive action |
+| S7 Hybrid lifecycle | **Proposed** | Link engineering and software workstreams, cross-domain dependencies and stale flags, separate stage statuses, combined rollup |
+| S8 Dashboard and voice parity | **Proposed** | Extend existing dashboard with lifecycle/approval/tool/audit views; keep KokoroTTS `am_liam`; voice uses same permissions and can never approve high-impact actions |
+| S9 Hardening | **Proposed** | Security review, workload limits for the 4 GB VRAM / 16 GB RAM workstation, docs/limitations updates, full regression |
+
+Rules for every S-phase: keep Core/orchestrator, additive migrations only, tests plus migration checks with each phase, no production deployment or physical operation without explicit clicked human approval, no claim of verification without executed evidence. Baseline test results are recorded in [REPOSITORY_AUDIT.md](research/competitive-analysis/REPOSITORY_AUDIT.md) and [TESTING_AND_VALIDATION_PLAN.md](research/competitive-analysis/TESTING_AND_VALIDATION_PLAN.md).

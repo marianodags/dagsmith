@@ -39,7 +39,7 @@ def test_unsafe_links_and_empty_circuits(tmp_path):
 # --- debugging ---
 
 def reading(raw=2000, percent=50, state="IDLE"):
-    return f"raw={raw} moisture={percent}% state={state}"
+    return f"12,{raw},{percent if percent >= 0 else ''},{state}"
 
 
 def steady(n):  # a healthy sensor wobbles a little
@@ -137,6 +137,7 @@ def test_log_reading_is_bounded(tmp_path):
     for text in (line * 3, line * 20_000):  # saved by PowerShell
         write_log(tmp_path, b"\xff\xfe" + text.encode("utf-16-le"))
         assert read_evidence(read_log(tmp_path))[1]["readings"] >= 3
+    assert read_evidence([f"10:12:01.123 -> {reading()}"])[1]["readings"] == 1  # some serial monitors add the time
     write_log(tmp_path, bytes(range(256)) * 50)
     read_evidence(read_log(tmp_path))
     assert read_log(tmp_path / "nowhere") == []
@@ -151,3 +152,11 @@ def test_a_link_out_of_the_project_is_not_followed(tmp_path):
     except OSError:
         pytest.skip("Windows does not let this account make links")
     assert read_log(tmp_path / "p") == []
+
+
+def test_the_sorting_machine_gets_a_sourced_shortlist(tmp_path):
+    made = list_parts(bench(tmp_path, CircuitDesign={"family": "microfactory", "components": [{"ref": "F1", "name": "Fuse", "kind": "fuse", "part": "fuse"}]})).content["shortlist"]
+    by = {s["job"]: s for s in made}
+    assert {"Drives the belt", "Turns the chute", "Switches the belt motor", "The only way in for the 12 V", "12 V and motor wires", "Sees objects at the entry and in the bins"} <= by.keys()
+    assert by["The only way in for the 12 V"]["needs_review"] and all(o["page"].startswith("https://") and o["reason"] for s in made for o in s["options"])
+    assert all(o["verdict"] != "fits" or not o["missing"] for s in made for o in s["options"])

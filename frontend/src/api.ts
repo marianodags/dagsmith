@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Concepts, Documents, Software, Systems } from './pages/DesignViews'
 import type { Calculation, Diagnosis, Procurement } from './pages/DisciplineViews'
-import type { Simulation } from './pages/SimulationViews'
+import type { Simulation, SorterSimulation } from './pages/SimulationViews'
 
 export const STATUSES = ['IDEA', 'RESEARCHING', 'FEASIBILITY_REVIEW', 'PLANNING', 'DESIGNING', 'IMPLEMENTING', 'SIMULATING',
   'TESTING', 'AWAITING_APPROVAL', 'REVISING', 'COMPLETED', 'BLOCKED', 'ARCHIVED'] as const
@@ -11,7 +11,17 @@ export type Project = {
   id: string; name: string; description: string; status: Status; disciplines: string[]
   folder: string; created_at: string; updated_at: string
 }
-export type Provider = { id: string; name: string; kind: string; base_url: string; key_source: 'keychain' | 'environment' | 'none' }
+export type Provider = { id: string; name: string; kind: string; base_url: string; key_source: 'keychain' | 'environment' | 'none'; auto_pick?: boolean }
+export type ProviderUse = { calls: number; success: number | null; tokens_in: number; tokens_out: number }
+export type ModelState = {
+  model: string; name: string; context: number | null; listed: boolean | null; status: 'ok' | 'resting' | 'failing' | 'unknown'
+  rest_until: string | null; last_ok: string | null; last_fail: string | null; kind: string; error: string
+}
+export type ProviderHealth = Provider & {
+  auto_pick: boolean; reachable: boolean | null; key_refused: boolean; listed: number; usable: number; resting: number; checked_at: string | null
+  last_error: { at: string; model: string; kind: string; error: string } | null
+  day: ProviderUse; week: ProviderUse; models: ModelState[]
+}
 export type ModelConfig = {
   role: string; provider_id: string; model: string; timeout_s: number; max_retries: number
   price_in: number | null; price_out: number | null
@@ -31,7 +41,7 @@ export type Overview = {
   ai_usage: { calls: number; tokens_in: number; tokens_out: number; cost_usd: number | null; calls_without_price: number }
 }
 export type Settings = { operator_name: string }
-export type Completion = { text: string; provider: string; model: string; tokens_in: number; tokens_out: number; used_fallback: boolean }
+export type Completion = { text: string; provider: string; model: string; tokens_in: number; tokens_out: number; used_fallback: boolean; answered?: string }
 
 export const TOKEN = 'dagsmith-token'
 
@@ -48,8 +58,8 @@ export async function call<T>(path: string, method = 'GET', body?: unknown): Pro
   try {
     r = await fetch(`/api${path}`, {
       method,
-      headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}`, 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}`, 'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json' },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body), // a file goes as it is
     })
   } catch {
     throw new Error('Dagsmith is not running. Start it, then reload this page.')
@@ -88,10 +98,41 @@ export function useOnChange(value: string, run: () => unknown) {
   }, [value])
 }
 
+/** `verified`: code found every number in the maker's own page. It is computed, never typed. */
+export type PartStatus = 'verified' | 'partly' | 'unverified' | 'stale'
+export type PartRating = { name: string; group: 'electrical' | 'mechanical' | 'temperature' | 'dimensions'; label: string; value: number | string; unit: string; quote: string; unit_quote: string; url: string; page: number | null; proven: boolean }
+export type PartRecord = {
+  id: string; manufacturer: string; mpn: string; name: string; category: 'mechanical' | 'electronics' | 'sensors' | 'actuators'; kind: string; kind_name: string
+  datasheet_url: string | null; product_url: string | null; availability: { seen: string; where: string; on: string } | null; note: string; ratings: PartRating[]
+  status: PartStatus; named: boolean; checked_at: string | null; record_sha256: string; in_design: boolean; needs_review: boolean
+  review: { approved: boolean; reason: string; at: string; by: string; current: boolean } | null // `current` false: the record changed since
+}
+export type PartOption = {
+  component_id: string; verdict: 'fits' | 'missing_data' | 'rejected'; reason: string; missing: string[]; status: PartStatus; room: number | null
+  rows: { check: string; kind: 'min' | 'reach' | 'max' | 'same' | 'says'; need: number | null; has: number | string | null; unit: string; reserve: number; room: number | null; result: 'pass' | 'fail' | 'unknown'; why: string }[]
+}
+export type PartShortlist = {
+  id: string; job: string; kind: string; name: string; needs_review: boolean; options: PartOption[]; order: string
+  needs: { name: string; value: number | null; unit: string; why: string }[]; in_design: string[]
+}
+export const checkPart = (id: string) => call<PartRecord>(`/components/${id}/verify`, 'POST')
+/** Your word on exactly the record that you see. */
+export const reviewPart = (p: PartRecord, approved: boolean, reason: string) => call<PartRecord>(`/components/${p.id}/review`, 'POST', { record_sha256: p.record_sha256, approved, reason })
+
 export type TaskStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'blocked' | 'cancelled'
+/** Why a task failed or waits. Dagsmith tries only passing trouble again by itself. */
+export type Failure = {
+  kind: string; name: string; passing: boolean; advice: string; at: string; again_at?: string; tries?: number
+  upstream?: string[]; build?: { ability: string; works_for: string[]; otherwise: string }
+}
+export type Registry = {
+  levels: string[]; machines: Record<string, string>
+  skills: { id: string; name: string; agent: string; operations: string[]; machines: string[]; tools: string[]; inputs: string[]; output: string; validated_by: string; maturity: number; tests: string[]; limits: string; otherwise: string }[]
+  gaps: { project_id: string; project: string; task: string; title: string; agent: string; ability: string; works_for: string[]; otherwise: string }[]
+}
 export type Task = {
   id: string; key: string; agent: string; title: string; description: string; acceptance: string
-  status: TaskStatus; attempts: number; note: string; needs: string[]; started_at: string | null; finished_at: string | null
+  status: TaskStatus; attempts: number; note: string; failure?: Failure | null; needs: string[]; started_at: string | null; finished_at: string | null
 }
 /** A result without its content, from `/work`. The content is in `/projects/<id>/artifacts`. */
 export type Result = { id: string; task_id: string; type: Artifact['type']; version: number; author: string; state: string; created_at: string; needs_decision: boolean }
@@ -125,16 +166,31 @@ export type Circuit = {
 }
 export type Firmware = {
   board: string; pins: Record<string, number>; notes: string[]
-  limits: { dry_percent: number; wet_percent: number; max_run_seconds: number; rest_minutes: number; max_daily_seconds?: number; why: string }
   build: { tool: string; seconds: number; ram: [number, number] | null; flash: [number, number] | null; binary: string; binary_bytes: number; binary_sha256: string }
-}
+} & (
+  { family?: undefined; limits: { dry_percent: number; wet_percent: number; max_run_seconds: number; rest_minutes: number; max_daily_seconds?: number; why: string } }
+  | { family: 'microfactory'; firmware_version: string; protocol: number; numbers: { name: string; value: number; unit: string; source: string }[]; fault_codes: { code: string; meaning: string; action: string }[]
+    limits: { belt_speed_mm_s: number; host_silence_ms: number; questions_to_the_camera: number; sure_percent: number; supply_low_mv: number; supply_high_mv: number; why: string } }
+)
 /** One line you reported at the bench. `item` counts into `bench_tests`. */
 export type BenchReport = { item: number; result: 'passed' | 'failed'; value?: number | null; unit?: string; note: string; at: string }
 export type Tests = { logic_tests: { name: string; passed: boolean }[]; bench_tests: { do: string; expect: string; result: string }[]; not_tested: string[] }
-export type Audit = { checks: Check[]; requirements: { id: string; text: string; verdict: string; reason: string; source?: string; quote?: string }[]; calculations_failed?: string[]; concerns: string[]; conclusion: string }
+/** One judged line of an audit. Reports from before the rules judged have only the verdict, the reason and a quote, all from a model. */
+export type Judged = {
+  verdict: string; reason: string; evidence?: string[]; method?: string[]; level?: string; failure?: string; reviewer?: string
+  completeness?: { needed: number; found: number; missing: string[] }; confidence?: 'lowered'
+}
+export type Opinion = { verdict: string; reason: string; source?: string; quote?: string }
+export type Evidence = { id: string; name: string; result: 'pass' | 'fail' | 'missing' | 'blocked'; detail: string; method: string; level: string; source: { artifact?: string; version?: number | null; file?: string; sha256?: string } }
+export type Audit = {
+  checks: Check[]; requirements: (Judged & Opinion & { id: string; text: string; acceptance?: string; ai?: Opinion })[]; calculations_failed?: string[]; concerns: string[]; conclusion: string
+  safety?: (Judged & { id: string; name: string })[]; evidence?: Evidence[]; reviewer?: string; ai_review?: { done: boolean; model: string; reason: string }
+}
+/** What of your library the agent was shown, and the quotes that code found in it word for word. */
+export type LibraryUse = { read: string[]; quotes: { document_id: string; title: string; page: number | null; quote: string; used_for: string }[]; dropped: number }
 export type Artifact = {
   id: string; task_id: string; version: number; author: string; model: string; state: string; created_at: string
-  made_with?: { inputs: Record<string, number>; tools: { what: string; tool: string; outcome: string }[] } | null
+  made_with?: { inputs: Record<string, number>; tools: { what: string; tool: string; outcome: string }[]; library?: LibraryUse } | null
   needs_decision: boolean; decision: { approved: boolean; reason: string; at: string } | null
 } & (
   | { type: 'InventionBrief'; content: Brief }
@@ -147,8 +203,25 @@ export type Artifact = {
   | { type: 'ConceptReport'; content: Concepts }
   | { type: 'SystemsReport'; content: Systems }
   | { type: 'SoftwarePackage'; content: Software }
-  | { type: 'SimulationReport'; content: Simulation }
+  | { type: 'SimulationReport'; content: Simulation | SorterSimulation }
   | { type: 'DocumentSet'; content: Documents }
   | { type: 'ProcurementList'; content: Procurement }
   | { type: 'DiagnosisReport'; content: Diagnosis }
   | { type: `${'Electrical' | 'Mechanical' | 'Robotics' | 'Vision' | 'Civil' | 'Chemical' | 'Vehicle' | 'Energy'}Calculation`; content: Calculation })
+
+/** One judged picture, from `/vision`. `picture` is what the rules saw, 640 x 480. Box, centre and outline are pixels on it. */
+export type Look = {
+  category: string; shape: string; confidence: number; shape_confidence: number; box: [number, number, number, number] | null; centre: [number, number] | null
+  area: number; outline: [number, number][]; why: string; problem: string; ms: number; picture: string | null
+}
+/** A picture drawn by code, with what is really in it. */
+export type VisionSample = Look & { kind: string; truth: string; truth_shape: string }
+export type Cameras = { ffmpeg: boolean; cameras: { id: string; name: string }[]; note: string }
+/** Measured now, from single answers. A class without a picture has no numbers. */
+export type VisionScore = {
+  set: 'tuning' | 'held_out' | 'own'; source: string; notes: string[]; pictures: number; asked_for: number; right: number; accuracy: number | null; said_unknown: number; sure: number; skipped?: string[]
+  classes: { name: string; pictures: number; right: number; false_positives: number; false_negatives: number; precision: number | null; recall: number | null }[]
+  confusion: Record<string, Record<string, number>>
+  wrong_bin: { kind: string; truth: string; color: string; said: string; confidence: number }[]; missed: { kind: string; truth: string; said: string; why: string }[]
+  shapes: { pictures: number; right: number; wrong: number; unknown: number }; ms: { median: number; p95: number } | null
+}

@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { call, type Agent, type Artifact, type Brief, type Plan, type Task } from '../api'
+import { call, type Agent, type Artifact, type Brief, type Failure, type Plan, type Task } from '../api'
 import { WorkflowGraph } from '../components/WorkflowGraph'
-import { Empty, Field, List, Panel, Problem, TaskBadge, useAction, when } from '../ui'
+import { Badge, Empty, Field, List, Panel, Problem, TaskBadge, useAction, when } from '../ui'
 import { useWork } from '../work'
 import { Source } from './Results'
 
@@ -71,6 +71,17 @@ function Redo({ t }: { t: Task }) {
   )
 }
 
+/** What kind of trouble it is, what helps, and when Dagsmith tries again by itself. */
+function Trouble({ f }: { f: Failure }) {
+  return (
+    <div className="space-y-1 rounded-md border border-line bg-ink/40 p-2 text-xs">
+      <p className="flex flex-wrap items-center gap-2"><Badge tone={f.passing || f.kind === 'approval_required' ? 'warn' : 'bad'} open={f.passing}>{f.name}</Badge>{f.again_at && <span className="text-warn">Tries again by itself at {new Date(f.again_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}</p>
+      <p><span className="text-dim">What to do:</span> {f.advice}.{f.build && ` ${f.build.otherwise}.`}</p>
+      {!!f.upstream?.length && <p><span className="text-dim">Look first at:</span> {f.upstream.join(', ')}</p>}
+    </div>
+  )
+}
+
 export function TaskRow({ t, agents, retry }: { t: Task; agents?: Agent[]; retry: (t: Task) => Promise<void> }) {
   const { busy, error, run } = useAction()
   const needs = t.needs.filter((n) => n !== 'plan' && n !== 'intent')
@@ -84,6 +95,7 @@ export function TaskRow({ t, agents, retry }: { t: Task; agents?: Agent[]; retry
       {t.description && <p className="break-words">{t.description}</p>}
       {t.acceptance && <p className="break-words text-dim">Done when: {t.acceptance} <span className="text-warn">Not checked automatically.</span></p>}
       {t.note && <p className={`break-words ${NOTE[t.status] ?? 'text-dim'}`}>{t.note}</p>}
+      {t.failure && t.status !== 'succeeded' && t.status !== 'running' && t.status !== 'cancelled' && <Trouble f={t.failure} />}
       <Problem>{error}</Problem>
       {(t.status === 'failed' || t.status === 'cancelled') && <button type="button" className="btn" disabled={busy} onClick={() => run(() => retry(t))}>Try again</button>}
       {t.status === 'succeeded' && /^T\d/.test(t.key) && <Redo t={t} />}
