@@ -14,6 +14,12 @@ Dagsmith runs Alembic migrations at every start. To add tables: edit `db.py`, th
 
 0004: `conversations`, `messages`, `knowledge_documents`, `knowledge_chunks` with a full-text index, `physical_approvals`, `bench_results`
 
+0005: `tool_checks`, one row for each self-test of an engineering tool. Rows are only added.
+
+0006: `electronics_runs`, one row for each circuit simulation with its netlist, hash, settings, simulator version, measured values, curves and log. A refused or failed run is kept with its reason and no value.
+
+0007: `artifacts.made_with` (versions of the inputs and tools), `bench_results.value` and `unit`.
+
 `audit_logs` also serves as the system event feed. Large files stay in the project folder.
 
 ## Planned, each with the phase that uses it

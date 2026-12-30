@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Task } from '../api'
 import { App } from '../App'
 import { stage } from '../components/Progress'
+import { MODELS_CHANGED } from '../components/StatusBar'
 
 const at = '2026-01-01T00:00:00Z'
 const task = (id: string, status: Task['status'], more: Partial<Task> = {}): Task => (
@@ -78,4 +79,66 @@ test('the stage names what stops a plan', () => {
   expect(stage({ tasks: [task('a', 'failed'), task('b', 'blocked')], results: [] })).toBe('Failed: Task a')
   expect(stage({ tasks: [task('a', 'succeeded'), task('b', 'blocked', { note: 'You rejected: Task a' })], results: [] })).toBe('You rejected: Task a')
   expect(stage({ tasks: [task('a', 'succeeded')], results: [] })).toBe('All tasks done')
+})
+
+test('an audit with problems and blocked work need attention, and only the newest audit counts', async () => {
+  const audit = (id: string, state: string, created_at: string) => ({ ...circuit, id, type: 'AuditReport', state, created_at, needs_decision: false })
+  answers['/api/work'] = [
+    { id: 'p1', name: 'Pump', status: 'BLOCKED', updated_at: at, results: [audit('bad', 'problems_found', '2026-01-02T00:00:00Z'), audit('old', 'audited_on_paper', at)],
+      tasks: [task('a', 'blocked', { note: 'You rejected: Task z' }), task('b', 'blocked', { note: 'Waiting for: Task a' })] },
+    { id: 'p2', name: 'Arm', status: 'COMPLETED', updated_at: at, results: [audit('fine', 'audited_on_paper', '2026-01-02T00:00:00Z'), audit('fixed', 'problems_found', at)], tasks: [task('c', 'succeeded')] },
+  ]
+  render(<App />)
+  const waits = await panel('Needs your attention')
+  expect(waits.getAllByText('The audit found problems')).toHaveLength(1)
+  expect(waits.getByRole('link', { name: 'Read the audit' }).getAttribute('href')).toBe('#/workspace/p1/bad')
+  expect(waits.getByText('2 tasks are blocked')).toBeTruthy()
+  expect(waits.getByText('Pump: You rejected: Task z')).toBeTruthy()
+})
+
+test('latest checks say what they prove, and unknown numbers are not invented', async () => {
+  answers['/api/work'] = [{ id: 'p1', name: 'Pump', status: 'TESTING', updated_at: at, tasks: [task('a', 'running'), task('b', 'pending')], results: [{ ...circuit, id: 's', type: 'SimulationReport', state: 'logic_simulated', needs_decision: false }] }]
+  render(<App />)
+  const checks = await panel('Latest checks')
+  expect(checks.getByText(/ran against invented soil/)).toBeTruthy()
+  expect(checks.getByRole('link', { name: 'Open Simulation report, version 2' }).getAttribute('href')).toBe('#/workspace/p1/s')
+  expect(checks.getAllByText('None yet')).toHaveLength(2)
+  const agents = await panel('Agents working now')
+  expect(agents.getByText('Running 1')).toBeTruthy()
+  expect(agents.getByText('Waiting 1')).toBeTruthy()
+  expect(agents.getByText('Failed 0')).toBeTruthy()
+  expect(await agents.findByText('Idle agents: 0 of 1')).toBeTruthy()
+  expect((await panel('System')).queryByText(/^\d+ of \d+$/)).toBeNull() // the tools have not answered
+  cleanup()
+  answers['/api/capabilities'] = [{ id: 'a', status: 'available' }, { id: 'b', status: 'missing' }]
+  render(<App />)
+  expect(await (await panel('System')).findByText('1 of 2')).toBeTruthy()
+})
+
+test('a task that starts and fails between two looks is reported once', async () => {
+  const work = (status: Task['status'], attempts: number) => [{ id: 'p1', name: 'Pump', status: 'PLANNING', updated_at: at, results: [], tasks: [task('b', status, { attempts })] }]
+  const look = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  const said = () => screen.queryAllByText('Pump: Task b failed').length
+  answers['/api/work'] = work('pending', 0)
+  render(<App />)
+  await panel('Agents working now')
+  answers['/api/work'] = work('failed', 1)
+  await look()
+  await vi.waitFor(() => expect(said()).toBe(1))
+  await look()
+  expect(said()).toBe(1)
+  answers['/api/work'] = work('failed', 2) // tried again, and failed again
+  await look()
+  await vi.waitFor(() => expect(said()).toBe(2))
+})
+
+test('the status bar follows a model that was changed on the same page', async () => {
+  const model = { role: 'default', provider_id: 'o', model: 'qwen' }
+  answers['/api/models'] = [model]
+  render(<App />)
+  const bar = within(await screen.findByLabelText('System status'))
+  expect(await bar.findByText('qwen')).toBeTruthy()
+  answers['/api/models'] = [{ ...model, model: 'llama' }]
+  act(() => { dispatchEvent(new Event(MODELS_CHANGED)) })
+  expect(await bar.findByText('llama')).toBeTruthy()
 })

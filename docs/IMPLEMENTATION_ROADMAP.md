@@ -7,8 +7,8 @@
 | 2 Dagsmith Core | **Completed, tested** | See below |
 | 3 First ten specialists | **Built, tested** | Real compile, real logic tests, 32 circuits damaged on purpose. See below |
 | 4 Knowledge system | **Built, tested** | Two real datasheets added, a question answered with the exact quote. No text recognition for scanned pages |
-| 5 Tool integrations | **PlatformIO, Zig and Git in use.** KiCad files are written | KiCad is not installed, so no KiCad has opened these files |
-| 6 Simulation and testing | **Firmware logic runs against invented soil** | The ngspice input is written. ngspice is not installed, so no circuit was simulated |
+| 5 Tool integrations | **Built, tested with the real programs:** PlatformIO, Zig, Git, KiCad, ngspice, CalculiX | Each has a self-test with a known answer. 16 more electronics tools are only listed, with their state and proof |
+| 6 Simulation and testing | **Firmware logic, circuits and one kind of beam are simulated** | Known circuits agree with their formulas in ngspice 47. LTspice and QSPICE adapters are written but were never tried with the real programs |
 | 7 Other specialists | **Built, tested** | Fixed textbook formulas with known answers. On paper only |
 | 8 Voice | **Conversation and reading aloud work** | Reading aloud was tried with a real KokoroTTS server. Speech to text needs a program and a model that are not installed, so it was tested with a stand-in |
 | 9 Desktop and hardware | **Approval engine built, tested with stand-ins** | No board was ever connected, loaded or listened to |
@@ -54,13 +54,14 @@ Only soil moisture, a small I2C screen and a 5 V pump on an ESP32 are supported.
 
 ## Next milestone
 
-1. **You, at the bench:** build the watering circuit and do the bench test list. This is the first real proof.
-2. Install KiCad and ngspice, then let them check what Dagsmith writes.
+1. **You, at the bench:** build the watering circuit, do the bench test list and report the values. This is the first real proof.
+2. Install LTspice and QSPICE, and compare them with ngspice on the known circuits.
 3. Install speech to text.
-4. More parts and firmware blocks, so projects other than watering reach compiled firmware.
+4. Let specialists quote your own library. Today only the assistant does.
+5. More parts and firmware blocks, so projects other than watering reach compiled firmware.
 
 ## Decisions needed from you
 
-1. KiCad and ngspice: both are free, KiCad is a large download.
+1. LTspice and QSPICE: read and accept their licences yourself, then Dagsmith can test them.
 2. `faster-whisper` and a speech model, for talking to Dagsmith.
 3. A paid model key, if the free gateway's limits are too slow.

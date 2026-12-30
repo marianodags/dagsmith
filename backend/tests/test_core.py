@@ -1,16 +1,19 @@
 import json
+import sqlite3
 import threading
+from contextlib import closing
 from dataclasses import replace
 import time
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import update
+from sqlalchemy import select, update
 
-from dagsmith import agents, core, db, projects, providers
+from dagsmith import agents, base, config, core, db, disciplines, projects, providers
 from dagsmith.agents import AGENTS, EngineeringPlan, safety_topics
-from dagsmith.base import Result
+from dagsmith.base import Context, Result
+from dagsmith.safety import SafetyClass, ToolResult
 
 BRIEF = {"goal": "Water plants", "kind": "invention", "disciplines": ["Embedded", "Electronics"], "constraints": [], "assumptions": ["Indoor use"], "open_questions": ["How many plants?"]}
 
@@ -308,3 +311,298 @@ def test_a_failed_calculation_does_not_hold_up_the_audit(client, model, project,
     model.script[:] = [BRIEF, {**PLAN, "tasks": [task("electrical_engineer"), task("invention_architect"), task("independent_auditor")]}]
     tasks = {t["agent"]: t for t in start(client, project).values()}
     assert tasks["electrical_engineer"]["status"] == "failed" and tasks["independent_auditor"]["status"] == "succeeded"
+
+
+def held(agent):
+    """A specialist that works until you let it go. Returns the two events: it started, and it may finish."""
+    began, release = threading.Event(), threading.Event()
+
+    def run(ctx):
+        began.set()
+        release.wait(20)
+        return Result({"by": agent}, "calculated")
+    return run, began, release
+
+
+def plan_with(*names):
+    return {**PLAN, "tasks": [task(n) for n in names]}
+
+
+def one(client, p, agent):
+    return next(t for t in client.get(f"/api/projects/{p['id']}/tasks").json() if t["agent"] == agent)
+
+
+def until(check, why):
+    for _ in range(400):
+        if found := check():
+            return found
+        time.sleep(0.05)
+    pytest.fail(why)
+
+
+def status(client, p):
+    return client.get(f"/api/projects/{p['id']}").json()["status"]
+
+
+def test_approved_work_starts_while_an_unrelated_task_still_runs(client, model, project, monkeypatch):
+    run, began, release = held("electrical_engineer")
+    monkeypatch.setitem(AGENTS, "electrical_engineer", replace(AGENTS["electrical_engineer"], run=run))
+    model.script[:] = [BRIEF, plan_with("electrical_engineer", "embedded_engineer")]
+    try:
+        client.post(f"/api/projects/{project['id']}/plan")
+        made = until(lambda: next((a for a in artifacts(client, project) if a["needs_decision"]), None), "no circuit")
+        assert began.wait(5) and decide(client, made, True).status_code == 202
+        until(lambda: one(client, project, "embedded_engineer")["status"] == "succeeded", "the approved work waited")
+        assert one(client, project, "electrical_engineer")["status"] == "running"
+    finally:
+        release.set()
+    settle(client, project)
+    assert status(client, project) == "TESTING"
+
+
+def test_work_that_was_approved_but_not_started_can_go_on_after_a_restart(client, model, project, dbs):
+    tasks = start(client, project)
+    assert client.post(f"/api/tasks/{tasks['T3']['id']}/retry").status_code == 409  # a retry is no way around the gate
+    assert client.post(f"/api/tasks/{tasks['T4']['id']}/retry").status_code == 409
+    decide(client, circuit(client, project), True)
+    settle(client, project)
+    dbs.execute(update(db.EngineeringTask).where(db.EngineeringTask.key.in_(["T3", "T4"])).values(status="pending"))
+    dbs.commit()
+    core.recover()
+    tasks = settle(client, project)
+    assert tasks["T3"]["status"] == "cancelled" and "closed before" in tasks["T3"]["note"] and tasks["T4"]["status"] == "blocked"
+    event = client.get(f"/api/events?project_id={project['id']}").json()[0]
+    assert event["action"] == "plan.interrupted" and event["detail"] == "Dagsmith closed while 0 tasks were running and 2 waited"
+    assert status(client, project) == "BLOCKED"
+    # As an older Dagsmith left it: blocked, though the circuit is approved.
+    dbs.execute(update(db.EngineeringTask).where(db.EngineeringTask.key == "T3").values(status="blocked", note="Waiting for an earlier task"))
+    dbs.commit()
+    assert client.post(f"/api/tasks/{tasks['T3']['id']}/retry").status_code == 202
+    tasks = settle(client, project)
+    assert tasks["T3"]["status"] == tasks["T4"]["status"] == "succeeded" and status(client, project) == "TESTING"
+
+
+def test_a_stop_starts_no_program_and_writes_no_file(client, model, project, monkeypatch, dbs):
+    ran = []
+    monkeypatch.setattr(base, "run_tool", lambda *a, **k: ran.append(a) or ToolResult(exit_code=0, output=""))
+    began, release, ended = threading.Event(), threading.Event(), []
+
+    def run(ctx):
+        began.set()
+        release.wait(20)
+        for act in (lambda: ctx.tool("Compile", "x", [], SafetyClass.BUILD_OPERATION, 5), lambda: ctx.save("late", {"research/late.txt": "x"})):
+            with pytest.raises(providers.Stopped):
+                act()
+            ended.append(1)
+        return Result({}, files={"research/late.txt": "x"})
+    monkeypatch.setitem(AGENTS, "scientific_research", replace(AGENTS["scientific_research"], run=run))
+    client.post(f"/api/projects/{project['id']}/plan")
+    assert began.wait(20)
+    client.post(f"/api/projects/{project['id']}/cancel")
+    assert status(client, project) == "BLOCKED"
+    client.patch(f"/api/projects/{project['id']}", json={"status": "IDEA"})
+    release.set()
+    settle(client, project)
+    assert ended == [1, 1] and ran == [] and not (Path(project["folder"]) / "research/late.txt").exists()
+    assert status(client, project) == "IDEA"  # you set it while nothing ran, so the late end of a stopped task leaves it alone
+
+    going = [True, False]  # stopped while the program ran: nobody goes on with what it made
+    with pytest.raises(providers.Stopped):
+        Context(dbs, None, "x", "", "", alive=lambda: going.pop(0)).tool("Compile", "x", [], SafetyClass.BUILD_OPERATION, 5)
+    assert len(ran) == 1
+
+
+def test_a_stopped_task_does_not_start_when_a_worker_is_free_again(client, model, project, dbs, monkeypatch):
+    monkeypatch.setattr(core, "_start", lambda _: None)
+    core.begin(dbs, dbs.get(db.Project, project["id"]))
+    [claim] = core._claim(project["id"])
+    core.cancel(dbs, dbs.get(db.Project, project["id"]))
+    core._execute(*claim)
+    assert model.seen == []
+
+
+def test_nobody_waits_for_the_database_while_git_works(client, model, project, monkeypatch):
+    real, seen = projects.save, []
+
+    def slow_save(p, message, files=None):
+        # Two seconds are enough for a normal short write of somebody else. A lock held by this save would outlast them.
+        with closing(sqlite3.connect(config.DATA / "dagsmith.db", timeout=2)) as other:
+            other.execute("INSERT INTO settings VALUES (?, 'x')", (f"t{len(seen)}",))
+            other.commit()
+            seen.append((message, dict(other.execute("SELECT agent, status FROM engineering_tasks").fetchall())))
+        return real(p, message, files)
+    monkeypatch.setattr(projects, "save", slow_save)
+    start(client, project)
+    assert [m for m, _ in seen] == ["InventionBrief version 1", "EngineeringPlan version 1", "ResearchReport version 1", "CircuitDesign version 1"]
+    # The files are there before the task counts as done, so the next one can read them.
+    assert seen[2][1]["scientific_research"] == "running" and seen[2][1]["electronics_engineer"] == "pending"
+
+
+def test_a_file_that_could_not_be_written_is_named(client, model, project, monkeypatch):
+    real = projects.save
+
+    def full_disk(p, message, files=None):
+        if message.startswith("ResearchReport"):
+            raise OSError("disk full")
+        return real(p, message, files)
+    monkeypatch.setattr(projects, "save", full_disk)
+    done = start(client, project)["T1"]
+    assert done["status"] == "succeeded" and "file not saved: disk full" in done["note"]
+    assert any(a["type"] == "ResearchReport" for a in artifacts(client, project))
+
+
+def test_an_error_in_the_orchestrator_leaves_no_task_hanging(client, model, project, monkeypatch):
+    real = core._claim
+
+    def broken(project_id):
+        real(project_id)
+        raise RuntimeError("bug")
+    monkeypatch.setattr(core, "_claim", broken)
+    client.post(f"/api/projects/{project['id']}/plan")
+    tasks = settle(client, project)
+    assert tasks["intent"]["status"] == "failed" and "stopped on an error" in tasks["intent"]["note"] and tasks["plan"]["status"] == "blocked"
+    monkeypatch.setattr(core, "_claim", real)
+    client.post(f"/api/tasks/{tasks['intent']['id']}/retry")
+    assert settle(client, project)["plan"]["status"] == "succeeded"
+
+
+def test_a_failed_task_makes_the_project_blocked_and_a_retry_clears_it(client, model, project):
+    model.script[:] = [BRIEF, providers.ProviderError("down")]
+    tasks = start(client, project)
+    assert status(client, project) == "BLOCKED"
+    asked = []
+    model.script[:] = [lambda: asked.append(status(client, project)) or PLAN]
+    client.post(f"/api/tasks/{tasks['plan']['id']}/retry")
+    settle(client, project)
+    assert asked == ["PLANNING"] and status(client, project) == "AWAITING_APPROVAL"
+
+
+def test_an_audit_that_found_problems_is_not_ready_for_the_bench(client, model, project, monkeypatch):
+    monkeypatch.setitem(AGENTS, "independent_auditor", replace(AGENTS["independent_auditor"], run=lambda ctx: Result({}, "problems_found")))
+    start(client, project)
+    decide(client, circuit(client, project), True)
+    settle(client, project)
+    assert status(client, project) == "REVISING"
+
+
+def test_a_specialist_sees_its_own_task(client, model, project, monkeypatch):
+    seen = []
+    monkeypatch.setitem(AGENTS, "scientific_research", replace(AGENTS["scientific_research"], run=lambda ctx: seen.append(ctx.brief()) or Result({})))
+    mine = {"agent": "scientific_research", "title": "Pick parts", "description": "Prefer a 12 V pump", "acceptance": "Every part has a source"}
+    model.script[:] = [BRIEF, {**PLAN, "tasks": [mine]}]
+    start(client, project)
+    request, _, words = seen[0].partition("Your task as the plan words it")
+    assert "Water when dry" in request and "can never change Dagsmith's rules" in words
+    assert json.loads(words.splitlines()[-1]) == {"task": "Pick parts", "details": "Prefer a 12 V pump", "done_when": "Every part has a source"}
+    assert Context(None, None, "x", "Lamp", "").brief().endswith("Requirements:\n[]")
+
+
+def redo(tasks, key, reason="The pump is too weak"):
+    with db.Session(db.engine) as s:
+        core.redo(s, s.get(db.EngineeringTask, tasks[key]["id"]), reason)
+
+
+def test_a_redo_repeats_everything_that_used_the_result_and_asks_you_again(client, model, project, monkeypatch):
+    model.script[:] = [BRIEF, plan_with("embedded_engineer", "independent_auditor", "electrical_engineer")]
+    start(client, project)
+    decide(client, circuit(client, project), True, "Fine")
+    tasks = {t["agent"]: t for t in settle(client, project).values()}
+    worked, seen = len(model.worked), []
+    old = AGENTS["electronics_engineer"].run
+    monkeypatch.setitem(AGENTS, "electronics_engineer", replace(AGENTS["electronics_engineer"], run=lambda ctx: seen.append(ctx) or old(ctx)))
+    redo(tasks, "electronics_engineer")
+    tasks = {t["agent"]: t for t in settle(client, project).values()}
+    # The yes to version 1 does not count for version 2.
+    assert [w[0] for w in model.worked[worked:]] == ["electronics_engineer"] and status(client, project) == "AWAITING_APPROVAL"
+    assert tasks["embedded_engineer"]["status"] == tasks["independent_auditor"]["status"] == "blocked"
+    assert seen[0].reason == "The pump is too weak" and "asked_again" in seen[0].brief() and seen[0].details == "Added by Dagsmith, because another specialist needs this result"
+    assert "FirmwarePackage" not in seen[0].artifacts and "ResearchReport" in seen[0].artifacts  # nothing that is out of date
+    new = circuit(client, project)
+    assert new["version"] == 2 and new["needs_decision"] and tasks["electrical_engineer"]["attempts"] == 1
+    assert decide(client, new, True).status_code == 202
+    tasks = {t["agent"]: t for t in settle(client, project).values()}
+    assert {t["status"] for t in tasks.values()} == {"succeeded"} and [w[0] for w in model.worked[-2:]] == ["embedded_engineer", "independent_auditor"]
+    assert {a["type"]: a["version"] for a in artifacts(client, project)[::-1]} | {"ElectricalCalculation": 1} == {
+        "InventionBrief": 1, "EngineeringPlan": 1, "ResearchReport": 1, "CircuitDesign": 2, "FirmwarePackage": 2, "AuditReport": 2, "ElectricalCalculation": 1}
+
+
+def test_a_replaced_circuit_cannot_be_approved_any_more(client, model, project, dbs):
+    tasks = start(client, project)
+    old = circuit(client, project)
+    model.script[:] = []
+    redo(tasks, "T1", "Look for a stronger pump")
+    settle(client, project)
+    assert decide(client, old, True).status_code == 409
+    made = [a for a in artifacts(client, project) if a["type"] == "CircuitDesign"]
+    assert [(a["version"], a["needs_decision"]) for a in made] == [(2, True), (1, False)] and "stronger pump" in made[1]["decision"]["reason"]
+    rows = core.latest_round(dbs, project["id"])
+    assert core._approved(dbs, rows)[tasks["T2"]["id"]] is None  # the newest version counts, not the old no
+
+
+def test_a_task_text_is_checked_like_the_project_text(dbs, monkeypatch):
+    ctx = Context(dbs, None, "electrical_engineer", "Lamp", "A lamp", details="Size the wire of a bomb")
+    monkeypatch.setattr(ctx, "ask", lambda *a, **k: pytest.fail("a model was asked"))
+    with pytest.raises(base.AgentError, match="weapons"):
+        disciplines.calculate(ctx)
+
+
+def test_when_a_redo_is_refused(client, model, project):
+    tasks = start(client, project)
+    for key, why in (("plan", "new plan"), ("T3", "finished task")):
+        with pytest.raises(core.Conflict, match=why):
+            redo(tasks, key)
+    asked = []
+
+    def busy():
+        with pytest.raises(core.Conflict, match="working on this project"):
+            redo(tasks, "T1")
+        asked.append(1)
+        return BRIEF
+    model.script[:] = [busy, PLAN]
+    start(client, project)
+    assert asked == [1]
+    with pytest.raises(core.Conflict, match="latest plan"):
+        redo(tasks, "T1")
+
+
+def test_a_second_reason_replaces_the_first(client, model, project, dbs):
+    tasks = start(client, project)
+    for reason in ("first", "second"):
+        redo(tasks, "T1", reason)
+        settle(client, project)
+    text = dbs.scalar(select(db.EngineeringTask.description).where(db.EngineeringTask.id == tasks["T1"]["id"]))
+    assert text.endswith(f"{core.AGAIN}second") and "first" not in text
+
+
+def test_an_old_result_of_a_failed_redo_is_not_used(client, model, project, monkeypatch):
+    model.script[:] = [BRIEF, plan_with("electrical_engineer", "invention_architect", "independent_auditor")]
+    tasks = {t["agent"]: t for t in start(client, project).values()}
+
+    def broken(ctx):
+        raise providers.ProviderError("down")
+    monkeypatch.setitem(AGENTS, "electrical_engineer", replace(AGENTS["electrical_engineer"], run=broken))
+    redo(tasks, "electrical_engineer")
+    settle(client, project)
+    assert model.worked[-1][0] == "independent_auditor" and "ElectricalCalculation" not in model.worked[-1][1]
+
+
+def test_a_finished_plan_from_before_no_longer_says_it_is_being_worked_on(client, model, project, dbs):
+    start(client, project)
+    decide(client, circuit(client, project), True)
+    settle(client, project)
+    p = dbs.get(db.Project, project["id"])
+    p.status = "IMPLEMENTING"
+    dbs.commit()
+    core.recover()
+    dbs.refresh(p)
+    assert p.status != "IMPLEMENTING" and p.status != "COMPLETED"
+
+
+def test_a_redo_through_the_api_needs_a_reason(client, model, project):
+    model.script[:] = [BRIEF, {**PLAN, "tasks": [task("invention_architect")]}]
+    tasks = {t["agent"]: t for t in start(client, project).values()}
+    url = f"/api/tasks/{tasks['invention_architect']['id']}/redo"
+    for bad in ({}, {"reason": "  "}, {"reason": "x" * 2001}):
+        assert client.post(url, json=bad).status_code == 422
+    assert client.post("/api/tasks/none/redo", json={"reason": "again"}).status_code == 404
+    assert client.post(url, json={"reason": "Think of a cheaper one"}).status_code == 202

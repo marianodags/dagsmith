@@ -1,7 +1,10 @@
-import { useState } from 'react'
-import { useLoad, type Agent, type ProjectWork } from '../api'
+import { useId, useState } from 'react'
+import { useLoad, type Agent, type Capability, type Disciplines, type ModelConfig, type ProjectWork } from '../api'
+import { Table } from '../components/Table'
+import { AgentIcon, familyColor, Meter } from '../components/Family'
+import { Icon } from '../components/Icon'
 import { took, WorkflowPanel } from '../components/WorkflowPanel'
-import { ago, Badge, Empty, Loading, Page, Panel, Problem, typeName, words, type Tone } from '../ui'
+import { ago, Badge, Empty, Facts, Loading, Page, Panel, Problem, typeName, words, type Tone } from '../ui'
 import { useWork } from '../work'
 
 const STATE = {
@@ -21,34 +24,84 @@ export function activity(id: string, projects: ProjectWork[]) {
   return { state, now: working ?? waiting ?? failed, last: ran[0]?.task.finished_at, newest: results.sort((a, b) => Date.parse(b.result.created_at) - Date.parse(a.result.created_at))[0] }
 }
 
-function Row({ a, first, projects }: { a: Agent; first: number; projects?: ProjectWork[] }) {
-  const { state, now, last, newest } = activity(a.id, projects ?? [])
+/** "2 of 6: Analytical calculations" */
+const levelText = (level: number, levels: string[]) => level ? `${level} of ${levels.length - 1}: ${levels[level] ?? 'Not known'}` : 'Planned'
+
+/** The programs this agent can start. Asked only when a row with programs opens, because looking for them takes time. */
+function Programs({ ids }: { ids: string[] }) {
+  const { data, error } = useLoad<Capability[]>('/capabilities')
   return (
-    <tr className="align-top">
-      {first > 0 && <th scope="rowgroup" rowSpan={first} className="label py-1 pr-3 leading-5">{a.discipline}</th>}
-      <th scope="row" className="max-w-0 py-1 pr-3 font-normal"><p className="truncate" title={a.role}><span className="font-medium">{a.name}</span> <span className="text-xs text-dim">{a.role}</span></p></th>
-      <td className="py-1 pr-3">{projects ? <Badge tone={STATE[state].tone} live={state === 'working'} open={state === 'idle' || state === 'waiting'}>{STATE[state].label}</Badge> : 'Not known'}</td>
-      <td className="max-w-0 py-1 pr-3">{now && (
-        <p className="truncate" title={[now.task.title, now.project.name, now.task.note].filter(Boolean).join('. ')}>{now.task.title} <a className="link text-xs" href={`#/projects/${now.project.id}/plan`}>{now.project.name}</a>
-          {now.task.note && <span className="text-xs text-dim"> {now.task.note}</span>}</p>)}</td>
-      <td className="whitespace-nowrap py-1 pr-3 text-xs leading-5 text-dim">{state === 'working' ? `Runs for ${took(now!.task)}` : last ? ago(last) : projects && 'None yet'}</td>
-      <td className="max-w-0 py-1">{newest && (
-        <p className="truncate"><a className="link" href={`#/workspace/${newest.project.id}/${newest.result.id}`}>{typeName(newest.result.type)}, version {newest.result.version}</a> <span className="text-xs text-dim">{words(newest.result.state)}</span></p>)}</td>
-    </tr>
+    <ul className="space-y-1">
+      {ids.map((id) => {
+        const c = data?.find((x) => x.id === id)
+        return <li key={id}>{c?.name ?? id}: {c ? <Badge tone={c.status === 'available' ? 'good' : c.status === 'missing' ? 'warn' : 'bad'} open={c.status === 'missing'}>{c.status === 'available' ? 'Available' : c.status === 'missing' ? 'Missing' : 'Found, but not working'}</Badge> : data || error ? 'Not known' : 'Looking…'}</li>
+      })}
+    </ul>
+  )
+}
+
+function Details({ a, disciplines, projects }: { a: Agent; disciplines?: Disciplines; projects?: ProjectWork[] }) {
+  const models = useLoad<ModelConfig[]>('/models')
+  const own = models.data?.find((m) => m.role === a.id), model = own ?? models.data?.find((m) => m.role === 'default')
+  const home = disciplines?.disciplines.find((d) => d.agents.includes(a.id))
+  const names = (types: string[]) => types.map(typeName).join(', ') || 'Nothing'
+  const failed = projects?.flatMap((p) => p.tasks.filter((t) => t.agent === a.id && t.status === 'failed').map((t) => ({ p, t })))
+  return (
+    <div className="grid gap-x-8 rounded-md border border-line bg-ink/40 px-3 py-1 md:grid-cols-2">
+      <Facts rows={[
+        ['Needs', names(a.inputs)],
+        ['Also uses', names(a.uses)],
+        ['Delivers', typeName(a.output)],
+        ['Needs your approval', a.gate ? 'Yes, before other agents build on it' : 'No'],
+        ['Programs', a.tools.length ? <Programs ids={a.tools} /> : 'None'],
+      ]} />
+      <Facts rows={[
+        ['AI model', !a.asks_ai ? 'Fixed rules, no AI model' : model ? <><span className="break-all font-mono text-xs">{model.model}</span>, {own ? 'chosen for this agent' : 'the default model'}</> : models.data ? 'No model is chosen' : models.error ? 'Not known' : 'Looking…'],
+        ['Level', a.level === null ? 'None of its own: it plans, writes or checks' : disciplines ? levelText(a.level, disciplines.levels) : 'Not known'],
+        ['Does not do', home?.limit || (disciplines ? 'Not written down' : 'Not known')],
+        ['Errors in the latest plans', !failed ? 'Not known' : !failed.length ? 'None' : (
+          <ul className="space-y-1">{failed.map(({ p, t }) => <li key={t.id}><a className="link" href={`#/projects/${p.id}/plan`}>{p.name}</a>: <span className="text-bad">{t.note || 'It failed without a reason'}</span></li>)}</ul>)],
+      ]} />
+    </div>
+  )
+}
+
+function Card({ a, projects, open, toggle, disciplines }: { a: Agent; projects?: ProjectWork[]; open: boolean; toggle: () => void; disciplines?: Disciplines }) {
+  const id = useId()
+  const { state, now, last, newest } = activity(a.id, projects ?? [])
+  const color = familyColor(a.id)
+  return (
+    <li className={`card flex flex-col gap-2 hover:bg-raised/40 ${open ? 'col-span-full' : ''}`} style={state === 'working' ? { boxShadow: '0 0 1.5rem -0.5rem var(--color-ember)', borderColor: 'var(--color-ember)' } : undefined}>
+      <div className="flex items-start gap-3">
+        <span className="grid size-11 shrink-0 place-items-center rounded-lg border" style={{ borderColor: `color-mix(in srgb, ${color} 45%, transparent)`, background: `color-mix(in srgb, ${color} 12%, transparent)` }}><AgentIcon agent={a.id} className="size-6" /></span>
+        <div className="min-w-0 flex-1"><h3 className="font-display text-base leading-snug font-semibold">{a.name}</h3><p className="text-xs" style={{ color }}>{a.discipline}</p></div>
+        {projects ? <Badge tone={STATE[state].tone} live={state === 'working'} open={state === 'idle' || state === 'waiting'}>{STATE[state].label}</Badge> : <span className="text-dim">Not known</span>}
+      </div>
+      <p className={`text-dim ${open ? '' : 'line-clamp-2'}`} title={open ? undefined : a.role}>{a.role}</p>
+      {now && <p className="break-words">{now.task.title} <a className="link text-xs" href={`#/projects/${now.project.id}/plan`}>{now.project.name}</a>{now.task.note && <span className="block text-xs text-dim">{now.task.note}</span>}</p>}
+      {newest && <p className="truncate"><a className="link" href={`#/workspace/${newest.project.id}/${newest.result.id}`}>{typeName(newest.result.type)}, version {newest.result.version}</a> <span className="text-xs text-dim">{words(newest.result.state)}</span></p>}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2 text-xs text-dim">
+        <span>{state === 'working' ? `Runs for ${took(now!.task)}` : last ? ago(last) : projects && 'No run yet'}</span>
+        {a.level !== null && <span className="inline-flex items-center gap-1.5"><Meter level={a.level} />Level {a.level}</span>}
+        <button type="button" className="inline-flex items-center gap-1 text-text hover:text-accent" aria-label={`Details of ${a.name}`} aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>Details<Icon name="right" className={`size-3 transition-transform ${open ? 'rotate-90' : ''}`} /></button>
+      </div>
+      {open && <div id={id}><Details a={a} disciplines={disciplines} projects={projects} /></div>}
+    </li>
   )
 }
 
 export function AgentCenter() {
   const { data, error, reload } = useLoad<Agent[]>('/agents')
+  const disciplines = useLoad<Disciplines>('/disciplines')
   const work = useWork()
+  const [open, setOpen] = useState('')
   const [text, setText] = useState('')
   const [state, setState] = useState('')
   const ready = data?.filter((a) => a.ready), planned = data?.filter((a) => !a.ready) ?? []
   const states = new Map(ready?.map((a) => [a.id, activity(a.id, work.projects ?? []).state]))
   const shown = ready?.filter((a) => (!state || states.get(a.id) === state) && `${a.name} ${a.discipline} ${a.role}`.toLowerCase().includes(text.trim().toLowerCase())) ?? []
-  const groups = [...new Set(shown.map((a) => a.discipline))].map((d) => [d, shown.filter((a) => a.discipline === d)] as const)
   return (
-    <Page title="Agents" about="Who works on what, from the latest plan of every active project.">
+    <Page art="agents" title="Agents" about="Who works on what, from the latest plan of every active project.">
       <Problem retry={reload}>{error}</Problem>
       <Problem retry={work.reload}>{work.error}</Problem>
       <WorkflowPanel agents={data} />
@@ -63,17 +116,18 @@ export function AgentCenter() {
         {!data && !error && <Loading what="Loading agents" lines={6} />}
         {data && !shown.length && <Empty>{ready?.length ? 'No agent fits this search.' : 'No agent is ready.'}</Empty>}
         {shown.length > 0 && (
-          <div className="overflow-x-auto" role="group" aria-label="Agents table" tabIndex={0}>
-            <table className="w-full min-w-[62rem] table-fixed text-left">
-              <thead className="label"><tr>
-                {[['Discipline', 'w-28'], ['Agent', 'w-[23%]'], ['State', 'w-36'], ['Task and project', 'w-[22%]'], ['Last activity', 'w-36'], ['Newest result', '']].map(([h, w]) => <th key={h} scope="col" className={`pb-1.5 pr-3 font-medium ${w}`}>{h}</th>)}
-              </tr></thead>
-              {groups.map(([discipline, agents]) => (
-                <tbody key={discipline} className="border-t border-line/60">{agents.map((a, i) => <Row key={a.id} a={a} first={i ? 0 : agents.length} projects={work.projects} />)}</tbody>
-              ))}
-            </table>
-          </div>
+          <ul aria-label="Agents" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
+            {shown.map((a) => <Card key={a.id} a={a} projects={work.projects} open={a.id === open} toggle={() => setOpen(a.id === open ? '' : a.id)} disciplines={disciplines.data} />)}
+          </ul>
         )}
+      </Panel>
+      <Panel title="Disciplines">
+        <p className="mb-2 text-dim">How far each discipline really is. Only the last level means tested on the real thing.</p>
+        <Problem retry={() => void disciplines.reload()}>{disciplines.error}</Problem>
+        {!disciplines.data && !disciplines.error && <Loading what="Loading disciplines" />}
+        {disciplines.data && !disciplines.data.disciplines.length && <Empty>No discipline is listed.</Empty>}
+        {!!disciplines.data?.disciplines.length && <Table caption="" head={['Discipline', 'Level', 'Proof', 'What is missing']} rows={disciplines.data.disciplines.map((d) => [
+          d.name, d.level ? <><Meter level={d.level} /><span className="block">{levelText(d.level, disciplines.data!.levels)}</span></> : <Badge tone="dim" open>Planned</Badge>, d.proof || 'None yet', d.limit || 'Not written down'])} />}
       </Panel>
       {planned.length > 0 && (
         <Panel title="Planned, not built yet">

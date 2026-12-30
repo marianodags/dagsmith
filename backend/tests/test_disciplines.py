@@ -6,9 +6,10 @@ import random
 import pytest
 
 from dagsmith import calculators as calc
-from dagsmith import disciplines, providers
+from dagsmith import calculix, capabilities, disciplines, providers
 from dagsmith.base import AgentError, Context
 from dagsmith.disciplines import CATALOGUE, SIZES, calculate, find_stated, judge, sensitivity
+from dagsmith.safety import ToolResult
 
 ALL = [(agent, name) for agent, cs in CATALOGUE.items() for name in cs]
 
@@ -150,6 +151,28 @@ def test_whole_run_checks_what_the_model_called_stated(ctx):
     lied = next(i for i in fuse["inputs"] if i["name"] == "fuse_a")
     assert lied["basis"] == "assumed" and "not in your text" in lied["source"] and any("Fuse rating 5 A" in a for a in made.content["assumptions"])
     assert "not a certification" in made.content["warnings"][-1] and "I = P / V" in made.files["documentation/calculations/electrical_engineer.md"]
+
+
+needs_calculix = pytest.mark.skipif(not capabilities._find(next(t for t in capabilities.TOOLS if t.id == "calculix")), reason="CalculiX is not installed")
+BAR = dict(load_n=200, length_mm=40, width_mm=20, height_mm=20, modulus_gpa=3, allowed_stress_mpa=1000)
+
+
+@needs_calculix
+def test_a_beam_is_also_computed_with_bricks(ctx):
+    ctx.agent = "mechanical_engineer"
+    ctx.answers = [answer(pick("cantilever_beam", load_n=5, length_mm=300, width_mm=30, height_mm=3, modulus_gpa=69, allowed_deflection_mm=20), pick("cantilever_beam", **BAR, allowed_deflection_mm=0.115))]
+    slim, short = calculate(ctx).content["calculations"]
+    assert slim["simulation"]["status"] == "ran" and abs(slim["simulation"]["difference_percent"]) < 2 and "The two agree" in slim["simulation"]["text"]
+    # A short bar shears too. The formula alone would let it pass.
+    assert [c["verdict"] for c in short["checks"] if "Bend at" in c["value"]] == ["warn", "fail"] and short["verdict"] == "fail" and "not good for this shape" in short["simulation"]["text"]
+    assert [r["outcome"] for r in ctx.ran] == ["exit code 0"] * 4
+
+
+@pytest.mark.parametrize("found,ran,status", [("missing", None, "not_run"), ("available", ToolResult(exit_code=1, output="*ERROR"), "failed"), ("available", ToolResult(exit_code=0, output="Job finished"), "failed")])
+def test_without_calculix_the_formula_stands_alone_and_says_so(monkeypatch, found, ran, status):
+    monkeypatch.setattr(capabilities, "check", lambda t: capabilities.Capability(id=t.id, name=t.name, area="", purpose="", status=found, path="ccx"))
+    made = calculix.check_beam(lambda *a, **k: ran, BAR, 0.1067)
+    assert made["status"] == status and made["text"] and made["deflection_mm"] is None and not made["meshes"] and not made["settled"]
 
 
 @pytest.mark.parametrize("damage,reason", [

@@ -1,14 +1,15 @@
-"""The soil simulation really compiles and runs when the tool environment is there. ngspice is not installed, so its answers are faked."""
+"""The soil simulation really compiles and runs when the tool environment is there. Most ngspice answers are faked. The live tests use the ngspice library of KiCad."""
 import re
+from pathlib import Path
 
 import pytest
 from test_eda import cap
 from test_specialists import built, ctx, needs_tools, part, report  # noqa: F401 (fixtures)
 
-from dagsmith import capabilities, circuit, eda, simulation
+from dagsmith import capabilities, circuit, eda, simulation, toolcheck
 from dagsmith.base import AgentError
 from dagsmith.firmware import BASE, Limits, config_h, sha256
-from dagsmith.safety import ToolResult
+from dagsmith.safety import SafetyClass, ToolResult, run_tool
 
 PINS = {"PIN_SOIL": 34, "PIN_PUMP": 26, "PIN_SDA": 21, "PIN_SCL": 22}
 CONTROL = (BASE / "include/control.h").read_text("utf-8")
@@ -192,3 +193,65 @@ def test_the_console_build_of_ngspice_is_preferred(spice, monkeypatch, tmp_path)
     used = []
     spice.tool = lambda what, exe, *a, **k: used.append(exe) or spice.answer
     assert simulation.pump_switch(spice)[0]["status"] == "ran" and used == [tmp_path / "ngspice_con.exe"]
+
+
+# --- the real ngspice library ---
+
+DLL = next((str(p) for p in Path.home().glob("AppData/Local/Programs/KiCad/*/bin/ngspice.dll")), "") or next((str(p) for p in Path("C:/Program Files").glob("KiCad/*/bin/ngspice.dll")), "")
+needs_dll = pytest.mark.skipif(not DLL, reason="KiCad's ngspice library is not installed")
+
+
+@pytest.fixture
+def library(ctx, monkeypatch):  # noqa: F811
+    ctx.artifacts |= {"ResearchReport": report(), "CircuitDesign": circuit.build(report())}
+    found = capabilities.check(capabilities.Tool(id="ngspice", name="n", area="a", purpose="p", install="i", exe=DLL, version_pattern=r"ngspice-(\d+(?:\.\d+)*)"))
+    monkeypatch.setattr(eda, "find", lambda _: found)
+    return ctx
+
+
+@pytest.mark.live
+@needs_dll
+def test_the_real_library_simulates_the_pump_switch(library):
+    made, _ = simulation.pump_switch(library)
+    assert made["status"] == "ran" and re.fullmatch(r"ngspice \d+[\d.]* \(comes with KiCad\)", made["tool"]) and [c["result"] for c in made["checks"]] == ["pass"] * 3, made
+    assert made["values"]["vds_peak"] == pytest.approx(5.5, abs=0.3) and made["tool"] in made["summary"] and "does not prove your exact parts" in made["summary"]
+
+
+@pytest.mark.live
+@needs_dll
+def test_the_real_library_catches_a_missing_diode(library):
+    c = library.artifacts["CircuitDesign"]
+    c["components"].remove(part(c, "D1"))
+    with pytest.raises(AgentError, match="voltage peak at switch-off") as e:
+        simulation.pump_switch(library)
+    assert float(re.search(r"([\d.]+) V at most", str(e.value))[1]) > 200
+
+
+@pytest.mark.live
+@needs_dll
+@pytest.mark.parametrize("text", [
+    "* x\nV1 a 0 5\nM1 a a 0 0 NO_SUCH_MODEL\n.tran 1u 1m\n.end\n", "* x\nV1 a 0 1\nV2 a 0 2\n.tran 1u 1m\n.end\n", "nonsense(((\n", ""])
+def test_what_the_real_library_refuses_is_an_error(text):
+    with pytest.raises(AgentError):
+        simulation.run_spice(toolcheck._tool, DLL, text)
+
+
+@pytest.mark.live
+@needs_dll
+def test_settings_of_the_user_never_reach_the_library(tmp_path):
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home/.spiceinit").write_text("echo READ_MY_SETTINGS\n")
+    home = str(tmp_path / "home")
+    ran = run_tool(capabilities.sys.executable, ["-I", str(capabilities.NGSPICE_RUN), DLL], safety_class=SafetyClass.SIMULATION, cwd=tmp_path, env={"HOME": home, "USERPROFILE": home})
+    assert ran.ok and "ngspice-" in ran.output and "READ_MY_SETTINGS" not in ran.output
+
+
+def test_a_library_that_cannot_load_is_an_error_with_a_reason(spice, monkeypatch, tmp_path):
+    broken = tmp_path / "ngspice.dll"
+    broken.write_bytes(b"not a library")
+    monkeypatch.setattr(eda, "find", lambda tool: cap("available", str(broken), tool))
+    spice.tool = toolcheck._tool
+    made, _ = simulation.pump_switch(spice)
+    assert made["status"] == "error" and made["values"] == {} and "shows nothing" in made["summary"] and "Error" in made["summary"]
+    tool = next(t for t in capabilities.TOOLS if t.id == "ngspice").model_copy(update={"exe": str(broken)})
+    assert capabilities.check(tool).status == ("error" if capabilities.sys.platform == "win32" else "missing")

@@ -17,7 +17,7 @@ Idea → brief → plan → concepts and parts → circuit → **you approve** �
 | 9 Physical preparation | Assembly, wiring, safety checks | AWAITING_APPROVAL |
 | 10 Closeout | Final documents and package | COMPLETED |
 
-Rules: phase 5 needs human approval of the circuit before firmware starts. Iteration stops after a set number of tries and becomes BLOCKED with the reason. A missing tool makes a step `blocked`, never `passed`.
+Rules: phase 5 needs human approval of the circuit before firmware starts. There is no automatic iteration loop: a failed task stays failed with its reason until you retry it or plan again. Tasks that need it become `blocked`. Without PlatformIO or Zig the task that needs them fails. Without KiCad or ngspice the simulation task still finishes, and its report says what was not checked or not simulated.
 
 ## Demonstrations
 

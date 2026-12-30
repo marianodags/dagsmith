@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
-import { call, useLoad, type Agent, type Capability, type Completion, type ModelConfig, type Overview, type Provider, type Settings as AppSettings } from '../api'
-import { reach } from '../components/StatusBar'
-import { Badge, Confirm, Empty, Facts, Field, List, Loading, Page, Panel, Problem, useAction, useNotify, words } from '../ui'
+import { call, useLoad, type Agent, type Capability, type Completion, type ModelConfig, type Overview, type Provider, type Settings as AppSettings, type ToolCheck } from '../api'
+import { MODELS_CHANGED, reach } from '../components/StatusBar'
+import { ago, Badge, Confirm, Empty, Facts, Field, List, Loading, Page, Panel, Problem, useAction, useNotify, when, words } from '../ui'
 
 const KINDS = {
   anthropic: ['Anthropic', 'https://api.anthropic.com/v1'],
@@ -195,32 +195,61 @@ function SystemFacts() {
   )
 }
 
+function ToolRow({ c, check, known, tested }: { c: Capability; check?: ToolCheck; known: boolean; tested: () => Promise<void> }) {
+  const { busy, error, run } = useAction()
+  const say = useNotify()
+  const test = () => run(async () => {
+    const made = await call<ToolCheck>(`/tools/${c.id}/check`, 'POST')
+    say(`${c.name}: self-test ${made.ok ? 'passed' : 'failed'}`, made.ok ? 'good' : 'bad')
+    await tested()
+  })
+  return (
+    <li className="space-y-2 py-3">
+      <div className="grid gap-x-6 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_5.5rem]">
+        <div className="min-w-0"><h4 className="font-medium">{c.name}</h4><p className="text-dim">{c.purpose}{c.note && `, ${c.note}`}</p></div>
+        <div className="min-w-0">
+          {c.status === 'available' ? <Badge tone="accent">Found</Badge> : c.status === 'missing' ? <Badge tone="dim" open>Not installed</Badge> : <Badge tone="bad">Found, but not working</Badge>}
+          {c.status !== 'missing' && <><p>{c.version ? `Version read: ${c.version}` : 'Version not read'}</p><p className="break-all font-mono text-xs text-dim">{c.path || 'Path not known'}</p></>}
+          {c.help && <p className="break-words text-dim">{c.help}</p>}
+        </div>
+        <div className="min-w-0">
+          {check ? <>
+            <Badge tone={check.ok ? 'good' : 'bad'}><span title={when(check.at)}>{check.ok ? 'Test passed' : 'Test failed'}, {ago(check.at)}</span></Badge>
+            <p className="break-words">{check.what}{check.version && ` (version ${check.version})`}</p>
+            {check.detail && <p className="max-h-24 overflow-y-auto break-words text-xs text-dim">{check.detail}</p>}
+          </> : c.status !== 'missing' && (c.test ? <Badge tone="dim" open>{known ? 'Never tested' : 'Last test not known'}</Badge> : <p className="text-dim">Dagsmith has no test for it yet</p>)}
+        </div>
+        {c.status !== 'missing' && c.test && <div><button type="button" className="btn" disabled={busy} aria-label={`${busy ? 'Testing' : 'Test'} ${c.name}`} onClick={test}>{busy ? 'Testing…' : 'Test'}</button></div>}
+      </div>
+      <Problem>{error}</Problem>
+    </li>
+  )
+}
+
 function Tools() {
   const caps = useLoad<Capability[]>('/capabilities')
+  const checks = useLoad<ToolCheck[]>('/tool-checks')
   const [fresh, setFresh] = useState<Capability[]>()
   const { busy, error, run } = useAction()
   const list = fresh ?? caps.data
   return (
     <Panel title="Engineering tools on this computer" action={
-      <button type="button" className="btn" disabled={busy || !list} onClick={() => run(async () => setFresh(await call('/capabilities?refresh=true')))}>{busy ? 'Checking…' : 'Check again'}</button>}>
-      <Problem>{error ?? caps.error}</Problem>
+      <button type="button" className="btn" disabled={busy || !list} onClick={() => run(async () => setFresh(await call('/capabilities?refresh=true')))}>{busy ? 'Looking…' : 'Look again'}</button>}>
+      <p className="text-dim">Found means the program is on this computer. Version read means it answered. Only a test shows that it did a small job, and no test says anything about real hardware.</p>
+      <div className="mt-2 space-y-2">
+        <Problem retry={caps.error ? () => void caps.reload() : undefined}>{error ?? caps.error}</Problem>
+        <Problem retry={() => void checks.reload()}>{checks.error && `The last tests are not known. ${checks.error}`}</Problem>
+      </div>
       {!list && !caps.error && <Loading what="Checking installed tools" />}
-      {list && (
-        <div className="overflow-x-auto" role="group" aria-label="Tools table" tabIndex={0}>
-          <table className="w-full min-w-[40rem] text-left">
-            <thead className="text-dim"><tr>{['Tool', 'Used for', 'Status', 'How to add it'].map((h) => <th key={h} scope="col" className="py-2 pr-4 font-medium">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-line">
-              {list.map((c) => (
-                <tr key={c.id} className="align-top">
-                  <th scope="row" title={c.path || undefined} className="py-2 pr-4 font-medium">{c.name}</th><td className="py-2 pr-4 text-dim">{c.purpose}</td>
-                  <td className="py-2 pr-4">{c.status === 'available' ? <Badge tone="good">{`Ready ${c.version}`}</Badge> : c.status === 'missing' ? <Badge tone="dim" open>Not installed</Badge> : <Badge tone="bad">Found, but not working</Badge>}</td>
-                  <td className="break-words py-2 text-dim">{c.help}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {list?.length === 0 && <Empty>Dagsmith knows no tools.</Empty>}
+      {[...new Set(list?.map((c) => c.area))].map((area) => (
+        <section key={area} className="mt-4">
+          <h3 className="label">{area}</h3>
+          <ul className="divide-y divide-line/60">
+            {list?.filter((c) => c.area === area).map((c) => <ToolRow key={c.id} c={c} check={checks.data?.find((x) => x.tool === c.id)} known={!!checks.data} tested={checks.reload} />)}
+          </ul>
+        </section>
+      ))}
     </Panel>
   )
 }
@@ -249,6 +278,7 @@ export function Settings() {
   const name = useAction()
   const [nameSaved, setNameSaved] = useState(false)
   const base = useId()
+  const changed = async () => { dispatchEvent(new Event(MODELS_CHANGED)); await Promise.all([providers.reload(), models.reload()]) } // the status bar shows both
   const modelsOf = (form: (p: Provider[], m: ModelConfig[]) => ReactNode) => providers.data && models.data
     ? providers.data.length ? form(providers.data, models.data) : <Empty>Add a provider first.</Empty>
     : !providers.error && !models.error && <Loading what="Loading models" />
@@ -269,21 +299,22 @@ export function Settings() {
         <p className="text-dim">What you write to an agent or the assistant goes to the provider of its model. A saved key is never shown again.</p>
         {!providers.data && !providers.error && <Loading what="Loading providers" />}
         {providers.data?.length === 0 && <div className="mt-3"><Empty>No provider yet. Add one, so the agents can ask a model.</Empty></div>}
-        <ul className="divide-y divide-line">{providers.data?.map((p) => <ProviderRow key={p.id} p={p} changed={providers.reload} />)}</ul>
-        <AddProvider changed={providers.reload} />
+        <ul className="divide-y divide-line">{providers.data?.map((p) => <ProviderRow key={p.id} p={p} changed={changed} />)}</ul>
+        <AddProvider changed={changed} />
       </Panel>)],
     ['Models', (
       <div className="grid items-start gap-5 2xl:grid-cols-2">
-        <Panel title="Default model">{modelsOf((p, m) => <ModelForm role="default" providers={p} current={m.find((x) => x.role === 'default')} changed={models.reload} />)}</Panel>
-        <Panel title="Models for single roles">{modelsOf((p, m) => <RoleModels providers={p} configs={m} changed={models.reload} />)}</Panel>
+        <Panel title="Default model">{modelsOf((p, m) => <ModelForm role="default" providers={p} current={m.find((x) => x.role === 'default')} changed={changed} />)}</Panel>
+        <Panel title="Models for single roles">{modelsOf((p, m) => <RoleModels providers={p} configs={m} changed={changed} />)}</Panel>
       </div>)],
+    ['Tools', <Tools />],
     ['Voice', <Voice />],
     ['Safety', <Safety />],
     ['Storage and backups', <Backups />],
-    ['Diagnostics', <div className="space-y-5"><Tools /><SystemFacts /></div>],
+    ['Diagnostics', <SystemFacts />],
   ]
   return (
-    <Page title="Settings">
+    <Page art="settings" title="Settings">
       <Problem retry={() => { void providers.reload(); void models.reload(); void settings.reload() }}>{providers.error ?? models.error ?? settings.error}</Problem>
       <div className="grid gap-5 lg:grid-cols-[11rem_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="flex flex-wrap gap-1 self-start lg:sticky lg:top-0 lg:flex-col">

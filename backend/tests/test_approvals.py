@@ -20,7 +20,8 @@ def add(s, kind, state="", content=None, round=1, version=1, approved=None):
     task = EngineeringTask(project_id="p", round=round, position=version, key=f"{kind}{version}", agent="x", title=kind, status="succeeded")
     s.add(task)
     s.flush()
-    a = Artifact(project_id="p", task_id=task.id, type=kind, version=version, author="x", model="m", state=state, content=content or {})
+    newest = {x.type: x.version for x in s.scalars(select(Artifact).order_by(Artifact.version))}
+    a = Artifact(project_id="p", task_id=task.id, type=kind, version=version, author="x", model="m", state=state, content=content or {}, made_with={"inputs": newest, "tools": []})
     s.add(a)
     s.flush()
     if approved is not None:
@@ -65,6 +66,25 @@ def approved(s):
     a = ask(s)
     approve(s, a)
     return a
+
+
+@pytest.mark.parametrize("kind", ["CircuitDesign", "FirmwarePackage", "TestReport", "AuditReport"])
+@pytest.mark.parametrize("status", ["pending", "failed", "blocked"])
+def test_a_result_that_is_done_again_allows_nothing(s, kind, status):
+    s.scalar(select(EngineeringTask).join(Artifact, Artifact.task_id == EngineeringTask.id).where(Artifact.type == kind)).status = status
+    s.commit()
+    with pytest.raises(Refused, match="no finished"):
+        ask(s)
+
+
+@pytest.mark.parametrize("kind,missing", [("FirmwarePackage", "CircuitDesign"), ("TestReport", "FirmwarePackage"), ("AuditReport", "TestReport")])
+@pytest.mark.parametrize("change", [lambda i, k: {**i, k: 9}, lambda i, k: {x: v for x, v in i.items() if x != k}, None])
+def test_only_results_made_from_each_other_count(s, kind, missing, change):
+    a = s.scalar(select(Artifact).where(Artifact.type == kind))
+    a.made_with = change and {"inputs": change(a.made_with["inputs"], missing), "tools": []}
+    s.commit()
+    with pytest.raises(Refused, match=f"not made from the newest.*{missing}"):
+        ask(s)
 
 
 def test_the_whole_path_binds_everything_and_leaves_a_record(s):
@@ -306,3 +326,42 @@ def test_stop_takes_back_an_approval(s):
     assert approvals.void_all(s, "You said stop") == 1 and a.outcome == "void"
     with pytest.raises(Refused, match="void"):
         approvals.consume(s, a, BOARD, IMAGES, COMMAND)
+
+
+# --- every no leaves a trace ---
+
+def trail(s):
+    return [(e.action.removeprefix("hardware."), e.outcome) for e in s.query(AuditLog).order_by(AuditLog.id)]
+
+
+def test_a_replaced_and_an_expired_request_are_on_record(s):
+    old = approved(s)
+    middle = ask(s)
+    middle.expires_at = now() - timedelta(seconds=1)
+    s.commit()
+    ask(s)
+    log = [e.detail for e in s.query(AuditLog).filter_by(action="hardware.void", outcome="refused").order_by(AuditLog.id)]
+    assert len(log) == 2 and old.id in log[0] and "Replaced by a newer request" in log[0] and middle.id in log[1] and "expired" in log[1]
+
+
+def test_every_refused_decision_and_use_is_on_record(s):
+    a = ask(s)
+    for act in (lambda: approve(s, a, []), lambda: approve(s, a, name="my secret typing"), lambda: approvals.consume(s, a, BOARD, IMAGES, COMMAND)):
+        with pytest.raises(Refused):
+            act()
+    a.expires_at = now() - timedelta(seconds=1)
+    s.commit()
+    for act in (lambda: approve(s, a), lambda: approvals.reject(s, a), lambda: approvals.consume(s, a, BOARD, IMAGES, COMMAND)):
+        with pytest.raises(Refused, match="expired"):
+            act()
+    approvals.void(s, a, "The board is gone")
+    assert trail(s) == [("request", "ok"), ("approve", "refused"), ("approve", "refused"), ("start", "refused"), ("approve", "refused"), ("reject", "refused"), ("start", "refused"), ("void", "refused")]
+    assert not any("my secret typing" in e.detail for e in s.query(AuditLog))
+
+
+def test_a_refused_request_is_on_record(s):
+    s.query(Decision).delete()
+    s.commit()
+    with pytest.raises(Refused):
+        ask(s)
+    assert trail(s) == [("request", "refused")]

@@ -8,7 +8,7 @@ import { EventList } from './CommandCenter'
 import { BriefPanel, PLACE, PlanTab, TaskRow, tabOf } from './Plan'
 import { ArtifactPanel, Source } from './Results'
 
-const SECTIONS = [['research', 'Research'], ['design', 'Design'], ['build', 'Build'], ['simulation', 'Simulation'], ['testing', 'Testing'], ['audit', 'Audit'], ['documents', 'Documents']]
+export const SECTIONS = [['research', 'Research'], ['design', 'Design'], ['build', 'Build'], ['simulation', 'Simulation'], ['testing', 'Testing'], ['audit', 'Audit'], ['documents', 'Documents']]
 
 const Decision = ({ a }: { a: Artifact }) => a.decision && (
   <p className={`break-words ${a.decision.approved ? 'text-good' : 'text-bad'}`}>You {a.decision.approved ? 'approved' : 'rejected'} this, {when(a.decision.at)}. {a.decision.reason}</p>
@@ -35,9 +35,12 @@ function why(t: Task) {
   return { pending: 'Waits for its turn.', running: 'The specialist is working on it.', succeeded: 'The task is done. Its result is not here yet.', failed: 'The specialist failed.', blocked: 'Waits for an earlier task.', cancelled: 'It was stopped.' }[t.status]
 }
 
+/** The order of PLACE, so the drawing stands before the reports about it. Unknown kinds come last. */
+const rank = (type: string) => { const i = Object.keys(PLACE).indexOf(type); return i < 0 ? 99 : i }
+
 /** The latest results of one part of the work. What is not there says why. */
 function Section({ id, tab, results, tasks, decided }: { id: string; tab: string; results: Artifact[]; tasks: Task[]; decided: () => Promise<void> }) {
-  const mine = results.filter((a) => tabOf(a.type) === tab).sort((a, b) => Number(b.needs_decision) - Number(a.needs_decision))
+  const mine = results.filter((a) => tabOf(a.type) === tab).sort((a, b) => Number(b.needs_decision) - Number(a.needs_decision) || rank(a.type) - rank(b.type))
   const missing = Object.entries(PLACE).filter(([type, [place]]) => place === tab && !mine.some((a) => a.type === type)).map(([type, [, agent]]) => ({ type, task: tasks.find((t) => t.agent === agent) }))
   const waiting = missing.filter((m) => m.task)
   const left = [...new Set(missing.filter((m) => !m.task).map((m) => (m.type.endsWith('Calculation') ? 'Other calculations' : typeName(m.type))))]
@@ -64,25 +67,30 @@ function Section({ id, tab, results, tasks, decided }: { id: string; tab: string
   )
 }
 
+/** Every version of every result, newest first. */
+export const Versions = ({ id, artifacts, tasks }: { id: string; artifacts: Artifact[]; tasks: Task[] }) => (
+  <>
+    {!artifacts.length && <Empty>No results yet.</Empty>}
+    <ul className="divide-y divide-line">
+      {artifacts.map((a) => (
+        <li key={a.id} className="py-2">
+          <div className="flex flex-wrap justify-between gap-x-4"><ResultLink project={id} a={a} /><span className="text-dim">{tasks.some((t) => t.id === a.task_id) ? 'Latest plan' : 'Earlier plan'}</span></div>
+          <Source a={a} />
+          {a.needs_decision && <p className="text-warn">Waits for your decision</p>}
+          <Decision a={a} />
+        </li>
+      ))}
+    </ul>
+  </>
+)
+
 function History({ id, artifacts, tasks }: { id: string; artifacts: Artifact[]; tasks: Task[] }) {
   const events = useLoad<LogEvent[]>(`/events?project_id=${id}&limit=200`)
   const stamp = `${artifacts.length} ${tasks.map((t) => t.status).join()}`
   useOnChange(stamp, events.reload)
   return (
     <div className="grid items-start gap-5 xl:grid-cols-2">
-      <Panel title="All versions of results">
-        {!artifacts.length && <Empty>No results yet.</Empty>}
-        <ul className="divide-y divide-line">
-          {artifacts.map((a) => (
-            <li key={a.id} className="py-2">
-              <div className="flex flex-wrap justify-between gap-x-4"><ResultLink project={id} a={a} /><span className="text-dim">{tasks.some((t) => t.id === a.task_id) ? 'Latest plan' : 'Earlier plan'}</span></div>
-              <Source a={a} />
-              {a.needs_decision && <p className="text-warn">Waits for your decision</p>}
-              <Decision a={a} />
-            </li>
-          ))}
-        </ul>
-      </Panel>
+      <Panel title="All versions of results"><Versions id={id} artifacts={artifacts} tasks={tasks} /></Panel>
       <Panel title="Events">
         <Problem retry={events.reload}>{events.error}</Problem>
         {events.data ? <EventList events={events.data} /> : !events.error && <Loading what="Loading events" />}
@@ -205,8 +213,9 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
   const plan = `/projects/${id}/plan`
 
   return (
-    <Page title={p.name} about={<><a href="#/projects" className="link">All projects</a> <span aria-hidden>/</span> {[tasks.length > 0 && `${done} of ${tasks.length} tasks done`, p.disciplines.join(', ')].filter(Boolean).join('. ')}</>} action={<>
+    <Page art="projects" title={p.name} about={<><a href="#/projects" className="link">All projects</a> <span aria-hidden>/</span> {[tasks.length > 0 && `${done} of ${tasks.length} tasks done`, p.disciplines.join(', ')].filter(Boolean).join('. ')}</>} action={<>
       <StatusText status={live?.status ?? p.status} />
+      <a className="btn" href={`#/workspace/${id}`}>Open the workspace</a>
       {active
         ? <button type="button" className="btn" disabled={busy} onClick={() => run(() => act(`/projects/${id}/cancel`))}>Stop</button>
         : <button type="button" className="btn-main" disabled={busy || !taskList || !artifacts} onClick={() => (results.length ? ask(true) : run(() => act(plan)))}>{all.some((a) => a.type === 'EngineeringPlan') ? 'Plan again' : 'Plan this project'}</button>}

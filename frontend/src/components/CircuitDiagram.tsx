@@ -4,6 +4,8 @@ import { Field } from '../ui'
 
 type Pin = { pin: string; net: string }
 const ROW = 24, TRACK = 20, CHAR = 7, PAD = 12
+/** What is chosen in the pictures of a circuit: "net SOIL", "part U1" or nothing. */
+export type Picking = { picked: string; pick: (id: string) => void }
 export const isPower = (net: string) => /^(\+|GND$|VCC$|VDD$|VSS$)/.test(net)
 
 /** Lines of at most `max` characters. A longer word is cut, never dropped. */
@@ -60,8 +62,7 @@ function layout(circuit: Pick<Circuit, 'components' | 'wiring'>) {
 }
 
 /** The wiring as a picture. Everything in it comes from the wiring and parts lists. The wiring table next to it says the same in text. */
-export const CircuitDiagram = memo(({ circuit }: { circuit: Pick<Circuit, 'components' | 'wiring'> }) => {
-  const [picked, pick] = useState('') // "net SOIL" or "part U1"
+export const CircuitDiagram = memo(({ circuit, picked, pick }: Picking & { circuit: Pick<Circuit, 'components' | 'wiring'> }) => {
   const [zoom, setZoom] = useState(1)
   const d = layout(circuit)
   const kind = picked.slice(0, picked.indexOf(' ')), id = picked.slice(picked.indexOf(' ') + 1)

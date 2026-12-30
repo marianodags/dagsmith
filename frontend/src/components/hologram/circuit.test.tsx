@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, expect, test } from 'vitest'
 import { arrange, CircuitHologram } from './CircuitHologram'
 
@@ -8,8 +9,13 @@ const circuit = {
   wiring: [{ net: 'GND', joins: ['PS1 -', 'U1 GND'] }, { net: 'GATE', joins: ['U1 GPIO26', 'R1 1'] }],
 }
 
+function Shown() {
+  const [picked, pick] = useState('')
+  return <CircuitHologram circuit={circuit} picked={picked} pick={pick} />
+}
+
 test('without WebGL it says so, and the list still tells what is joined', () => {
-  render(<CircuitHologram circuit={circuit} />) // jsdom has no WebGL
+  render(<Shown />) // jsdom has no WebGL
   expect(screen.getByText(/^3D is not available/)).toBeTruthy()
   const choose = (value: string) => fireEvent.change(screen.getByLabelText('Show in 3D'), { target: { value } })
   choose('part U1')

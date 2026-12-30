@@ -128,3 +128,9 @@ test('a broken address opens the command center, and the title names the page', 
   expect(await screen.findByRole('heading', { name: 'Command center' })).toBeTruthy()
   expect(document.title).toBe('Command center - Dagsmith')
 })
+
+test('the menu reaches every page in order', () => {
+  render(<App />)
+  expect([...document.querySelectorAll('#nav a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`)).toEqual(['Command center #/', 'Projects #/projects', 'Workspace #/workspace', 'Electronics #/electronics',
+    'Simulation and tests #/testing', 'Agents #/agents', 'Knowledge #/knowledge', 'Talk #/assistant', 'Safety #/safety', 'Settings #/settings'])
+})

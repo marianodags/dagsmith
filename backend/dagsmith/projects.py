@@ -17,8 +17,11 @@ FOLDERS = ["requirements", "research", "architecture", "electronics", "mechanica
            "simulation", "tests", "documentation", "logs", "exports"]
 
 TEXT = {".md", ".txt", ".csv", ".json", ".log", ".h", ".c", ".cpp", ".py", ".ini", ".cir", ".net", ".kicad_sch"}
-SECTIONS = {"", "core", "user", "remote", "branch"}
+SECTIONS = {"core", "user", "remote", "branch"}
 CORE_KEYS = {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase", "precomposeunicode"}
+REMOTE_KEYS = {"url", "pushurl", "fetch", "push", "tagopt", "prune", "pushdefault", "gh-resolved"}  # others can make Git fetch, and run a program for it, on its own
+# One whole line of a Git config: empty, a comment, a header, or a key with a value that ends on this line.
+SETTING = re.compile(r'''[ \t]*(?:[#;].*|\[([A-Za-z0-9-]+)(?:[ \t]+"(?:[^"\\]|\\.)*")?\][ \t]*(?:[#;].*)?|([A-Za-z][A-Za-z0-9-]*)[ \t]*(?:=(?:[^"\\]|\\[\\"ntb]|"(?:[^"\\]|\\[\\"ntb])*")*)?)?\r?''')
 
 _saving = threading.Lock()  # one Git commit at a time
 
@@ -45,14 +48,27 @@ def readable(project: Project) -> dict[str, Path]:
 
 
 def _odd_setting(folder: Path) -> str:
-    """Git settings in a project can name programs to run, such as filters. Only plain ones are accepted."""
+    """What in this project could make Git run a program or work in another place. Empty when nothing can. Only plain settings are accepted."""
+    own = str(folder / ".git").lower()
+    for name in ("commondir", "config.worktree", "objects/info/alternates"):
+        if os.path.lexists(folder / ".git" / name):
+            return f"{name}, which points to another place"
+    for root, dirs, names in os.walk(folder):
+        inside = (root + os.sep).lower().startswith(own + os.sep)
+        for name in [*dirs, *names] if root.lower() == own else dirs:
+            path = os.path.join(root, name)
+            if is_link(path) and (inside or not os.path.islink(path)):  # Git stores a symlink as a link, but walks through a junction
+                return f"{os.path.relpath(path, folder)}, a link to another place"
+        if root != str(folder) and any(n.lower() == ".git" for n in [*dirs, *names]):  # Git obeys the settings of a repository inside this one too
+            return f"{os.path.relpath(root, folder)}, another Git repository inside it"
     file, section = folder / ".git/config", ""
-    if (folder / ".git").is_file():
-        return "its .git is a link to another place"
-    for line in file.read_text("utf-8", "replace").splitlines() if file.is_file() else []:
-        header, key = re.match(r"\s*(?:\[\s*([^\]\s]*)[^\]]*\])?\s*([\w-]*)", line).groups()
-        section = header.lower() if header is not None else section
-        if section not in SECTIONS or (section == "core" and key and key.lower() not in CORE_KEYS):
+    for line in file.read_bytes().decode("utf-8", "replace").split("\n") if file.is_file() else []:
+        if not (found := SETTING.fullmatch(line)):  # two things on one line, a line that goes on below, or something else Git may read in another way
+            return line.strip()[:80]
+        header, key = found.groups()
+        section = header.lower() if header else section
+        allowed = {"core": CORE_KEYS, "remote": REMOTE_KEYS}.get(section)
+        if (section or key) and section not in SECTIONS or (key and allowed and key.lower() not in allowed):
             return f"{section}.{key}" if key else section
     return ""
 
@@ -60,12 +76,17 @@ def _odd_setting(folder: Path) -> str:
 def _git(folder: Path, *args: str):
     if not (exe := shutil.which("git")):
         return None
+    own, place = (folder / ".git").absolute(), []
+    if args[0] != "init":
+        if not own.is_dir() or is_link(str(own)):  # Git would look for a repository in the folders above, and commit there
+            return ToolResult(exit_code=1, output="Git was not started: this project has no Git folder of its own")
+        place = [f"--git-dir={own}", f"--work-tree={own.parent}"]
     if odd := _odd_setting(folder):
         return ToolResult(exit_code=1, output=f"Git was not started: this project has the unusual Git setting {odd}")
     # Hooks are off: a project folder must never be able to run code just because Dagsmith commits.
     fixed = ["-c", "user.name=Dagsmith", "-c", "user.email=dagsmith@localhost", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
              "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
-    return run_tool(exe, [*fixed, *args], safety_class=SafetyClass.FILE_MODIFICATION, cwd=folder)
+    return run_tool(exe, [*fixed, *place, *args], safety_class=SafetyClass.FILE_MODIFICATION, cwd=folder)
 
 
 def save(project: Project, message: str, files: dict[str, str] | None = None) -> str:
@@ -76,6 +97,10 @@ def save(project: Project, message: str, files: dict[str, str] | None = None) ->
 
 def _save(project: Project, message: str, files: dict[str, str]) -> str:
     folder = workspace(project)
+    for name in [*files, "project.json"]:
+        for path in [folder / name, *(folder / name).parents][:len(Path(name).parts)]:
+            if os.path.lexists(path) and is_link(str(path)):
+                raise OSError(f"{path.relative_to(folder)} in the project is a link to another place, so nothing was written")
     if files:  # keep what you changed by hand before writing over it
         _git(folder, "add", "-A")
         _git(folder, "commit", "-m", "Your changes")

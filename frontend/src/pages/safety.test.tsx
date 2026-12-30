@@ -89,7 +89,7 @@ test('only a usable port can be requested', async () => {
   expect(screen.getAllByRole('button', { name: 'Request: load firmware' }).length).toBe(1)
   await waitFor(() => expect(button('Request: load firmware').disabled).toBe(false))
   fireEvent.click(button('Request: load firmware'))
-  await waitFor(() => expect(posts()).toEqual([['/api/projects/p1/hardware/approvals', { kind: 'upload', port: 'COM7', seconds: 10 }]]))
+  await waitFor(() => expect(posts()).toEqual([['/api/projects/p1/hardware/approvals', { kind: 'upload', port: 'COM7' }]]))
 })
 
 test('bench results are yours, never verified by Dagsmith', async () => {
@@ -126,11 +126,23 @@ test('the countdown runs only for an open request and asks the server when it en
   expect(posts()).toEqual([])
 })
 
-test('only hardware and approval events are shown', async () => {
-  const event = { id: 1, at, safety_class: 'PHYSICAL_ACTUATION', outcome: 'ok', project_id: 'p1' }
-  answers['/api/events?limit=200'] = [{ ...event, action: 'hardware.approve', detail: 'upload a1' }, { ...event, id: 2, action: 'hardware.list', detail: '2 ports' }, { ...event, id: 3, action: 'model.set', detail: 'default: qwen' }]
+test('safety events are asked for by kind, so newer other events cannot push them out', async () => {
+  answers['/api/events?safety=true&limit=10'] = [{ id: 1, at, safety_class: 'PHYSICAL_ACTUATION', outcome: 'ok', project_id: 'p1', action: 'hardware.approve', detail: 'upload a1' }]
   render(<SafetyCenter />)
   expect(await screen.findByText('upload a1')).toBeTruthy()
-  expect(screen.queryByText('2 ports')).toBeNull()
-  expect(screen.queryByText('default: qwen')).toBeNull()
+})
+
+test('an empty number of seconds stops only listening, and says why', async () => {
+  render(<SafetyCenter />)
+  await waitFor(() => expect(button('Request: listen').disabled).toBe(false))
+  const seconds = screen.getByLabelText('Seconds to listen (1 to 60)')
+  for (const wrong of ['', '0', '61', '2.5']) {
+    fireEvent.change(seconds, { target: { value: wrong } })
+    expect(button('Request: listen').disabled).toBe(true)
+  }
+  expect(screen.getByText(/Type a whole number from 1 to 60/)).toBeTruthy()
+  expect(button('Request: load firmware').disabled).toBe(false)
+  fireEvent.change(seconds, { target: { value: '20' } })
+  fireEvent.click(button('Request: listen'))
+  await waitFor(() => expect(posts()).toEqual([['/api/projects/p1/hardware/approvals', { kind: 'monitor', seconds: 20, port: 'COM7' }]]))
 })

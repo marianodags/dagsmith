@@ -6,13 +6,14 @@ Any doubt voids the approval; it never comes back.
 import threading
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
+from typing import NoReturn
 
 from pydantic import BaseModel
 from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, String, Text, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from . import core
-from .db import Artifact, Base, Decision, Project, ProjectStatus, _in, new_id, now
+from .db import Artifact, Base, Decision, Project, ProjectStatus, TaskStatus, _in, new_id, now
 from .safety import SafetyClass, audit
 
 LIFETIME = timedelta(minutes=10)
@@ -98,6 +99,13 @@ def _log(db: Session, a: PhysicalApproval, action: str, outcome: str, detail: st
           f"{a.kind} {a.id} on {a.port} ({a.vid_pid}, serial {a.serial or 'none'}), firmware {a.binary_sha256}. {detail}", a.project_id)
 
 
+def refuse(db: Session, a: PhysicalApproval, action: str, why: str) -> NoReturn:
+    """Every refusal leaves a trace, also when nothing changed."""
+    _log(db, a, action, "refused", why)
+    db.commit()
+    raise Refused(why)
+
+
 def _move(db: Session, a: PhysicalApproval, old: tuple[Outcome, ...], new: Outcome, **values) -> bool:
     """One atomic step in the database, so two requests can never both win."""
     won = db.execute(update(PhysicalApproval).where(PhysicalApproval.id == a.id, PhysicalApproval.outcome.in_(old), PhysicalApproval.expires_at > now())
@@ -110,18 +118,23 @@ def evidence(db: Session, project: Project, images: dict[str, str]) -> dict[str,
     """What Dagsmith's own records allow to go on a board right now. Refuses unless everything fits."""
     if project.status == ProjectStatus.ARCHIVED:
         raise Refused("This project is archived. Set it active first")
-    current = {t.id for t in core.latest_round(db, project.id)}
+    # A task that is being done again keeps its old result on record, but that result is for the design of before.
+    current = {t.id for t in core.latest_round(db, project.id) if t.status == TaskStatus.SUCCEEDED}
 
     def newest(kind: str, name: str) -> Artifact:
         a = db.scalar(select(Artifact).where(Artifact.project_id == project.id, Artifact.type == kind).order_by(Artifact.version.desc()).limit(1))
         if not a or a.task_id not in current:
-            raise Refused(f"The latest plan has no {name} yet")
+            raise Refused(f"The latest plan has no finished {name} yet")
         return a
 
     circuit, firmware, report = newest("CircuitDesign", "circuit"), newest("FirmwarePackage", "firmware"), newest("AuditReport", "audit report")
     tests = newest("TestReport", "test report")
     if tests.state != "logic_tested" or tests.created_at < firmware.created_at:
         raise Refused("This firmware has not passed its logic tests")
+    for a, name, needs in ((firmware, "firmware", (circuit,)), (tests, "test report", (firmware,)), (report, "audit", (circuit, firmware, tests))):
+        made_from = (a.made_with or {}).get("inputs", {})
+        if old := [n.type for n in needs if made_from.get(n.type) != n.version]:
+            raise Refused(f"The {name} was not made from the newest {', '.join(old)}, or that was not recorded. Do that task again, or plan again")
     decision = db.get(Decision, circuit.id)
     if not decision or not decision.approved:
         raise Refused("The newest circuit is not approved")
@@ -150,6 +163,8 @@ def _problem(db: Session, a: PhysicalApproval, device: Device, images: dict[str,
 def void(db: Session, a: PhysicalApproval, why: str) -> None:
     if _move(db, a, LIVE, Outcome.VOID, note=why):
         _log(db, a, "void", "refused", why)
+    else:
+        _log(db, a, "void", "refused", f"{why}. Nothing to take back: {why_not(a)}")
     db.commit()
 
 
@@ -163,8 +178,15 @@ def void_all(db: Session, why: str) -> int:
 
 def request(db: Session, project: Project, kind: Kind, device: Device, images: dict[str, str], seconds: int = 0) -> PhysicalApproval:
     """The caller names a project and a port. Every other value is Dagsmith's own."""
-    facts = evidence(db, project, images)
-    db.execute(update(PhysicalApproval).where(PhysicalApproval.outcome.in_(LIVE)).values(outcome=Outcome.VOID, note="Replaced by a newer request"))
+    try:
+        facts = evidence(db, project, images)
+    except Refused as e:
+        audit(db, "hardware.request", SafetyClass.PHYSICAL_ACTUATION, "refused", f"{kind} on {device.port}. {e}", project.id)
+        db.commit()
+        raise
+    for old in db.scalars(update(PhysicalApproval).where(PhysicalApproval.outcome.in_(LIVE)).values(outcome=Outcome.VOID, note="Replaced by a newer request")
+                          .returning(PhysicalApproval).execution_options(synchronize_session=False, populate_existing=True)).all():
+        _log(db, old, "void", "refused", "It had expired" if expired(old) else "Replaced by a newer request")
     a = PhysicalApproval(project_id=project.id, kind=kind, images=images, seconds=seconds, expires_at=now() + LIFETIME, **facts, **device.model_dump())
     db.add(a)
     db.flush()
@@ -176,7 +198,7 @@ def request(db: Session, project: Project, kind: Kind, device: Device, images: d
 def reject(db: Session, a: PhysicalApproval) -> None:
     """Also takes back an approval that was not used yet."""
     if not _move(db, a, LIVE, Outcome.REJECTED, decided_at=now()):
-        raise Refused(why_not(a))
+        refuse(db, a, "reject", why_not(a))
     _log(db, a, "reject", "ok")
     db.commit()
 
@@ -184,16 +206,16 @@ def reject(db: Session, a: PhysicalApproval) -> None:
 def decide(db: Session, a: PhysicalApproval, ticked: list[str], typed_name: str, device: Device, images: dict[str, str]) -> None:
     """Your yes. It does not start anything."""
     if a.outcome != Outcome.PENDING or expired(a):
-        raise Refused(why_not(a))
+        refuse(db, a, "approve", why_not(a))
     if set(ticked) != set(CHECKLIST):
-        raise Refused("Check every item on the list yourself and tick it. Nothing was approved")
+        refuse(db, a, "approve", "Check every item on the list yourself and tick it. Nothing was approved")
     if typed_name.strip() != db.get(Project, a.project_id).name:
-        raise Refused("The project name does not match. Nothing was approved")
+        refuse(db, a, "approve", "The project name does not match. Nothing was approved")
     if why := _problem(db, a, device, images):
         void(db, a, why)
         raise Refused(f"This request is void. {why}")
     if not _move(db, a, (Outcome.PENDING,), Outcome.APPROVED, decided_at=now(), checklist=list(CHECKLIST)):
-        raise Refused(why_not(a))
+        refuse(db, a, "approve", why_not(a))
     _log(db, a, "approve", "ok", "Every checklist item ticked by a person")
     db.commit()
 
@@ -210,7 +232,7 @@ def consume(db: Session, a: PhysicalApproval, device: Device, images: dict[str, 
     """Use the approval up, then compare everything again. The write lock of the first step holds until the commit."""
     if not _move(db, a, (Outcome.APPROVED,), Outcome.STARTED, used_at=now()):
         db.rollback()
-        raise Refused(why_not(a))
+        refuse(db, a, "start", why_not(a))
     if why := _problem(db, a, device, images):
         a.outcome, a.note, a.used_at = Outcome.VOID, why, None
         _log(db, a, "void", "refused", why)

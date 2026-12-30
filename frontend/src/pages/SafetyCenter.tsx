@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { call, useLoad, useOnChange, type Artifact, type LogEvent, type Project } from '../api'
+import { call, useLoad, useOnChange, type Artifact, type BenchReport, type LogEvent, type Project } from '../api'
 import { Badge, Empty, Field, List, Loading, Page, Panel, Problem, typeName, useAction, when, words, type Tone } from '../ui'
 import { useWork } from '../work'
 
@@ -11,7 +11,7 @@ type Approval = {
   created_at: string; expires_at: string; decided_at: string | null; used_at: string | null; outcome: string; note: string; concerns: string[]
 }
 type Approvals = { checklist: Record<string, string>; approvals: Approval[] }
-type BenchResult = { item: number; result: 'passed' | 'failed'; note: string; at: string; source: string }
+type BenchResult = BenchReport & { source: string }
 
 const JOB: Record<Kind, string> = { upload: 'Load firmware', monitor: 'Listen to the board' }
 const STATE: Record<string, [string, Tone]> = {
@@ -164,16 +164,14 @@ function History({ approvals, checklist }: { approvals: Approval[]; checklist: R
   )
 }
 
-/** Reading the list of ports is left out: opening this page does that. */
-const isSafety = (e: LogEvent) => /^(hardware|approval)\./.test(e.action) && e.action !== 'hardware.list'
-
 function Events({ data }: { data?: LogEvent[] | null }) {
-  const events = data?.filter(isSafety).slice(0, 10) ?? []
-  if (!events.length) return null
+  if (!data) return null
   return (
     <Panel title="Recent safety events">
+      {!data.length && <Empty>None yet.</Empty>}
+      {data.length === 10 && <p className="text-dim">Only the newest 10 are shown.</p>}
       <ul className="divide-y divide-line/60">
-        {events.map((e) => (
+        {data.map((e) => (
           <li key={e.id} className="py-2">
             <p className="flex flex-wrap justify-between gap-x-4"><span className="font-medium">{e.action.startsWith('hardware.') ? 'Hardware' : 'Circuit decision'}: {e.action.split('.')[1]}, {e.outcome}</span><span className="text-dim">{when(e.at)}</span></p>
             <p className="break-all text-xs text-dim">{e.detail}</p>
@@ -187,8 +185,10 @@ function Events({ data }: { data?: LogEvent[] | null }) {
 function Ask({ project, changed }: { project: string; changed: () => Promise<void> }) {
   const ports = useLoad<Port[]>('/hardware/ports')
   const { busy, error, run } = useAction()
-  const [seconds, setSeconds] = useState(10)
-  const ask = (kind: Kind, port: string) => run(async () => { await call(`/projects/${project}/hardware/approvals`, 'POST', { kind, port, seconds }); await changed() })
+  const [text, setText] = useState('10')
+  const seconds = Number(text), fits = Number.isInteger(seconds) && seconds >= 1 && seconds <= 60
+  // Loading firmware takes no listening time, so a wrong number here must not stop it.
+  const ask = (body: { kind: 'upload' } | { kind: 'monitor'; seconds: number }, port: string) => run(async () => { await call(`/projects/${project}/hardware/approvals`, 'POST', { ...body, port }); await changed() })
   return (
     <Panel title="Boards on this computer" action={<button type="button" className="btn" disabled={busy} onClick={() => run(ports.reload)}>Look again</button>}>
       <div className="space-y-3">
@@ -196,15 +196,16 @@ function Ask({ project, changed }: { project: string; changed: () => Promise<voi
         <Problem>{error ?? ports.error}</Problem>
         {!ports.data && !ports.error && <Loading what="Looking for boards" lines={2} />}
         {ports.data?.length === 0 && <Empty>No board found. Plug it in with a USB data cable, then look again.</Empty>}
-        <Field label="Seconds to listen (1 to 60)"><input type="number" min={1} max={60} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} /></Field>
+        <div><Field label="Seconds to listen (1 to 60)"><input type="number" min={1} max={60} value={text} aria-invalid={!fits} aria-describedby="seconds-help" onChange={(e) => setText(e.target.value)} /></Field>
+          <p id="seconds-help" role="status" className="mt-1 text-warn">{!fits && 'Type a whole number from 1 to 60 to ask for listening.'}</p></div>
         <ul className="divide-y divide-line">
           {ports.data?.map((p) => (
             <li key={p.port} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0"><p className="font-medium">{p.port} {p.chip}</p><p className="break-all text-dim">{p.description} {p.vid_pid} {p.serial}</p>{p.problem && <p className="text-warn">{p.problem}</p>}</div>
               {!p.problem && (
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className="btn" disabled={busy || !project} onClick={() => ask('upload', p.port)}>Request: load firmware</button>
-                  <button type="button" className="btn" disabled={busy || !project} onClick={() => ask('monitor', p.port)}>Request: listen</button>
+                  <button type="button" className="btn" disabled={busy || !project} onClick={() => ask({ kind: 'upload' }, p.port)}>Request: load firmware</button>
+                  <button type="button" className="btn" disabled={busy || !project || !fits} onClick={() => ask({ kind: 'monitor', seconds }, p.port)}>Request: listen</button>
                 </div>
               )}
             </li>
@@ -218,12 +219,21 @@ function Ask({ project, changed }: { project: string; changed: () => Promise<voi
 function BenchItem({ test, item, last, save }: { test: { do: string; expect: string }; item: number; last?: BenchResult; save: (body: unknown) => Promise<void> }) {
   const { busy, error, run } = useAction()
   const [note, setNote] = useState('')
-  const send = (result: string) => run(async () => { await save({ item, result, note }); setNote('') })
+  const [value, setValue] = useState('')
+  const [unit, setUnit] = useState('')
+  const [bad, setBad] = useState(false) // the browser gives an empty text for a number it cannot read
+  const send = (result: string) => run(async () => {
+    if (bad) throw new Error('The measured number cannot be read. Correct it or empty the field. Nothing was saved')
+    await save({ item, result, note, ...(value && { value: Number(value), unit }) }); setNote(''); setValue('') })
   return (
     <li className="space-y-2 py-3">
       <p className="font-medium">{test.do}</p>
       <p className="text-dim">Expect: {test.expect}</p>
-      {last ? <Badge tone={last.result === 'passed' ? 'good' : 'bad'}><span className="whitespace-normal break-words">{last.result === 'passed' ? 'Passed' : 'Failed'}, {last.source}, {when(last.at)}. {last.note}</span></Badge> : <Badge tone="warn" open>Not done</Badge>}
+      {last ? <Badge tone={last.result === 'passed' ? 'good' : 'bad'}><span className="whitespace-normal break-words">{last.result === 'passed' ? 'Passed' : 'Failed'}, {last.source}, {when(last.at)}. {typeof last.value === 'number' && `Measured ${last.value} ${last.unit}. `}{last.note}</span></Badge> : <Badge tone="warn" open>Not done</Badge>}
+      <div className="grid grid-cols-2 gap-3 sm:max-w-sm">
+        <Field label="Measured number (optional)"><input type="number" step="any" value={value} onChange={(e) => { setValue(e.target.value); setBad(e.target.validity.badInput) }} /></Field>
+        <Field label="Unit"><input value={unit} maxLength={12} placeholder="V" onChange={(e) => setUnit(e.target.value)} /></Field>
+      </div>
       <Field label="What you saw"><input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></Field>
       <div className="flex gap-2">
         <button type="button" className="btn" disabled={busy} onClick={() => send('passed')}>It passed</button>
@@ -234,13 +244,13 @@ function BenchItem({ test, item, last, save }: { test: { do: string; expect: str
   )
 }
 
-function Bench({ report }: { report: Extract<Artifact, { type: 'TestReport' }> }) {
+function Bench({ report, project }: { report: Extract<Artifact, { type: 'TestReport' }>; project: string }) {
   const path = `/artifacts/${report.id}/bench-results`
   const { data, error, reload } = useLoad<BenchResult[]>(path)
   const save = async (body: unknown) => { await call(path, 'POST', body); await reload() }
   return (
     <Panel title={`Bench tests, version ${report.version}`} action={data && <span className="text-dim">{report.content.bench_tests.filter((_, i) => data.some((r) => r.item === i)).length} of {report.content.bench_tests.length} reported</span>}>
-      <p className="text-dim">You do these on the real thing. Dagsmith writes down what you report and cannot check it.</p>
+      <p className="text-dim">You do these on the real thing. Dagsmith writes down what you report and cannot check it. To count it in the audit and the documents, do those two again <a className="link" href={`#/projects/${project}/plan`}>in the plan</a>.</p>
       <Problem>{error}</Problem>
       <ul className="divide-y divide-line">
         {data && report.content.bench_tests.map((t, i) => <BenchItem key={i} item={i} test={t} last={data.find((r) => r.item === i)} save={save} />)}
@@ -252,13 +262,13 @@ function Bench({ report }: { report: Extract<Artifact, { type: 'TestReport' }> }
 function ProjectBench({ id }: { id: string }) {
   const { data, error } = useLoad<Artifact[]>(`/projects/${id}/artifacts`)
   const report = data?.find((a) => a.type === 'TestReport')
-  return <><Problem>{error}</Problem>{report ? <Bench report={report} /> : data && <Panel title="Bench tests"><Empty>This project has no test report yet.</Empty></Panel>}</>
+  return <><Problem>{error}</Problem>{report ? <Bench report={report} project={id} /> : data && <Panel title="Bench tests"><Empty>This project has no test report yet.</Empty></Panel>}</>
 }
 
 export function SafetyCenter() {
   const projects = useLoad<Project[]>('/projects')
   const { data, error, reload } = useLoad<Approvals>('/hardware/approvals')
-  const events = useLoad<LogEvent[]>('/events?limit=200')
+  const events = useLoad<LogEvent[]>('/events?safety=true&limit=10')
   const reloadEvents = events.reload
   const work = useWork()
   const [chosen, setChosen] = useState('')
@@ -280,7 +290,7 @@ export function SafetyCenter() {
   const ended = data?.approvals.filter((a) => !isOpen(a) && seen.includes(a.id)) ?? []
   const decisions = work.projects?.flatMap((p) => p.results.filter((r) => r.needs_decision).map((r) => ({ p, r }))) ?? []
   return (
-    <Page title="Safety center" about="Digital work runs by itself. A physical action needs your approval here, for exact files, one port and one board, for ten minutes, once.">
+    <Page art="safety" title="Safety center" about="Digital work runs by itself. A physical action needs your approval here, for exact files, one port and one board, for ten minutes, once.">
       <div className="rounded-md border border-bad/60 bg-bad/10 px-4 py-3">
         <p className="font-semibold">A software stop does not replace a physical switch.</p>
         <p>Keep a hand switch or plug that cuts the power within reach. Dagsmith can hang, and a board keeps running without it. Dagsmith certifies nothing.</p>

@@ -6,29 +6,42 @@ python -m dagsmith.backup restore FILE FOLDER     unpacks one into a new, empty 
 """
 import os
 import sqlite3
+import stat
 import sys
 import tempfile
 import zipfile
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-from . import config
+from . import config, projects
 from .safety import is_link
 
 FOLDER = config.HOME / "backups"
 SKIP = {".pio", "node_modules", "__pycache__", ".venv"}  # can be made again
+TABLES = {"projects", "engineering_tasks", "artifacts", "decisions", "audit_logs"}
+
+
+def _open(file: Path) -> sqlite3.Connection:
+    """Read only, because a plain connect would make an empty database where one is missing."""
+    return sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True)
 
 
 def _healthy(file: Path) -> bool:
-    with closing(sqlite3.connect(file)) as db:
-        return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    try:
+        with closing(_open(file)) as db:
+            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and TABLES <= {n for n, in db.execute("SELECT name FROM sqlite_master")}
+    except sqlite3.Error:
+        return False
 
 
 def _files(root: Path):
     for folder, dirs, names in os.walk(root, followlinks=False):
         dirs[:] = [d for d in dirs if d not in SKIP and not is_link(os.path.join(folder, d))]
-        yield from (Path(folder) / n for n in names if n != "api_token" and not is_link(os.path.join(folder, n)))
+        names = [n for n in names if n != "api_token" and not is_link(os.path.join(folder, n))]
+        yield from (Path(folder) / n for n in names)
+        if not dirs and not names:  # Git cannot read a history whose empty .git/refs is gone
+            yield Path(folder)
 
 
 def create() -> Path:
@@ -38,14 +51,19 @@ def create() -> Path:
     try:
         with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
             copy = Path(temp) / "dagsmith.db"
-            with closing(sqlite3.connect(config.DATA / "dagsmith.db")) as live, closing(sqlite3.connect(copy)) as out:
-                live.backup(out)  # safe while Dagsmith works
+            try:
+                with closing(_open(config.DATA / "dagsmith.db")) as live, closing(sqlite3.connect(copy)) as out:
+                    live.backup(out)  # safe while Dagsmith works
+            except sqlite3.Error as e:
+                raise RuntimeError(f"The database is missing or cannot be read, so no backup was made: {e}") from e
             if not _healthy(copy):
-                raise RuntimeError("The database is damaged, so no backup was made")
+                raise RuntimeError("The database is damaged or empty, so no backup was made")
             z.write(copy, "data/dagsmith.db")
-            for name, root in (("projects", config.PROJECTS), ("data/library", config.DATA / "library")):
-                for f in _files(root):
-                    z.write(f, f"{name}/{f.relative_to(root).as_posix()}")
+            # shortcut: this holds off Git only inside this process. Take a lock file when backups run beside Dagsmith often.
+            for name, root, still in (("projects", config.PROJECTS, projects._saving), ("data/library", config.DATA / "library", nullcontext())):
+                with still:
+                    for f in _files(root):
+                        z.write(f, f"{name}/{f.relative_to(root).as_posix()}")
         with zipfile.ZipFile(part) as z:
             if bad := z.testzip():
                 raise RuntimeError(f"The backup could not be read back: {bad}")
@@ -61,9 +79,14 @@ def restore(file: Path, home: Path) -> None:
     with zipfile.ZipFile(file) as z:
         if "data/dagsmith.db" not in z.namelist() or any(not n.startswith(("data/", "projects/")) or ".." in n.split("/") for n in z.namelist()):
             raise ValueError("This is not a Dagsmith backup")
+        # Only what a backup is made of. An access token or a build setting in it would work for whoever put it there.
+        if odd := [n for n in z.namelist() if n != "data/dagsmith.db" and not n.startswith(("data/library/", "projects/"))]:
+            raise ValueError(f"This backup holds a file that Dagsmith never puts there, so it was not unpacked: {odd[0][:100]}")
+        if any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist()):
+            raise ValueError("This backup holds a link to another place. Dagsmith never makes one, so it was not unpacked")
         z.extractall(home)  # checks every file's checksum
     if not _healthy(home / "data/dagsmith.db"):
-        raise ValueError("The database in this backup is damaged")
+        raise ValueError("The database in this backup is damaged or empty")
 
 
 def existing() -> list[Path]:

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from . import documentation
 from .base import HONESTY, AgentError, Context, Result, Short, Text
 from .capabilities import TOOLS_PY
+from .circuit import FUSE_MA
 from .firmware import BASE, sha256
 from .safety import SafetyClass
 
@@ -30,8 +31,15 @@ def run_tests(ctx: Context) -> Result:
         if firmware["files"][f"firmware/{name}"] != sha256((BASE / name).read_text("utf-8").encode()):
             raise AgentError(f"{name} is not Dagsmith's own version, so it will not run on this computer")
     with tempfile.TemporaryDirectory(prefix="dagsmith-test-") as temp:
+        # A private copy: what is compared here is what gets compiled, whatever happens in the project folder meanwhile.
+        for name in ("include/config.h", "include/control.h", "test/test_control.cpp"):
+            body = (ctx.folder / "firmware" / name).read_bytes()
+            if sha256(body) != firmware["files"][f"firmware/{name}"]:
+                raise AgentError(f"These files changed after the build, so they were not tested: firmware/{name}")
+            (Path(temp) / name).parent.mkdir(exist_ok=True)
+            (Path(temp) / name).write_bytes(body)
         exe = Path(temp) / "test_control.exe"
-        built = ctx.tool("Compile logic tests", TOOLS_PY, ["-m", "ziglang", "c++", "-std=c++17", "-O1", str(ctx.folder / "firmware/test/test_control.cpp"), "-o", str(exe)],
+        built = ctx.tool("Compile logic tests", TOOLS_PY, ["-m", "ziglang", "c++", "-std=c++17", "-O1", str(Path(temp) / "test/test_control.cpp"), "-o", str(exe)],
                          SafetyClass.BUILD_OPERATION, 600)
         if not built.ok:
             raise AgentError(f"The logic tests did not compile: {built.output[-500:]}")
@@ -42,6 +50,7 @@ def run_tests(ctx: Context) -> Result:
         raise AgentError(f"Logic tests failed: {', '.join(failed) or ran.output[-300:] or 'no result'}")
     limits, pins = firmware["limits"], firmware["pins"]
     run, rest, pump = limits["max_run_seconds"], limits["rest_minutes"], f"GPIO {pins['PIN_PUMP']}"
+    ma = next((p["facts"]["ma"]["value"] for p in ctx.artifacts.get("ResearchReport", {}).get("parts", []) if p["id"] == "pump"), None)
     bench = [
         ("No power at all: measure resistance between 5 V and GND", "Not a short circuit"),
         ("USB only for the next steps: 5 V supply unplugged, pump's hand switch OFF. Load the firmware, then measure the 3V3 pin", "3.0 to 3.6 V"),
@@ -52,7 +61,10 @@ def run_tests(ctx: Context) -> Result:
         (f"Send RUN again, wait {rest} min, and send STOP while {pump} is high", "It drops to 0 V at once. Press reset: still STOPPED"),
         ("Send RUN. Unplug USB, connect the 5 V supply, put the pump in a cup of water and turn its hand switch on", f"After {rest} min it pumps for at most {run} s"),
         ("In the next run, turn the hand switch off while it pumps", "Pump stops, the screen stays on. Turn it on again"),
-        ("In the next run, feel the transistor and the supply", "Neither is hot. After three runs that do not wet the soil it shows LOCKED: go back to USB, hand switch off, and send RUN"),
+        ("In the next run, unplug the 5 V supply while it pumps. This is your emergency stop", "Pump and screen go off at once"),
+        ("Supply still unplugged: put a multimeter, on its 10 A range, in series with the pump's + wire. Plug the supply in again and wait " + f"{rest} min",
+         f"While it pumps, {f'about {ma} mA as the maker says, and ' if ma else ''}less than the {FUSE_MA} mA fuse. Write it down"),
+        ("Unplug the supply, take the meter out and join the wire again. Send RUN over USB with the hand switch off. Unplug USB, connect the supply, switch on. In the next run, feel the transistor and the supply", "Neither is hot. After three runs that do not wet the soil it shows LOCKED: go back to USB, hand switch off, and send RUN"),
         ("Watch the first full day in a real pot", "No leaks, no flooding, soil reaches the wet limit"),
     ]
     return Result({"logic_tests": tests, "files": {k: v for k, v in firmware["files"].items() if k.endswith((".h", "test_control.cpp"))},
@@ -72,6 +84,11 @@ class Verdict(BaseModel):
 class Review(BaseModel):
     requirements: list[Verdict] = Field(max_length=40)
     concerns: list[Text] = Field(max_length=10, description="Real gaps or hazards you see. Empty if none")
+
+
+def reported(tests: dict) -> list[dict]:
+    """The bench tests that the user did and reported."""
+    return [t for t in tests.get("bench_tests", []) if t.get("reported")]
 
 
 def audit_facts(folder: Path, artifacts: dict[str, dict]) -> list[dict]:
@@ -130,6 +147,9 @@ def audit_facts(folder: Path, artifacts: dict[str, dict]) -> list[dict]:
         rules = [p for s in simulation["scenarios"] for p in s["properties"]]
         rule("The simulated code is the compiled code", all(firmware["files"].get(k) == h for k, h in simulation["files"].items()) and bool(rules) and all(p["passed"] for p in rules),
              f"{len(rules)} rules held in {len(simulation['scenarios'])} situations, with invented soil")
+    if tests and (told := reported(tests)):
+        failed = [t["do"] for t in told if t["reported"] == "failed"]
+        rule("No bench test that you reported has failed", not failed, f"Failed: {'; '.join(failed)}" if failed else f"You reported {len(told)} of {len(tests['bench_tests'])} as passed. Dagsmith did not see them")
     if software:
         changed = _on_disk(folder, software["files"])
         rule("The PC program is the tested one", not changed, f"Changed since: {', '.join(changed)}" if changed else f"{len(software['files'])} files match")
@@ -140,15 +160,17 @@ def evidence(folder: Path, artifacts: dict[str, dict], checks: list[dict]) -> di
     """What the auditor may judge by, by name: the real files and results. Nothing the plan promises, or it would prove itself."""
     artifacts = {k: v for k, v in artifacts.items() if k not in ("EngineeringPlan", "InventionBrief", "AuditReport")}
     get = lambda kind: artifacts.get(kind, {})
+    told = reported(get("TestReport"))
     out = {"rule checks by code": [f"{c['result']}: {c['name']}. {c['detail']}" for c in checks],
            "wiring": [f"{c['ref']} {c['name']}: " + ", ".join(f"{p} to {n}" for p, n in c["pins"].items()) for c in get("CircuitDesign").get("components", [])],
            "circuit rules": [f"{c['result']}: {c['name']}. {c['detail']}" for c in get("CircuitDesign").get("checks", [])],
            "datasheet facts": [f"{p['name']}: {f['meaning']}" + ("" if f["confirmed"] else " (NOT CONFIRMED)") for p in get("ResearchReport").get("parts", []) for f in p["facts"].values()],
            "firmware logic tests that passed": [t["name"] for t in get("TestReport").get("logic_tests", []) if t["passed"]],
+           "bench tests that the user reported, not seen by Dagsmith": [f"{t['do']}. Expected: {t['expect']}. Result: {t['result']}" for t in told],
            "PC program tests that passed": [t["name"] for t in get("SoftwarePackage").get("tests", []) if t["passed"]],
            "simulation with invented soil": get("SimulationReport").get("findings", []),
            "drawings": [get("SimulationReport")["kicad"]["summary"], *get("SimulationReport")["kicad"].get("files", [])] if get("SimulationReport").get("kicad") else [],
-           "never tested": [*get("TestReport").get("not_tested", []), *get("SoftwarePackage").get("not_tested", []), "Nothing was built and no physical test was done"]}
+           "never tested": [*get("TestReport").get("not_tested", []), *get("SoftwarePackage").get("not_tested", []), f"{len(get('TestReport').get('bench_tests', [])) - len(told)} bench tests were not reported" if told else "Nothing was built and no physical test was done"]}
     out = {k: "\n".join(v) for k, v in out.items()}
     for kind in ("FirmwarePackage", "SoftwarePackage"):
         for name, digest in get(kind).get("files", {}).items():
@@ -194,7 +216,7 @@ def review(ctx: Context) -> Result:
     planned = {t["agent"] for t in ctx.artifacts.get("EngineeringPlan", {}).get("tasks", [])}
     sums += [f"The {d.lower()} calculations are planned but were not made" for d in CALCULATORS if f"{d.lower()}_engineer" in planned and f"{d}Calculation" not in ctx.artifacts]
     gaps = sum(r["verdict"] in ("not_covered", "not_proven", "not_reviewed") for r in rows)
-    end = f". Calculations that failed or are missing: {len(sums)}" * bool(sums) + f". {gaps} of {len(rows)} requirements are not covered, not proven or not reviewed" * bool(gaps) + ". Nothing is physically verified"
+    end = f". Calculations that failed or are missing: {len(sums)}" * bool(sums) + f". {gaps} of {len(rows)} requirements are not covered, not proven or not reviewed" * bool(gaps) + (f". You reported {len(told)} bench tests, and Dagsmith did not see them" if (told := reported(made.get("TestReport", {}))) else "") + ". Nothing is physically verified"
     return Result({"checks": checks, "requirements": rows, "calculations_failed": sums, "concerns": opinion.concerns,
                    "conclusion": (f"{len(failed)} of {len(checks)} checks found a problem" if failed else f"All {len(checks)} checks passed on paper") + end},
                   "problems_found" if failed else "audited_on_paper")

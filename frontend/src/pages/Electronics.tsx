@@ -1,0 +1,21 @@
+import { useState } from 'react'
+import { Choose, Tools } from '../components/electronics/Tools'
+import { Compare, History } from '../components/electronics/History'
+import { Simulate, type Draft } from '../components/electronics/Simulate'
+import { Page, Tabs } from '../ui'
+
+/** `#/electronics/<tab>/<item>`. The item is a run. */
+export function Electronics({ tab, item }: { tab?: string; item?: string }) {
+  const [draft, setDraft] = useState<Draft>()
+  return (
+    <Page art="electronics" title="Electronics" about="Simulate a circuit, compare results, and see which tools work here.">
+      <Tabs label="Electronics" value={tab ?? ''} onChange={(id) => { location.hash = `#/electronics/${id}` }} tabs={[
+        { id: 'simulate', label: 'Simulate', content: <Simulate draft={draft} set={setDraft} /> },
+        { id: 'results', label: 'Results', content: <History id={item} /> },
+        { id: 'compare', label: 'Compare', content: <Compare key={item} first={item} /> },
+        { id: 'tools', label: 'Tools', content: <Tools /> },
+        { id: 'choose', label: 'Choose a tool', content: <Choose /> },
+      ]} />
+    </Page>
+  )
+}

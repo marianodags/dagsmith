@@ -22,8 +22,9 @@ export function Progress({ tasks, label }: { tasks: Task[]; label: string }) {
   return (
     <div>
       <span className="whitespace-nowrap font-mono text-xs">{text}</span>
-      <div role="progressbar" aria-label={`Progress of ${label}`} aria-valuemin={0} aria-valuemax={tasks.length} aria-valuenow={done} aria-valuetext={text} className="mt-1 h-1 overflow-hidden rounded-full bg-line">
-        <div className="h-full bg-good" style={{ width: `${(100 * done) / tasks.length}%` }} />
+      <div role="progressbar" aria-label={`Progress of ${label}`} aria-valuemin={0} aria-valuemax={tasks.length} aria-valuenow={done} aria-valuetext={text} className="relative mt-1 h-1.5 overflow-hidden rounded-full bg-line">
+        <div className="h-full rounded-full bg-linear-to-r from-accent to-good" style={{ width: `${(100 * done) / tasks.length}%` }} />
+        {tasks.some((t) => t.status === 'running') && <div aria-hidden className="absolute inset-y-0 left-0 w-1/3 animate-sweep bg-linear-to-r from-transparent via-ember to-transparent" />}
       </div>
     </div>
   )

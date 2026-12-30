@@ -179,7 +179,7 @@ export function Knowledge() {
   const docs = useLoad<Doc[]>('/knowledge/documents')
   const projects = useLoad<Project[]>('/projects')
   return (
-    <Page title="Knowledge" about="Your own documents, kept on this computer. Reusable components and lessons learned have no store of their own yet.">
+    <Page art="knowledge" title="Knowledge" about="Your own documents, kept on this computer. Reusable components and lessons learned have no store of their own yet.">
       <Problem retry={() => void projects.reload()}>{projects.error}</Problem>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Panel title="Search"><Search projects={projects.data} /></Panel>

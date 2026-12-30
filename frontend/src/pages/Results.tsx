@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react'
-import { call, type Artifact, type Audit, type Brief, type Circuit, type Firmware, type Plan, type Research, type Tests } from '../api'
-import { CircuitDiagram } from '../components/CircuitDiagram'
+import { call, useLoad, type Artifact, type Audit, type BenchReport, type Brief, type Circuit, type Firmware, type Plan, type Research, type Tests } from '../api'
+import { CircuitDiagram, type Picking } from '../components/CircuitDiagram'
 import { Checks, Proof, PROOF } from '../components/Proof'
 import { Copyable, FoldedList, Table } from '../components/Table'
 import { ConceptView, DocumentsView, SoftwareView, SystemsView } from './DesignViews'
@@ -60,19 +60,24 @@ const source = (c: Circuit['components'][number] & { part?: string }) => (c.part
 const CircuitHologram = lazy(() => import('../components/hologram/CircuitHologram').then((m) => ({ default: m.CircuitHologram }))
   .catch(() => ({ default: () => <p className="text-dim">The 3D view did not load. The diagram and the wiring table below show the same connections.</p> })))
 
-const CircuitView = ({ c }: { c: Circuit }) => (
-  <div className="space-y-5">
-    <List title="Warnings" tone="text-warn" items={c.warnings} />
-    <List title={MISSING} tone="text-warn" items={c.not_covered} />
-    <Suspense fallback={<Loading what="Loading the 3D view" />}><CircuitHologram circuit={c} /></Suspense>
-    <CircuitDiagram circuit={c} />
-    <div className="grid items-start gap-5 xl:grid-cols-2">
-      <Table caption="Wiring" head={['Wire', 'Join these pins']} rows={c.wiring.map((w) => [<Id>{w.net}</Id>, <span className="font-mono text-xs">{w.joins.join(', ')}</span>])} />
-      <Table caption="Parts" head={['Reference', 'Part', 'Source']} rows={c.components.map((p) => [<Id>{p.ref}</Id>, p.name, <span className="text-dim">{source(p)}</span>])} />
+/** Both pictures share one choice. `shared` lets the page around them know it too. */
+function CircuitView({ c, shared }: { c: Circuit; shared?: Picking }) {
+  const [picked, pick] = useState('')
+  const choice = shared ?? { picked, pick }
+  return (
+    <div className="space-y-5">
+      <Suspense fallback={<Loading what="Loading the 3D view" />}><CircuitHologram circuit={c} {...choice} /></Suspense>
+      <List title="Warnings" tone="text-warn" items={c.warnings} />
+      <List title={MISSING} tone="text-warn" items={c.not_covered} />
+      <CircuitDiagram circuit={c} {...choice} />
+      <div className="grid items-start gap-5 @4xl:grid-cols-2">
+        <Table caption="Wiring" head={['Wire', 'Join these pins']} rows={c.wiring.map((w) => [<Id>{w.net}</Id>, <span className="font-mono text-xs">{w.joins.join(', ')}</span>])} />
+        <Table caption="Parts" head={['Reference', 'Part', 'Source']} rows={c.components.map((p) => [<Id>{p.ref}</Id>, p.name, <span className="text-dim">{source(p)}</span>])} />
+      </div>
+      <Checks checks={c.checks} />
     </div>
-    <Checks checks={c.checks} />
-  </div>
-)
+  )
+}
 
 const share = (x: [number, number] | null) => (x ? `${((100 * x[0]) / x[1]).toFixed(1)}%, ${x[0].toLocaleString()} of ${x[1].toLocaleString()} bytes` : 'unknown')
 
@@ -81,7 +86,7 @@ const FirmwareView = ({ f }: { f: Firmware }) => (
     <p>Starts watering at {f.limits.dry_percent}% moisture, stops at {f.limits.wet_percent}%. The pump runs {f.limits.max_run_seconds} seconds at most, then rests {f.limits.rest_minutes} minutes.{f.limits.max_daily_seconds && ` It locks after ${f.limits.max_daily_seconds} seconds of pumping in 24 hours.`}</p>
     <p className="text-dim">Why, in the AI model's opinion: {f.limits.why}</p>
     <List title="Before first use" tone="text-warn" items={f.notes} />
-    <div className="grid items-start gap-5 lg:grid-cols-2">
+    <div className="grid items-start gap-5 @3xl:grid-cols-2">
       <div>
         <h3 className="font-semibold">Build</h3>
         <Facts rows={[
@@ -94,14 +99,24 @@ const FirmwareView = ({ f }: { f: Firmware }) => (
   </div>
 )
 
-const TestsView = ({ t }: { t: Tests }) => (
-  <div className="space-y-4">
-    <FoldedList title={`Logic tests on this computer: ${t.logic_tests.filter((x) => x.passed).length} of ${t.logic_tests.length} passed`} items={t.logic_tests.map((x) => <>{!x.passed && <b className="text-bad">Failed: </b>}{x.name}</>)} />
-    <List title="Not tested" tone="text-warn" items={t.not_tested} />
-    <Table caption="Tests for you to do on the real thing, in this order" head={['Step', 'Do', 'Expect', 'In this report']} rows={t.bench_tests.map((b, i) => [i + 1, b.do, b.expect, <span className="whitespace-nowrap">{words(b.result)}</span>])} />
-    <p className="text-dim">Report what you measured in the <a href="#/safety" className="link">Safety center</a>. This report stays as it was written.</p>
-  </div>
-)
+/** Every report for one bench test, newest first. An earlier failure stays visible. */
+const Reported = ({ reports }: { reports: BenchReport[] }) => reports.length ? (
+  <ul className="space-y-1">{reports.map((r, i) => <li key={i}><Badge tone={r.result === 'passed' ? 'good' : 'bad'}>{words(r.result)}</Badge> <span className="text-xs text-dim">Reported by you, {when(r.at)}. {typeof r.value === 'number' && `Measured ${r.value} ${r.unit}. `}{r.note}</span></li>)}</ul>
+) : <span className="text-dim">Nothing yet</span>
+
+function TestsView({ t, id }: { t: Tests; id: string }) {
+  const bench = useLoad<BenchReport[]>(`/artifacts/${id}/bench-results`)
+  return (
+    <div className="space-y-4">
+      <FoldedList title={`Logic tests on this computer: ${t.logic_tests.filter((x) => x.passed).length} of ${t.logic_tests.length} passed`} items={t.logic_tests.map((x) => <>{!x.passed && <b className="text-bad">Failed: </b>}{x.name}</>)} />
+      <List title="Not tested" tone="text-warn" items={t.not_tested} />
+      <Table caption="Tests for you to do on the real thing, in this order" head={['Step', 'Do', 'Expect', 'In this report', 'Reported by you']} rows={t.bench_tests.map((b, i) => [i + 1, b.do, b.expect, <span className="whitespace-nowrap">{words(b.result)}</span>,
+        bench.data ? <Reported reports={bench.data.filter((r) => r.item === i)} /> : <span className="text-dim">{bench.error ? 'Not known' : 'Loading…'}</span>])} />
+      <Problem retry={bench.reload}>{bench.error}</Problem>
+      <p className="text-dim">Report what you measured in the <a href="#/safety" className="link">Safety center</a>. This report stays as it was written.</p>
+    </div>
+  )
+}
 
 const VERDICT: Record<string, [string, Tone]> = {
   covered: ['Covered on paper', 'good'], partly: ['Partly', 'warn'], not_covered: ['Not covered', 'bad'],
@@ -145,12 +160,12 @@ function Approval({ a, decided }: { a: Artifact; decided: () => Promise<void> })
   )
 }
 
-function view(a: Artifact): [string, ReactNode] {
+function view(a: Artifact, shared?: Picking): [string, ReactNode] {
   switch (a.type) {
     case 'ResearchReport': return ['Parts and sources', <ResearchView r={a.content} />]
-    case 'CircuitDesign': return ['Circuit', <CircuitView c={a.content} />]
+    case 'CircuitDesign': return ['Circuit', <CircuitView c={a.content} shared={shared} />]
     case 'FirmwarePackage': return ['Firmware', <FirmwareView f={a.content} />]
-    case 'TestReport': return ['Tests', <TestsView t={a.content} />]
+    case 'TestReport': return ['Tests', <TestsView t={a.content} id={a.id} />]
     case 'AuditReport': return ['Audit', <AuditView a={a.content} />]
     case 'ConceptReport': return ['Concepts', <ConceptView c={a.content} />]
     case 'SystemsReport': return ['Traceability and power', <SystemsView c={a.content} />]
@@ -167,27 +182,32 @@ function view(a: Artifact): [string, ReactNode] {
 
 /** Only a circuit needs a decision before the work goes on. */
 function approval(a: Artifact): ReactNode {
-  if (a.needs_decision) return <Badge tone="warn" open>Waits for you, at the end of this result</Badge>
+  if (a.needs_decision) return <Badge tone="warn" open><span className="whitespace-normal">Waits for you, at the end of this result</span></Badge>
   if (a.decision) return <Badge tone={a.decision.approved ? 'good' : 'bad'}>{a.decision.approved ? 'Approved' : 'Rejected'}</Badge>
   return a.type === 'CircuitDesign' ? 'No decision was made' : 'Not needed'
 }
 
-const About = ({ a }: { a: Artifact }) => (
+export const About = ({ a }: { a: Artifact }) => (
   <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
     {([
       ['Type', typeName(a.type)], ['Version', a.version], ['Date', when(a.created_at)], ['Agent', words(a.author)],
       ['Written by', a.model.startsWith('fixed rules') ? 'Fixed rules, no AI model' : <span className="text-teal">AI model, {a.model}</span>], ['State', words(a.state)], ['Approval', approval(a)],
+      ['Made from', !a.made_with ? 'Not recorded' : Object.entries(a.made_with.inputs).map(([k, v]) => `${typeName(k)} ${v}`).join(', ') || 'Your description'],
+      ...(a.made_with?.tools.length ? [['Tools', [...new Set(a.made_with.tools.map((t) => t.tool))].join(', ')]] : []),
     ] as [string, ReactNode][]).map(([name, value]) => <div key={name} className="flex gap-1.5"><dt className="text-dim">{name}</dt><dd className="min-w-0 break-words">{value}</dd></div>)}
   </dl>
 )
 
-/** One result: what it is, how far it was checked, its content, then the decision if it needs one. Every page shows results through this. */
-export function ArtifactPanel({ a, decided }: { a: Artifact; decided: () => Promise<void> }) {
-  const [title, body] = view(a)
+/**
+ * One result: what it is, how far it was checked, its content, then the decision if it needs one. Every page shows results through this.
+ * `beside`: the page shows `About` and `Proof` next to it, so here one sentence says how far it was checked. A result that waits for a decision keeps both.
+ */
+export function ArtifactPanel({ a, decided, shared, beside = false }: { a: Artifact; decided: () => Promise<void>; shared?: Picking; beside?: boolean }) {
+  const [title, body] = view(a, shared)
   return (
-    <Panel title={title}>
+    <Panel title={title} className="@container">
       {/* The decision comes last, so the warnings, the wiring and the checks are read before the buttons. */}
-      <div className="space-y-4"><About a={a} /><Proof a={a} />{body}<Approval a={a} decided={decided} /></div>
+      <div className="space-y-4">{beside && !a.needs_decision ? <p className="text-dim">{PROOF[a.state] ?? words(a.state)}</p> : <><About a={a} /><Proof a={a} /></>}{body}<Approval a={a} decided={decided} /></div>
     </Panel>
   )
 }

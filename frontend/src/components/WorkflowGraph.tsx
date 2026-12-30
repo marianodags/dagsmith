@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Agent, Task } from '../api'
 import { TASK, TaskBadge } from '../ui'
+import { AgentIcon, familyColor } from './Family'
 
 const W = 176, H = 72, GAP_X = 40, GAP_Y = 12
 const BORDER = { good: 'border-good/50', warn: 'border-warn/60', bad: 'border-bad/70', accent: 'border-accent', dim: 'border-line' }
@@ -45,24 +46,31 @@ export function WorkflowGraph({ tasks, agents, selected, onSelect }: { tasks: Ta
   // Bring the task that matters now into view: the chosen one, else what runs, failed or comes next.
   const now = tasks.find((t) => t.id === selected) ?? (['running', 'failed', 'pending'] as const).map((s) => tasks.find((t) => t.status === s)).find(Boolean)
   const box = useRef<HTMLDivElement>(null), left = now && place.get(now.key)!.x
+  const [room, setRoom] = useState(0)
   useEffect(() => {
-    if (box.current && left !== undefined) box.current.scrollLeft = left - (box.current.clientWidth - W) / 2
-  }, [left])
+    const size = window.ResizeObserver && new ResizeObserver(([e]) => setRoom(e.contentRect.width))
+    size?.observe(box.current!)
+    return () => size?.disconnect()
+  }, [])
+  const zoom = room ? Math.min(1, Math.max(0.68, room / width)) : 1 // smaller would be hard to read, so then it scrolls
+  useEffect(() => {
+    if (box.current && left !== undefined) box.current.scrollLeft = left * zoom - (box.current.clientWidth - W * zoom) / 2
+  }, [left, zoom])
   return (
     <div ref={box} className="overflow-x-auto p-1" tabIndex={onSelect ? undefined : 0} role="group" aria-label="Workflow of this plan">
-      <div className="relative" style={{ width, height }}>
+      <div className="relative" style={{ width, height, zoom }}>
         <svg aria-hidden className="absolute inset-0" width={width} height={height} fill="none">
           {tasks.flatMap((t) => lines.get(t.key)!.map((n) => {
             const from = place.get(n)!, x1 = from.x + W, y1 = y(n) + H / 2, x2 = place.get(t.key)!.x, y2 = y(t.key) + H / 2, mid = x2 - GAP_X / 2
-            return <path key={`${n}-${t.key}`} d={`M${x1} ${y1}H${mid}V${y2}H${x2}`} className={t.status === 'running' ? 'stroke-accent' : t.status === 'succeeded' ? 'stroke-good/50' : 'stroke-line'} strokeWidth="1.5" />
+            return <path key={`${n}-${t.key}`} d={`M${x1} ${y1}H${mid}V${y2}H${x2}`} className={t.status === 'running' ? 'stroke-ember' : t.status === 'succeeded' ? 'stroke-good/50' : 'stroke-line'} strokeWidth="1.5" />
           }))}
         </svg>
         <ol>
           {tasks.map((t) => (
             <li key={t.id} className="absolute" style={{ left: place.get(t.key)!.x, top: y(t.key), width: W, height: H }}>
-              <Box {...(onSelect ? { type: 'button' as const, onClick: () => onSelect(t), 'aria-pressed': selected === undefined ? undefined : selected === t.id } : {})} title={t.title}
-                className={`block size-full overflow-hidden rounded-md border bg-raised px-2.5 py-1.5 text-left text-xs transition-colors ${BORDER[TASK[t.status].tone]} ${onSelect ? 'hover:bg-line/60' : ''} ${selected === t.id ? 'ring-2 ring-accent' : ''}`}>
-                <span className="block truncate font-medium">{t.title}</span>
+              <Box {...(onSelect ? { type: 'button' as const, onClick: () => onSelect(t), 'aria-pressed': selected === undefined ? undefined : selected === t.id } : {})} title={t.title} style={{ borderLeft: `3px solid ${familyColor(t.agent)}` }}
+                className={`block size-full overflow-hidden rounded-md border bg-raised px-2.5 py-1.5 text-left text-xs transition-colors ${t.status === 'running' ? 'border-ember shadow-[0_0_1.25rem_-0.25rem_var(--color-ember)]' : BORDER[TASK[t.status].tone]} ${onSelect ? 'hover:bg-line/60' : ''} ${selected === t.id ? 'ring-2 ring-accent' : ''}`}>
+                <span className="flex items-center gap-1.5 font-medium"><AgentIcon agent={t.agent} className="size-3.5" /><span className="truncate">{t.title}</span></span>
                 <span className="block truncate text-dim">{agents?.find((a) => a.id === t.agent)?.name ?? t.agent.replaceAll('_', ' ')}</span>
                 <TaskBadge status={t.status} />
               </Box>

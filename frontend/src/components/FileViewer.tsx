@@ -88,7 +88,7 @@ export function FileViewer({ projectId, path }: { projectId: string; path?: stri
     folders.set(folder, [...(folders.get(folder) ?? []), f])
   }
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-prose text-dim">These are the files in the project folder now. They may differ from the version that was compiled. Only text files up to 1 MB are shown.</p>
         <button type="button" className="btn" onClick={() => { void files.reload(); again(look + 1) }}>Read the folder again</button>
@@ -96,9 +96,9 @@ export function FileViewer({ projectId, path }: { projectId: string; path?: stri
       <Problem retry={files.reload}>{files.error}</Problem>
       {!files.data && !files.error && <Loading what="Loading the file list" />}
       {files.data?.length === 0 && <Empty>No text files yet. Specialists write them here when they finish a task.</Empty>}
-      <div className="grid items-start gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
+      <div className="grid items-start gap-4 @2xl:grid-cols-[14rem_minmax(0,1fr)]">
         {folders.size > 0 && (
-          <nav aria-label="Project files" className="max-h-[75vh] space-y-3 overflow-y-auto max-md:max-h-60">
+          <nav aria-label="Project files" className="max-h-[75vh] space-y-3 overflow-y-auto @max-2xl:max-h-60">
             {[...folders].map(([folder, list]) => (
               <div key={folder}>
                 <h2 className="label break-all">{folder || 'Project folder'}</h2>

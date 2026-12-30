@@ -6,7 +6,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, create_engine, event
+from sqlalchemy import JSON, CheckConstraint, DateTime, Double, ForeignKey, Index, String, Text, UniqueConstraint, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from . import config
@@ -152,7 +152,22 @@ class Artifact(Base):
     model: Mapped[str] = mapped_column(String(260))
     state: Mapped[str] = mapped_column(String(32), default="proposed")
     content: Mapped[dict] = mapped_column(JSON)
+    made_with: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))  # versions of the inputs and tools. Empty for results from before this was recorded
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class BenchResult(Base):
+    """What you saw at the bench. Only ever added, so an earlier failure stays on record."""
+    __tablename__ = "bench_results"
+    __table_args__ = (CheckConstraint("result IN ('passed', 'failed')", name="ck_bench_results_result"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    item: Mapped[int]
+    result: Mapped[str] = mapped_column(String(8))
+    value: Mapped[float | None] = mapped_column(Double)  # what you measured, if it was a number
+    unit: Mapped[str] = mapped_column(String(12), default="", server_default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Decision(Base):
@@ -174,6 +189,44 @@ class AuditLog(Base):
     safety_class: Mapped[str] = mapped_column(String(24))
     outcome: Mapped[str] = mapped_column(String(16))
     detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class ToolCheck(Base):
+    """One run of a tool's self-test. Rows are only ever added."""
+    __tablename__ = "tool_checks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tool: Mapped[str] = mapped_column(String(40), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    ok: Mapped[bool]
+    version: Mapped[str] = mapped_column(String(60))
+    what: Mapped[str] = mapped_column(Text)
+    detail: Mapped[str] = mapped_column(Text)
+
+
+class ElectronicsRun(Base):
+    """One circuit simulation, also when it was refused or failed. Rows are only ever added."""
+    # shortcut: every run is kept, add a clean-up when the database gets large (a run takes up to about 300 kB)
+    __tablename__ = "electronics_runs"
+    __table_args__ = (CheckConstraint("status IN ('ran', 'failed', 'refused', 'timed_out')", name="ck_electronics_runs_status"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    example: Mapped[str | None] = mapped_column(String(40))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    simulator: Mapped[str] = mapped_column(String(40))
+    version: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[str] = mapped_column(Text)
+    analysis: Mapped[dict] = mapped_column(JSON)
+    netlist: Mapped[str] = mapped_column(Text)
+    netlist_sha256: Mapped[str] = mapped_column(String(64))
+    measurements: Mapped[list] = mapped_column(JSON)
+    waveforms: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    family: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    warnings: Mapped[list] = mapped_column(JSON)
+    assumptions: Mapped[list] = mapped_column(JSON)
+    log: Mapped[str] = mapped_column(Text)
+    seconds: Mapped[float]
 
 
 class Setting(Base):

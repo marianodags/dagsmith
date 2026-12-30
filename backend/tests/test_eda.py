@@ -1,10 +1,10 @@
-"""KiCad files read back with a small parser of our own. KiCad itself is not installed, so its report is faked."""
+"""KiCad files read back with a small parser of our own. Most reports are faked. One test runs the real KiCad when it is installed."""
 import json
 
 import pytest
 from test_specialists import built, ctx, part, report  # noqa: F401 (fixtures)
 
-from dagsmith import circuit, eda, research
+from dagsmith import capabilities, circuit, eda, research
 from dagsmith.base import AgentError
 from dagsmith.capabilities import Capability
 from dagsmith.safety import ToolResult
@@ -166,3 +166,25 @@ def test_without_kicad_it_says_nobody_checked(ctx, monkeypatch):  # noqa: F811
     ctx.tool = lambda *a, **k: pytest.fail("it ran")
     made, files = eda.export(ctx)
     assert made["status"] == "not_checked" and "no KiCad program has opened or checked" in made["summary"] and made["help"] and set(files) == set(made["files"])
+
+
+@pytest.mark.live
+def test_the_real_kicad_checks_the_example_circuit(ctx):  # noqa: F811
+    found = eda.find("kicad")
+    if found.status == "missing":
+        pytest.skip("KiCad is not installed")
+    ctx.artifacts["CircuitDesign"] = circuit.build(report())
+    made, _ = eda.export(ctx)
+    assert made["status"] == "checked" and made["tool"] == f"KiCad {found.version}" and " 0 errors" in made["summary"], made
+    ctx.artifacts["CircuitDesign"]["components"].append({"ref": "PS9", "kind": "supply", "name": "Second supply", "pins": {"+": "+5V", "-": "GND"}})
+    made, _ = eda.export(ctx)
+    assert made["status"] == "problems" and any(v["severity"] == "error" and v["type"] == "pin_to_pin" for v in made["violations"]), made
+
+
+def test_the_newest_installed_version_is_used(monkeypatch, tmp_path):
+    for version in ("9.0", "10.0"):
+        (tmp_path / f"AppData/Local/Programs/KiCad/{version}/bin").mkdir(parents=True)
+        (tmp_path / f"AppData/Local/Programs/KiCad/{version}/bin/kicad-cli.test").write_bytes(b"")
+    monkeypatch.setattr(capabilities.Path, "home", lambda: tmp_path)
+    tool = capabilities.Tool(id="kicad", name="K", area="a", purpose="p", install="i", exe="no-such-program-xyz", search=["KiCad/*/bin/kicad-cli.test"])
+    assert "10.0" in capabilities._find(tool)

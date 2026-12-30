@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0, not released yet
+
+- Electronics lab: simulate a netlist with KiCad's ngspice, compare runs, change part values, tolerances and Monte Carlo, and save files for other programs. Known circuits show the simulated value beside the formula.
+- A registry of 18 electronics tools with an honest state from 1 to 8, and a page that suggests a tool. Two work here, the other 16 are not installed.
+- The pump switch is simulated for real: about 5.5 V at switch-off with the diode, about 496 V without it. KiCad checks the schematic.
+- CalculiX computes the Mechanical Engineer's bar beside the formula, with two meshes. A bend that only the bricks show counts against the limit.
+- Bench results take a measured value and a unit, and count in the audit and the documents as reported by you. A failed one is a problem.
+- Each result says which versions of other results and which programs made it.
+- "Do it again" for one finished task, with your reason.
+- Self-tests for engineering tools, with date and version.
+- A livelier design: a 3D agent core, a color and a moving drawing for each page, a picture for each agent, dials for test results, circuit symbols on the examples, and the newest circuit first in the workspace. A page for all simulations and tests.
+
+Fixed after four audits of the code:
+
+- Starting Dagsmith twice stopped the first one's work. A task could stay blocked forever after a restart, or wait for one it did not need.
+- "Stop" did not stop file writes and compiles, and a slow Git save locked the database.
+- A backup of an empty database "succeeded", and Git history in a restored one could be unreadable.
+- Specialists never saw their own task text.
+- Git could save into another repository, or run a program from a crafted setting.
+- Programs could outlive their time limit. They now end with it, and have a memory limit.
+- A caller without the token could fill the memory, and an open page loaded scripts from another website.
+
 ## 0.4.0, 29 December 2026
 
 - New name: Dagsmith. Keys saved under the old name still work.
@@ -12,6 +34,8 @@
 - A project's files can be read in the app.
 - When a model provider says how long to wait, background work waits. Answers that were cut off get more room.
 - The audit names every calculation that failed and counts the requirements that nothing covers.
+- The board reports its seconds since start, and the PC program goes on after a pulled cable.
+- Bench tests for the pump's current and for the emergency stop. A plan that calls the USB cable the stop gets a warning before you approve.
 - 3D holograms: turn, zoom and click the circuit's parts, and replay every simulated situation.
 - A model that thinks aloud before its answer is understood, and gets more room when it was cut off.
 - The auditor reads the real firmware, PC program and documents. "Covered" needs an exact quote from them, checked by code. Without one it says "Not proven".

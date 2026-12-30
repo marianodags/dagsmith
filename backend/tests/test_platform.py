@@ -10,6 +10,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from dagsmith import capabilities, config, db, knowledge, projects
+from dagsmith.safety import SafetyClass, audit
 
 
 def test_migrations_match_models_and_run_twice(client):
@@ -154,3 +155,37 @@ def test_work_lists_tasks_and_waiting_decisions_without_content(client, dbs):
     dbs.commit()
     (one,) = client.get("/api/work").json()
     assert one["name"] == "Busy" and one["tasks"][0]["started_at"] is None and one["results"][0]["needs_decision"] and "content" not in one["results"][0]
+
+
+def test_no_route_answers_without_the_token(client):
+    from dagsmith.main import app
+    paths = app.openapi()["paths"]
+    assert len(paths) > 40
+    for path, methods in paths.items():
+        if path == "/api/health":
+            continue
+        for method in methods:
+            answer = client.request(method, path.replace("{", "").replace("}", ""), headers={"Authorization": "Bearer wrong"})
+            assert answer.status_code == 401, (method, path)
+
+
+def test_a_stranger_cannot_fill_the_memory(client):
+    body = lambda: (b"x" * 100_000 for _ in range(50))
+
+    assert client.post("/api/projects", content=body(), headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.post("/api/projects", content=body()).status_code == 413
+
+
+def test_the_open_api_pages_are_closed(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert "swagger" not in client.get(path).text.lower() and "openapi" not in client.get(path).text.lower()
+
+
+def test_old_safety_events_stay_findable(client, dbs):
+    audit(dbs, "hardware.approve", SafetyClass.PHYSICAL_ACTUATION, "ok")
+    for _ in range(250):
+        audit(dbs, "tool.run", SafetyClass.READ_ONLY, "ok")
+    audit(dbs, "hardware.list", SafetyClass.HARDWARE_INSPECTION, "ok")
+    dbs.commit()
+    assert "hardware.approve" not in [e["action"] for e in client.get("/api/events?limit=200").json()]
+    assert [e["action"] for e in client.get("/api/events?safety=true").json()] == ["hardware.approve"]

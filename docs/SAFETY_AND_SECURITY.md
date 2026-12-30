@@ -6,14 +6,18 @@
 |---|---|
 | Another web page drives the local API | Listens on 127.0.0.1 only, needs a per-install token, rejects unknown host names |
 | A model runs arbitrary commands | One runner, no shell, arguments as a list, programs chosen by code |
-| A tool hangs or floods output | Time limit that stops the whole process tree, 200 KB output limit |
+| A tool hangs, floods output or leaves programs behind | Time limit, 200 KB output limit, and a Windows job object: 4 GB memory, 256 processes, and everything ends with it |
 | Keys leak | Windows keychain; never returned by the API; child programs do not inherit them; logs are redacted |
 | A key goes to the wrong server | Changing a provider address deletes its key; environment keys go only to the official host; HTTPS is required off this computer |
-| A project folder runs code through Git | Hooks and file watchers are off, and a project with unusual Git settings is not touched |
+| A project folder runs code through Git | Hooks and file watchers are off. A project needs a Git history of its own, and one with unusual settings or links is not touched |
 | A file placed in a project joins a build | Firmware is compiled in a private folder that holds only Dagsmith's own files |
 | Firmware is made for a circuit nobody checked | The orchestrator starts nothing that builds on a circuit until you approve that exact version. Models have no way to approve |
 | Model text runs as code | Models choose blocks and limits only. The PC runs logic tests only when their code matches Dagsmith's own copy |
 | A document from the internet misleads Dagsmith | Only fixed addresses are read. Their text is searched for known lines, never given to a model |
+| A netlist reads files or starts a program | It is read by a strict list, and the simulator gets a netlist that is written again from what was understood. Quotes, paths, `.include`, `.lib` and `.control` are refused. The simulator runs in a temporary folder, without your keys |
+| A wrong safety class hides an upload | The runner itself refuses any command that touches a board, whatever class the caller names |
+| A caller without the token fills the memory | The token is checked before the request is read, and a request may be 1 MB |
+| Dagsmith is started twice | The second start stops with a message, so it cannot disturb the first |
 | Unapproved physical action | See below. `POWER_CONTROL` and `HIGH_RISK_OPERATION` are always refused |
 | A document gives orders | Library text goes to a model as marked data, and an answer counts only with an exact quote. No model answer can start, approve or delete anything |
 | A sentence approves something | The assistant has no such ability. It answers that a click is needed. A new plan that would drop your waiting decision needs a click too |
@@ -34,7 +38,17 @@ A job that already runs cannot be stopped by software. Use the hand switch or pu
 
 ## Still to build
 
-- Memory limits and a real sandbox for running generated code. The current runner limits time and output, not files or network.
+- A real sandbox for running generated code. The current runner does not limit files or network.
+
+## Classes of isolation
+
+| Class | What | Today |
+|---|---|---|
+| A | Reading and calculating inside Dagsmith | In use |
+| B | Trusted programs with fixed arguments, on this computer, with limits | In use: compilers, KiCad, ngspice, CalculiX, Git |
+| C | Generated or unknown code | **Not run at all.** It would need a container without network and without your folders. Docker alone is not complete isolation |
+| D | Programs that change this computer, such as installing | Never by itself. You do it |
+| E | A real board | Only through the approval described above |
 
 ## Hardware rules
 

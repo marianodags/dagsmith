@@ -19,6 +19,7 @@ export type ModelConfig = {
 export type Capability = {
   id: string; name: string; area: string; purpose: string; status: 'available' | 'missing' | 'error'
   version: string; path: string; help: string
+  note?: string; test?: string // where it comes from, and what its self-test does. No `test`: there is none
 }
 export type LogEvent = {
   id: number; at: string; action: string; safety_class: string; outcome: string; detail: string; project_id: string | null
@@ -96,7 +97,12 @@ export type Task = {
 export type Result = { id: string; task_id: string; type: Artifact['type']; version: number; author: string; state: string; created_at: string; needs_decision: boolean }
 export type ProjectWork = { id: string; name: string; status: Status; updated_at: string; tasks: Task[]; results: Result[] }
 export type ProjectFile = { path: string; bytes: number }
-export type Agent = { id: string; name: string; discipline: string; role: string; ready: boolean; phase: number }
+export type Agent = { id: string; name: string; discipline: string; role: string; ready: boolean; phase: number
+  inputs: string[]; uses: string[]; output: string; gate: boolean; tools: string[]; asks_ai: boolean; level: number | null }
+/** `level` counts into `levels`. 0 is planned, 6 is physically validated. */
+export type Disciplines = { levels: string[]; disciplines: { id: string; name: string; level: number; proof: string; limit: string; agents: string[] }[] }
+/** The newest self-test of one tool, from `/tool-checks`. `POST /tools/<id>/check` runs one. */
+export type ToolCheck = { tool: string; at: string; ok: boolean; version: string; what: string; detail: string }
 export type Brief = {
   goal: string; kind: string; disciplines: string[]; constraints: string[]; assumptions: string[]; open_questions: string[]; safety: string[]
 }
@@ -113,7 +119,7 @@ export type Research = {
   not_covered: string[]
 }
 export type Circuit = {
-  components: { ref: string; name: string }[]
+  components: { ref: string; name: string; part?: string }[] // `part` names an entry of the research, empty when any maker will do
   wiring: { net: string; joins: string[] }[]
   checks: Check[]; warnings: string[]; not_covered: string[]
 }
@@ -122,10 +128,13 @@ export type Firmware = {
   limits: { dry_percent: number; wet_percent: number; max_run_seconds: number; rest_minutes: number; max_daily_seconds?: number; why: string }
   build: { tool: string; seconds: number; ram: [number, number] | null; flash: [number, number] | null; binary: string; binary_bytes: number; binary_sha256: string }
 }
+/** One line you reported at the bench. `item` counts into `bench_tests`. */
+export type BenchReport = { item: number; result: 'passed' | 'failed'; value?: number | null; unit?: string; note: string; at: string }
 export type Tests = { logic_tests: { name: string; passed: boolean }[]; bench_tests: { do: string; expect: string; result: string }[]; not_tested: string[] }
 export type Audit = { checks: Check[]; requirements: { id: string; text: string; verdict: string; reason: string; source?: string; quote?: string }[]; calculations_failed?: string[]; concerns: string[]; conclusion: string }
 export type Artifact = {
   id: string; task_id: string; version: number; author: string; model: string; state: string; created_at: string
+  made_with?: { inputs: Record<string, number>; tools: { what: string; tool: string; outcome: string }[] } | null
   needs_decision: boolean; decision: { approved: boolean; reason: string; at: string } | null
 } & (
   | { type: 'InventionBrief'; content: Brief }

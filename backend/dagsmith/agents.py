@@ -140,7 +140,9 @@ def make_plan(ctx: Context) -> EngineeringPlan:
     return ctx.ask(EngineeringPlan,
                    f"{HONESTY} Turn the brief into an engineering plan. Use only the listed specialists, only those this project needs, and give each "
                    f"at most one task that covers all its work. List work nobody covers under not_covered. A design should end with an "
-                   f"independent_auditor task and a documentation_engineer task. Do not add voltages, parts or features the user did not ask for, unless safety needs them. Anything physical is prepared for a person to do, never done by Dagsmith.\n\nSpecialists:\n{team}",
+                   f"independent_auditor task and a documentation_engineer task. Do not add voltages, parts or features the user did not ask for, unless safety needs them. Anything physical is prepared for a person to do, never done by Dagsmith. "
+                   f"In Dagsmith's watering circuit the emergency stop is the pump's hand switch or unplugging the 5 V supply, never the USB cable. The pump runs from that 5 V supply. "
+                   f"USB and the 5 V supply are never connected together, so a PC cannot log while the pump runs.\n\nSpecialists:\n{team}",
                    f"Project: {ctx.name}\n\nIdea:\n{ctx.description}\n\nBrief:\n{json.dumps(ctx.artifacts['InventionBrief'], ensure_ascii=False)}")
 
 

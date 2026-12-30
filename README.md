@@ -6,7 +6,7 @@ Twenty specialist agents research parts, draw and check circuits, write and comp
 
 **Status:** all planned software phases are built and tested on one Windows computer. For small ESP32 watering projects Dagsmith goes from idea to checked parts, wiring, compiled firmware, tests and documents. Other projects get a plan, calculations and documents. See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
 
-> **Nothing Dagsmith designed has been built or measured yet.** Every result is on paper or on a computer. Do the bench tests in order, have someone who knows electronics check the wiring, and read the [limitations](docs/LIMITATIONS_REGISTER.md) first.
+> **Nothing Dagsmith designed has been built or measured yet.** Every result is on paper or on a computer, also the simulations. Do the bench tests in order, have someone who knows electronics check the wiring, and read the [limitations](docs/LIMITATIONS_REGISTER.md) first.
 
 ## Start
 
@@ -17,9 +17,11 @@ Double-click `start.cmd`. Your browser opens Dagsmith with a private link. If it
 - **Command center:** what runs, which agents work, what waits for you, what failed.
 - **Projects:** each has its own folder with a Git revision per change. Plan, stop, retry and plan again. Old versions are kept.
 - **Design a small ESP32 waterer:** parts with datasheet lines, wiring, parts list, firmware, simulation of the pump logic, tests, audit, manual. You approve the circuit before firmware is written.
-- **Calculators** for electrical, mechanical, robotics, vision, civil, chemical, vehicle and energy work, with fixed textbook formulas.
+- **Electronics lab:** simulate your own netlist with ngspice, see the schematic and the curves, compare runs, and try tolerances. Known circuits show how close it is to the formula.
+- **Calculators** for electrical, mechanical, robotics, vision, civil, chemical, vehicle and energy work, with fixed textbook formulas. A bar fixed at one end is also computed by CalculiX.
 - **Assistant:** ask how things stand, create and plan projects. Answers can be read aloud by your own KokoroTTS server. It can never approve anything.
 - **Knowledge:** add documents, search them, and get answers with exact quotes.
+- **Tools:** each engineering tool has a self-test with a known answer. A tool that is only listed says so.
 - **Safety Center:** loading firmware on a board or listening to one needs your approval for exact files, port and board. Never tried with a real board.
 - **AI providers:** Anthropic, OpenAI, Ollama or anything OpenAI-compatible. Keys go to the Windows keychain.
 - **Backup and restore**, and an audit log of every change.
@@ -75,4 +77,4 @@ Restore one into a new, empty folder. Nothing is overwritten:
 
 ## Documents
 
-[Architecture](docs/ARCHITECTURE.md) · [Frontend](docs/FRONTEND.md) · [Agents](docs/AGENT_ARCHITECTURE.md) · [Workflows](docs/ENGINEERING_WORKFLOWS.md) · [Tools](docs/TOOL_INTEGRATIONS.md) · [Voice](docs/VOICE_ARCHITECTURE.md) · [Safety](docs/SAFETY_AND_SECURITY.md) · [Database](docs/DATABASE_DESIGN.md) · [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) · [Tests](docs/TEST_STRATEGY.md) · [Limitations](docs/LIMITATIONS_REGISTER.md) · [Open-source research](docs/OPEN_SOURCE_RESEARCH.md) · [Changelog](docs/CHANGELOG.md)
+[Architecture](docs/ARCHITECTURE.md) · [Frontend](docs/FRONTEND.md) · [Agents](docs/AGENT_ARCHITECTURE.md) · [Workflows](docs/ENGINEERING_WORKFLOWS.md) · [Tools](docs/TOOL_INTEGRATIONS.md) · [Electronics tools](docs/electronics/EDA_TOOL_REGISTRY.md) · [SPICE](docs/electronics/SPICE_INTEGRATION.md) · [Voice](docs/VOICE_ARCHITECTURE.md) · [Safety](docs/SAFETY_AND_SECURITY.md) · [Database](docs/DATABASE_DESIGN.md) · [Roadmap](docs/IMPLEMENTATION_ROADMAP.md) · [Tests](docs/TEST_STRATEGY.md) · [Limitations](docs/LIMITATIONS_REGISTER.md) · [Open-source research](docs/OPEN_SOURCE_RESEARCH.md) · [Changelog](docs/CHANGELOG.md)

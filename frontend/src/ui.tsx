@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type { Status, TaskStatus } from './api'
+import { PageArt, type Art } from './components/PageArt'
 
 export const words = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replaceAll('_', ' ')
 export const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
@@ -19,8 +20,8 @@ const TONE: Record<Tone, string> = { good: 'text-good', warn: 'text-warn', bad: 
 /** A status always has words. The shape and color only help to find it: filled = settled, ring = open, pulsing ring = working. */
 export function Badge({ tone, live = false, open = false, children }: { tone: Tone; live?: boolean; open?: boolean; children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap font-medium ${TONE[tone]}`}>
-      <span aria-hidden className={`size-2 shrink-0 rounded-full border border-current ${open || live ? '' : 'bg-current'} ${live ? 'animate-pulse-slow ring-2 ring-current/30' : ''}`} />
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap font-medium ${live ? 'text-ember' : TONE[tone]}`}>
+      <span aria-hidden className={`size-2 shrink-0 rounded-full border border-current ${open || live ? '' : 'bg-current'} ${live ? 'animate-pulse-slow shadow-[0_0_10px_1px_currentColor] ring-2 ring-current/30' : ''}`} />
       {children}
     </span>
   )
@@ -39,12 +40,13 @@ export const TaskBadge = ({ status }: { status: TaskStatus }) => (
 
 // --- layout ---
 
-export function Page({ title, about, action, children }: { title: string; about?: ReactNode; action?: ReactNode; children: ReactNode }) {
+export function Page({ title, about, action, art, children }: { title: string; about?: ReactNode; action?: ReactNode; art?: Art; children: ReactNode }) {
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3 lg:flex-nowrap">
-        <div className="min-w-0"><h1 className="break-words">{title}</h1>{about && <p className="text-dim">{about}</p>}</div>
-        {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+    <div className="animate-rise space-y-5">
+      <div className={`relative flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap ${art ? 'min-h-28 overflow-hidden rounded-xl border border-accent/25 bg-linear-to-r from-panel to-accent/10 px-5 py-4' : ''}`}>
+        {art && <PageArt art={art} aside={!!action} />}
+        <div className={`relative min-w-0 ${art ? 'max-w-2xl' : ''}`}><h1 className="break-words">{title}</h1>{about && <p className="text-dim">{about}</p>}</div>
+        {action && <div className="relative flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </div>
       {children}
     </div>

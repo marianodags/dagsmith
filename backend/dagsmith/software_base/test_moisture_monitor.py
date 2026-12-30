@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import moisture_monitor as mm
 
-GOOD = "raw=2100 moisture=41% state=IDLE\n"
+GOOD = "t=7 raw=2100 moisture=41% state=IDLE\n"
 
 
 def run(*args):
@@ -21,8 +21,9 @@ def run(*args):
 
 
 def reads_a_line(t):
-    assert mm.parse(GOOD) == (2100, 41, "IDLE")
-    assert mm.parse("raw=0 moisture=-1% state=NOT CALIBRATED\r\n") == (0, None, "NOT CALIBRATED")
+    assert mm.parse(GOOD) == (7, 2100, 41, "IDLE")
+    assert mm.parse("raw=2100 moisture=41% state=IDLE") == (None, 2100, 41, "IDLE")  # older firmware
+    assert mm.parse("raw=0 moisture=-1% state=NOT CALIBRATED\r\n") == (None, 0, None, "NOT CALIBRATED")
 
 
 def refuses_damaged_lines(t):
@@ -45,7 +46,7 @@ def writes_and_extends_csv(t):
     log.write_text(GOOD + "raw=0 moisture=-1% state=CHECK SENSOR\n", "utf-8")
     assert run(log, "--csv", out)[0] == 0 and run(log, "--csv", out)[0] == 0
     rows = list(csv.reader(out.open(newline="")))
-    assert rows == [mm.HEADER] + [["", "2100", "41", "IDLE"], ["", "0", "", "CHECK SENSOR"]] * 2
+    assert rows == [mm.HEADER] + [["", "7", "2100", "41", "IDLE"], ["", "", "0", "", "CHECK SENSOR"]] * 2
 
 
 def leaves_other_files_alone(t):
@@ -97,10 +98,48 @@ def reads_a_port_until_stopped(t):
             sys.modules["serial"] = before
 
 
+def goes_on_after_a_pulled_cable(t):
+    events = [GOOD, "pulled", "gone", "gone", "t=2 raw=2200 moisture=38% state=RESTING\n", "stop"]
+
+    class Port:
+        def __init__(self, **_): pass
+
+        def open(self):
+            if events[0] == "gone":
+                events.pop(0)
+                raise OSError("no such port")
+
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+
+        def readline(self):
+            now = events.pop(0)
+            if now == "pulled":
+                raise OSError("device removed")
+            if now == "stop":
+                raise KeyboardInterrupt
+            return now.encode()
+
+    before, sleep = sys.modules.get("serial"), mm.time.sleep
+    try:
+        sys.modules["serial"] = types.SimpleNamespace(Serial=Port, SerialException=OSError)
+        mm.time.sleep = lambda _: None
+        code, text = run("--port", "COM9", "--csv", t / "live.csv")
+        assert code == 0 and text.count("Lost COM9") == 1 and "COM9 is back" in text and "Readings: 2" in text
+        assert [r[1] for r in csv.reader((t / "live.csv").open(newline=""))] == ["board_seconds", "7", "2"]  # 2: the board started again
+        events[:] = ["gone"]
+        assert run("--port", "COM9")[0] == 2  # never there: say so, do not wait
+    finally:
+        mm.time.sleep = sleep
+        sys.modules.pop("serial")
+        if before:
+            sys.modules["serial"] = before
+
+
 if __name__ == "__main__":
     failed = 0
     for test in (reads_a_line, refuses_damaged_lines, summary_counts, writes_and_extends_csv, leaves_other_files_alone, reads_powershell_logs,
-                 says_when_nothing_was_found, reads_a_port_until_stopped):
+                 says_when_nothing_was_found, reads_a_port_until_stopped, goes_on_after_a_pulled_cable):
         name = test.__name__.replace("_", " ")
         try:
             with tempfile.TemporaryDirectory() as folder:

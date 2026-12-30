@@ -2,6 +2,7 @@
 // Serial commands (115200 baud, end with Enter): DRY, WET, STOP, RUN, STATUS
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_timer.h>
 #include "config.h"
 #include "control.h"
 #if HAS_OLED
@@ -80,7 +81,8 @@ void readSerial() {
 }
 
 void report(int raw, int percent) {
-  Serial.printf("raw=%d moisture=%d%% state=%s\n", raw, percent, cal.valid() ? pump.name() : "NOT CALIBRATED");
+  // Seconds since the board started, from a clock that does not start over after 49 days as millis() does.
+  Serial.printf("t=%lu raw=%d moisture=%d%% state=%s\n", (unsigned long)(esp_timer_get_time() / 1000000), raw, percent, cal.valid() ? pump.name() : "NOT CALIBRATED");
 #if HAS_OLED
   if (!displayReady) return;
   display.clearDisplay();

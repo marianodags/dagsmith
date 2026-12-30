@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isStill } from '../../motion'
 import * as THREE from 'three'
 import type { Circuit } from '../../api'
 import { Field } from '../../ui'
-import { isPower, partsOf } from '../CircuitDiagram'
+import { isPower, partsOf, type Picking } from '../CircuitDiagram'
 import { makePart, tintPart } from './parts'
 import { color, openStage } from './stage'
 
@@ -187,13 +188,12 @@ const joined = (picked: string, ref: string, nets: string[], chosen?: string[]) 
   !picked || picked === `part ${ref}` || (chosen ? chosen.some((n) => !isPower(n) && nets.includes(n)) : nets.some((n) => picked === `net ${n}`))
 
 /** The circuit as 3D symbols. Every part and line comes from the parts and wiring lists. The words next to it say the same. */
-export function CircuitHologram({ circuit }: { circuit: Drawn }) {
+export function CircuitHologram({ circuit, picked: wanted, pick }: Picking & { circuit: Drawn }) {
   // The page loads its data again and again. Only new content may rebuild the scene, or the view would jump back.
   const key = JSON.stringify([circuit.components, circuit.wiring])
   const spots = useMemo(() => arrange(circuit), [key])
-  const [wanted, setWanted] = useState('') // "net SOIL" or "part U1"
   const [hover, setHover] = useState('')
-  const [moving, setMoving] = useState(() => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) // then it moves only after Play
+  const [moving, setMoving] = useState(() => !isStill()) // then it moves only after Play
   const [view, setView] = useState<ReturnType<typeof build> | null>() // null: no WebGL here
   const host = useRef<HTMLDivElement>(null), hud = useRef<HTMLDivElement>(null), select = useRef<HTMLSelectElement>(null)
   const labels = useRef(new Map<string, HTMLElement>())
@@ -203,10 +203,13 @@ export function CircuitHologram({ circuit }: { circuit: Drawn }) {
   const picked = part || net !== undefined ? wanted : '' // a new version may not have it any more
   const joins = circuit.wiring.filter((w) => w.net === net).flatMap((w) => w.joins)
 
+  const toggle = useRef(pick) // the scene is built once, so it asks for the newest choice
+  toggle.current = (id) => pick(id === picked ? '' : id)
+
   useEffect(() => {
     let made: ReturnType<typeof build>
     try {
-      made = build(host.current!, spots, labels.current, (id) => setWanted((old) => (id === old ? '' : id)), setHover)
+      made = build(host.current!, spots, labels.current, (id) => toggle.current(id), setHover)
     } catch {
       setView(null)
       return
@@ -217,11 +220,12 @@ export function CircuitHologram({ circuit }: { circuit: Drawn }) {
   useEffect(() => { view?.show(picked, hover, moving) }, [view, picked, hover, moving])
 
   const choose = (id: string) => { // the pressed button goes away, so the keyboard needs a new place
-    setWanted(id)
+    pick(id)
     ;(id ? hud : select).current?.focus()
   }
+  const about = part || net !== undefined
   const status = part ? `${part.ref} is ${part.name}. ${part.pins.map((p) => `Pin ${p.pin} on net ${p.net}`).join(', ') || 'It has no wires'}.`
-    : net !== undefined ? `Net ${net} connects ${joins.join(', ')}.` : 'Nothing is chosen in 3D. Choose a part or a net here, or click one in the picture.'
+    : net !== undefined ? `Net ${net} connects ${joins.join(', ')}.` : 'Nothing is chosen. Choose a part or a net here, or click one in the picture.'
 
   return (
     <div className="space-y-2">
@@ -229,7 +233,7 @@ export function CircuitHologram({ circuit }: { circuit: Drawn }) {
         <h3 className="font-semibold">Circuit hologram</h3>
         <div className="flex flex-wrap items-end gap-2">
           <Field label="Show in 3D">
-            <select ref={select} value={picked} onChange={(e) => setWanted(e.target.value)}>
+            <select ref={select} value={picked} onChange={(e) => pick(e.target.value)}>
               <option value="">Everything</option>
               <optgroup label="Parts">{spots.map((s) => <option key={s.ref} value={`part ${s.ref}`}>{s.ref}, {s.name}</option>)}</optgroup>
               <optgroup label="Nets">{nets.map((n) => <option key={n} value={`net ${n}`}>{n}</option>)}</optgroup>
@@ -239,9 +243,9 @@ export function CircuitHologram({ circuit }: { circuit: Drawn }) {
           {view && <button type="button" className="btn" onClick={view.reset}>Reset view</button>}
         </div>
       </div>
-      <p role="status" className="break-words text-dim">{status}</p>
+      <p role="status" className={about ? 'break-words text-dim' : 'sr-only'}>{status}</p>
       {view === null ? <p>3D is not available in this browser. The diagram and the wiring table below show the same connections.</p> : (
-        <div className="relative h-[26rem] overflow-hidden rounded-md border border-line bg-ink">
+        <div className="relative h-[clamp(20rem,52dvh,40rem)] overflow-hidden rounded-md border border-line bg-ink">
           <div ref={host} className="absolute inset-0" onPointerLeave={() => setHover('')} />
           <div aria-hidden className="pointer-events-none absolute inset-0 font-mono text-xs">
             {spots.map((s) => {

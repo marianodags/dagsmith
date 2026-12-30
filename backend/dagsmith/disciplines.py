@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, create_model, model_validator
 
 from . import calculators as calc
+from . import calculix
 from .base import HONESTY, AgentError, Context, Result, Short, Text
 
 SHIFT_PERCENT = 20
@@ -294,12 +295,20 @@ def judge(c: Calc, values: dict[str, float]) -> tuple[dict, list[dict], str]:
     checks = []
     for value_name, sign, limit_name in c.checks:
         value, limit = ({**values, **out}[n] for n in (value_name, limit_name))
-        room = limit - value if sign == "<=" else value - limit
-        margin = 100 * room / abs(limit) if limit else None
-        verdict = "fail" if room < -1e-9 * max(abs(limit), abs(value)) else "warn" if margin is not None and margin < SMALL_MARGIN_PERCENT - 1e-9 else "pass"
-        checks.append({"value": names[value_name][0], "rule": "at most" if sign == "<=" else "at least", "limit": names[limit_name][0],
-                       "is": _short(value), "limit_is": _short(limit), "unit": names[value_name][1], "margin_percent": None if margin is None else round(margin, 1), "verdict": verdict})
-    return out, checks, max((x["verdict"] for x in checks), key=("pass", "warn", "fail").index)
+        checks.append(_against(names[value_name][0], value, sign, names[limit_name][0], limit, names[value_name][1]))
+    return out, checks, _worst(checks)
+
+
+def _against(label: str, value: float, sign: str, limit_label: str, limit: float, unit: str) -> dict:
+    room = limit - value if sign == "<=" else value - limit
+    margin = 100 * room / abs(limit) if limit else None
+    verdict = "fail" if room < -1e-9 * max(abs(limit), abs(value)) else "warn" if margin is not None and margin < SMALL_MARGIN_PERCENT - 1e-9 else "pass"
+    return {"value": label, "rule": "at most" if sign == "<=" else "at least", "limit": limit_label,
+            "is": _short(value), "limit_is": _short(limit), "unit": unit, "margin_percent": None if margin is None else round(margin, 1), "verdict": verdict}
+
+
+def _worst(checks: list[dict]) -> str:
+    return max((x["verdict"] for x in checks), key=("pass", "warn", "fail").index)
 
 
 def _short(x: float | None) -> float | None:
@@ -341,7 +350,10 @@ def calculate(ctx: Context) -> Result:
     catalogue = CATALOGUE[ctx.agent]
     requirements = ctx.artifacts.get("EngineeringPlan", {}).get("requirements", [])
     texts = [("Your text", f"{ctx.name}\n{ctx.description}"), *((f"Requirement {r['id']}", f"{r['text']}\n{r['acceptance']}") for r in requirements)]
-    _refuse(ctx.agent, "\n".join(t for _, t in texts))
+    if ctx.reason:
+        texts.append(("Your reason to do it again", ctx.reason))
+    # The plan's own words are checked too, but a number in them is not one you stated.
+    _refuse(ctx.agent, "\n".join([*(t for _, t in texts), ctx.title, ctx.details, ctx.acceptance]))
     menu = "\n".join(f"- {k}: {c.name}. {c.formula}\n" + "\n".join(f"  - {n}: {label}, {f'in {unit}, ' if unit else ''}{low} to {high}" for n, (label, unit, low, high) in c.inputs.items())
                      for k, c in catalogue.items())
     choice = ctx.ask(choice_schema(ctx.agent), f"{HONESTY} Pick the calculations this project needs from the list and fill in their inputs, in the units shown. Do not calculate anything yourself. "
@@ -367,6 +379,11 @@ def calculate(ctx: Context) -> Result:
         done.append({"id": p.id, "name": c.name, "about": p.about, "formula": c.formula, "inputs": rows,
                      "results": [{"label": label, "value": _short(out[n]), "unit": unit} for n, (label, unit) in c.outputs.items()],
                      "checks": checks, "verdict": verdict, "sensitivity": sensitivity(c, values, [r["name"] for r in rows if r["basis"] == "assumed"])})
+        if p.id == "cantilever_beam" and out["deflection_mm"]:
+            made = done[-1]["simulation"] = calculix.check_beam(ctx.tool, values, out["deflection_mm"])
+            if made["settled"]:  # the bricks can show a bend that the formula leaves out
+                checks.append(_against("Bend at the end, by CalculiX", made["deflection_mm"], "<=", c.inputs["allowed_deflection_mm"][0], values["allowed_deflection_mm"], "mm"))
+                done[-1]["verdict"] = _worst(checks)
     content = {"calculations": done, "assumptions": [f"{d['name']}: {r['label']} {r['value']:g} {r['unit']}".strip() + f". {r['source']}" for d in done for r in d["inputs"] if r["basis"] == "assumed"],
                "warnings": [WARNINGS[ctx.agent], PAPER], "not_covered": choice.not_covered,
                "open_questions": [f"Does {t.material} resist {t.substance}? Dagsmith does not answer this. Ask the maker of the material" for t in touching]}
@@ -378,7 +395,7 @@ def as_text(content: dict) -> str:
     for d in content["calculations"]:
         lines += ["", f"## {d['name']}: {d['about']}", "", f"Formula: {d['formula']}", "", *(f"- {r['label']}: {r['value']:g} {r['unit']} ({r['basis']}). {r['source']}" for r in d["inputs"]), "",
                   *(f"- **{r['label']}: {'no solution' if r['value'] is None else format(r['value'], 'g')} {r['unit']}**" for r in d["results"]), "",
-                  *(f"- {k['verdict'].upper()}: {k['value']} is {k['is']:g} {k['unit']}, {k['rule']} {k['limit_is']:g} {k['unit']} allowed" for k in d["checks"]), "", d["sensitivity"]["text"] + "."]
+                  *(f"- {k['verdict'].upper()}: {k['value']} is {k['is']:g} {k['unit']}, {k['rule']} {k['limit_is']:g} {k['unit']} allowed" for k in d["checks"]), "", d["sensitivity"]["text"] + ".", *(["", f"Second way: {d['simulation']['text']}."] if "simulation" in d else [])]
     for title, key in (("Not covered", "not_covered"), ("Open questions", "open_questions")):
         if content[key]:
             lines += ["", f"## {title}", "", *(f"- {x}" for x in content[key])]

@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import stat
 import subprocess
 import zipfile
 from contextlib import closing
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dagsmith import backup, config
+from dagsmith import backup, config, projects
 
 
 @pytest.fixture(autouse=True)
@@ -51,6 +52,68 @@ def test_a_failed_backup_leaves_no_half_file(client, monkeypatch):
     with pytest.raises(RuntimeError, match="damaged"):
         backup.create()
     assert list(backup.FOLDER.iterdir()) == []
+
+
+def test_a_missing_or_empty_database_gives_no_backup(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA", tmp_path / "data")
+    config.DATA.mkdir()
+    with pytest.raises(RuntimeError, match="missing or cannot be read"):
+        backup.create()
+    assert list(config.DATA.iterdir()) == []  # looking for it did not make one
+    sqlite3.connect(config.DATA / "dagsmith.db").close()  # an empty file
+    with pytest.raises(RuntimeError, match="damaged or empty"):
+        backup.create()
+    assert backup.existing() == []
+    old = tmp_path / "old.zip"
+    with zipfile.ZipFile(old, "w") as z:
+        z.writestr("data/dagsmith.db", b"")
+    with pytest.raises(ValueError, match="damaged or empty"):
+        backup.restore(old, tmp_path / "home")
+
+
+def test_the_git_history_works_after_a_restore(client, tmp_path):
+    folder = Path(client.post("/api/projects", json={"name": "History"}).json()["folder"])
+    git = lambda where, *args: subprocess.run(["git", "-c", "safe.directory=*", f"--git-dir={where / '.git'}", f"--work-tree={where}", *args], cwd=where, capture_output=True, text=True)
+    assert git(folder, "gc").returncode == 0 and not any(f.is_file() for f in (folder / ".git/refs").rglob("*"))  # every ref is in packed-refs now
+    before = git(folder, "log", "--format=%H %s").stdout
+    home = tmp_path / "home"
+    backup.restore(backup.create(), home)
+    after = git(home / "projects" / folder.name, "log", "--format=%H %s")
+    assert after.returncode == 0, after.stderr
+    assert "Create project" in before and after.stdout == before
+
+
+def test_no_project_is_saved_while_its_files_are_copied(client, monkeypatch):
+    client.post("/api/projects", json={"name": "Busy"})
+    real, held = backup._files, {}
+
+    def look(root):
+        held[root] = projects._saving.locked()
+        yield from real(root)
+    monkeypatch.setattr(backup, "_files", look)
+    backup.create()
+    assert held[config.PROJECTS] and not projects._saving.locked()
+
+
+@pytest.mark.parametrize("name", ["data/api_token", "data/build/platformio.ini", "data/dagsmith.db-wal"])
+def test_an_archive_cannot_plant_a_token_or_a_setting(client, tmp_path, name):
+    bad = backup.create()
+    with zipfile.ZipFile(bad, "a") as z:
+        z.writestr(name, "planted")
+    with pytest.raises(ValueError, match="never puts there"):
+        backup.restore(bad, tmp_path / "home")
+    assert not (tmp_path / "home").exists()
+
+
+def test_a_link_in_an_archive_is_refused(tmp_path):
+    bad, link = tmp_path / "bad.zip", zipfile.ZipInfo("projects/x")
+    link.create_system, link.external_attr = 3, (stat.S_IFLNK | 0o777) << 16
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("data/dagsmith.db", "x")
+        z.writestr(link, "C:/Windows")
+    with pytest.raises(ValueError, match="link to another place"):
+        backup.restore(bad, tmp_path / "home")
+    assert not (tmp_path / "home").exists()
 
 
 def test_backup_over_the_api(client):

@@ -13,13 +13,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StrictBool, StrictInt, StringConstraints, TypeAdapter, ValidationError
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, select
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import Text, select
+from sqlalchemy.orm import Session
 
-from . import approvals, projects, safety
+from . import approvals, core, projects, safety
 from .approvals import CHECKLIST, Device, Kind, Outcome, PhysicalApproval, Refused
 from .capabilities import TOOLS_PY
-from .db import Artifact, Base, Project, now, session
+from .db import Artifact, BenchResult, Project, now, session
 from .firmware import sha256
 from .safety import SafetyClass, audit
 
@@ -49,18 +49,6 @@ while time.monotonic() < end:
     sys.stdout.buffer.flush()
 s.close()
 """
-
-
-class BenchResult(Base):
-    """What you saw at the bench. Only ever added, so an earlier failure stays on record."""
-    __tablename__ = "bench_results"
-    __table_args__ = (CheckConstraint("result IN ('passed', 'failed')", name="ck_bench_results_result"),)
-    id: Mapped[int] = mapped_column(primary_key=True)
-    artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), index=True)
-    item: Mapped[int]
-    result: Mapped[str] = mapped_column(String(8))
-    note: Mapped[str] = mapped_column(Text, default="")
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 # --- ports, read-only ---
@@ -152,7 +140,7 @@ def execute(db: Session, a: PhysicalApproval) -> str:
 def _execute(db: Session, a: PhysicalApproval, temp: Path) -> str:
     project = db.get(Project, a.project_id)
     if a.outcome != Outcome.APPROVED or approvals.expired(a):
-        raise Refused(approvals.why_not(a))
+        approvals.refuse(db, a, "start", approvals.why_not(a))
     if a.kind == Kind.UPLOAD:
         exe, args, limit = ESPTOOL, upload_args(a.port, temp), 300
         if not ESPTOOL.is_file():
@@ -232,6 +220,9 @@ def approval_out(db: Session, a: PhysicalApproval) -> ApprovalOut:
     report = db.scalar(select(Artifact).where(Artifact.project_id == a.project_id, Artifact.type == "AuditReport").order_by(Artifact.version.desc()).limit(1))
     audited = report.content if report else {}
     concerns = [*(f"Calculation: {c}" for c in audited.get("calculations_failed", [])), *audited.get("concerns", []), *(f"{r['verdict'].replace('_', ' ').capitalize()}: {r['text']}" for r in audited.get("requirements", []) if r["verdict"] in ("not_covered", "not_proven"))]
+    tests = db.scalar(select(Artifact).where(Artifact.project_id == a.project_id, Artifact.type == "TestReport").order_by(Artifact.version.desc()).limit(1))
+    told = core._with_bench(db, tests).get("bench_tests", []) if tests else []
+    concerns = [*(f"A bench test that you reported: {t['do']}. Result: {t['result']}" for t in told if t.get("reported") == "failed"), *concerns]
     special = {"concerns": concerns, "project_name": db.get(Project, a.project_id).name, "firmware_version": db.get(Artifact, a.firmware_id).version,
                "circuit_version": db.get(Artifact, a.circuit_id).version, "outcome": "expired" if a.outcome in approvals.LIVE and approvals.expired(a) else a.outcome}
     return ApprovalOut(**times, **special, **{f: getattr(a, f) for f in ApprovalOut.model_fields if f not in times and f not in special})
@@ -313,6 +304,8 @@ def run(a: FoundApproval, db: DB) -> RunOut:
 class BenchIn(BaseModel):
     item: StrictInt = Field(ge=0)
     result: Literal["passed", "failed"]
+    value: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    unit: Annotated[str, StringConstraints(strip_whitespace=True, max_length=12)] = ""
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
 
 
@@ -334,7 +327,7 @@ FoundReport = Annotated[Artifact, Depends(find_report)]
 def bench_results(report: FoundReport, db: DB) -> list[BenchOut]:
     """Every result you reported, newest first."""
     rows = db.scalars(select(BenchResult).where(BenchResult.artifact_id == report.id).order_by(BenchResult.id.desc()))
-    return [BenchOut(item=r.item, result=r.result, note=r.note, at=_iso(r.at)) for r in rows]
+    return [BenchOut(item=r.item, result=r.result, value=r.value, unit=r.unit, note=r.note, at=_iso(r.at)) for r in rows]
 
 
 @router.post("/artifacts/{artifact_id}/bench-results", status_code=201)
@@ -344,6 +337,6 @@ def add_bench_result(report: FoundReport, body: BenchIn, db: DB) -> BenchOut:
         raise HTTPException(422, "There is no such bench test")
     r = BenchResult(artifact_id=report.id, **body.model_dump())
     db.add(r)
-    audit(db, "bench.report", SafetyClass.FILE_MODIFICATION, "ok", f"Reported by you, {body.result}: {tests[body.item]['do']}. {body.note}", report.project_id)
+    audit(db, "bench.report", SafetyClass.FILE_MODIFICATION, "ok", f"Reported by you, {body.result}: {tests[body.item]['do']}. {f'{body.value:g} {body.unit}. ' if body.value is not None else ''}{body.note}", report.project_id)
     db.commit()
     return BenchOut(**body.model_dump(), at=_iso(r.at))

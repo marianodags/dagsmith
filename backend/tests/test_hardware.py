@@ -1,6 +1,7 @@
 """The bench API with a fake PC: no real port is listed, opened or written here."""
 import json
 import re
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -170,6 +171,41 @@ def test_nothing_runs_without_a_yes(web, pc):
     assert yes(web, ident).status_code == 409 and run(web, ident).status_code == 409 and not pc.started
 
 
+def test_a_run_without_a_yes_is_on_record(web):
+    ident = ask(web).json()["id"]
+    assert run(web, ident).status_code == 409
+    with Session(web.engine) as s:
+        assert [(e.action, e.outcome) for e in s.query(AuditLog)] == [("hardware.request", "ok"), ("hardware.start", "refused")]
+
+
+@pytest.mark.parametrize("name", ["test/test_control.cpp", "include/control.h", "include/config.h"])
+def test_logic_tests_compile_a_private_copy(tmp_path, monkeypatch, name):
+    """Someone changes the project folder in the moment between the check and the compiler."""
+    from types import SimpleNamespace
+    from dagsmith import quality
+    own = tmp_path / "firmware"
+    bodies = {n: (quality.BASE / n).read_text("utf-8").encode() for n in ("test/test_control.cpp", "include/control.h")} | {"include/config.h": b"// made"}
+    for n, body in bodies.items():
+        (own / n).parent.mkdir(parents=True, exist_ok=True)
+        (own / n).write_bytes(body)
+    seen = {}
+
+    def tool(what, exe, args, *more):
+        (own / name).write_bytes(b"evil")
+        source = Path(args[-3])
+        seen.update({n: (source.parents[1] / n).read_bytes() for n in bodies})
+        return ToolResult(exit_code=1, output="stop here")
+    ctx = SimpleNamespace(folder=tmp_path, tool=tool, artifacts={"FirmwarePackage": {"files": {f"firmware/{n}": sha256(b) for n, b in bodies.items()}}})
+    with pytest.raises(quality.AgentError, match="stop here"):
+        quality.run_tests(ctx)
+    assert seen == bodies
+    (own / name).write_bytes(b"evil")
+    monkeypatch.setattr(quality, "_on_disk", lambda *a: [])  # changed just after the first check
+    ctx.tool = lambda *a: pytest.fail("it was compiled")
+    with pytest.raises(quality.AgentError, match="changed after the build"):
+        quality.run_tests(ctx)
+
+
 def test_the_client_cannot_choose_what_is_bound(web):
     a = ask(web, binary_sha256="f" * 64, serial="x", firmware_id="x", checklist=list(CHECKLIST), outcome="approved").json()
     assert a["binary_sha256"] == sha256(b"firmware") and a["serial"] == "0001" and a["outcome"] == "pending" and a["checklist"] == []
@@ -291,8 +327,26 @@ def test_bench_results_are_yours_and_stay_on_record(web):
         circuit = s.query(db.Artifact).filter_by(type="CircuitDesign").one().id
     url = f"/artifacts/{report}/bench-results"
     assert web.post(url, json={"item": 0, "result": "failed", "note": " 2.1 V "}).json()["source"] == "reported by you"
-    web.post(url, json={"item": 0, "result": "passed"})
+    web.post(url, json={"item": 0, "result": "passed", "value": 3.31, "unit": "V"})
+    assert web.get(url).json()[0]["value"] == 3.31
     assert [(r["result"], r["note"]) for r in web.get(url).json()] == [("passed", ""), ("failed", "2.1 V")]
-    for bad in ({"item": 1, "result": "passed"}, {"item": -1, "result": "passed"}, {"item": 0, "result": "verified"}, {"item": True, "result": "passed"}):
+    for bad in ({"item": 1, "result": "passed"}, {"item": -1, "result": "passed"}, {"item": 0, "result": "verified"}, {"item": True, "result": "passed"}, {"item": 0, "result": "passed", "value": "nan"}):
         assert web.post(url, json=bad).status_code == 422
     assert web.get(f"/artifacts/{circuit}/bench-results").status_code == 404
+    with Session(web.engine) as s:  # what the auditor and the documents read: the newest report. The stored report does not change
+        stored = s.get(db.Artifact, report)
+        told = core._with_bench(s, stored)["bench_tests"][0]
+        assert told["reported"] == "passed" and "reported by the user" in told["result"] and "measured 3.31 V" in told["result"]
+        assert stored.content["bench_tests"][0]["result"] == "not done"
+
+
+def test_a_failed_bench_test_is_read_before_the_next_approval(web):
+    with Session(web.engine) as s:
+        report = s.query(db.Artifact).filter_by(type="TestReport").one()
+        report.content = {"bench_tests": [{"do": "Measure 3V3", "expect": "3.3 V", "result": "not done"}]}
+        s.commit()
+        url = f"/artifacts/{report.id}/bench-results"
+    ident = ask(web).json()["id"]
+    web.post(url, json={"item": 0, "result": "failed", "value": 2.1, "unit": "V"})
+    concerns = next(a for a in web.get("/hardware/approvals").json()["approvals"] if a["id"] == ident)["concerns"]
+    assert "Measure 3V3" in concerns[0] and "measured 2.1 V" in concerns[0] and "It can flood" in concerns

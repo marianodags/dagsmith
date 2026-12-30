@@ -1,4 +1,5 @@
 """HTTP API and static frontend. Listens on this computer only."""
+import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -8,24 +9,60 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
-from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assistant, backup, capabilities, config, core, hardware, knowledge, projects, providers, voice
+from . import assistant, backup, capabilities, config, core, eda_registry, electronics, hardware, knowledge, maturity, projects, providers, toolcheck, voice
 from .db import (AICall, AIProvider, Artifact, AuditLog, Decision, EngineeringTask, ModelConfiguration, Project, ProjectStatus, ProviderKind,
                  Setting, TaskDependency, migrate, session)
 from .safety import SafetyClass, audit
 
+log = logging.getLogger("dagsmith.api")
 DB = Annotated[Session, Depends(session)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300), AfterValidator(providers.check_url)]
 
 
+NO_TOKEN = "Open Dagsmith with the link printed in its terminal window"
+BODY_LIMIT = 1_000_000
+
+
+def _allowed(authorization: bytes) -> bool:
+    return secrets.compare_digest(authorization, f"Bearer {config.api_token()}".encode())
+
+
 def require_token(authorization: Annotated[str, Header()] = ""):
-    if not secrets.compare_digest(authorization.encode(), f"Bearer {config.api_token()}".encode()):
-        raise HTTPException(401, "Open Dagsmith with the link printed in its terminal window")
+    if not _allowed(authorization.encode()):
+        raise HTTPException(401, NO_TOKEN)
+
+
+class Guard:
+    """Refuses a request without the token, or with too large a body, before any of the body is kept in memory."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not path.startswith("/api/") or path == "/api/health":
+            return await self.app(scope, receive, send)
+        headers = dict(scope["headers"])
+        if not _allowed(headers.get(b"authorization", b"")):
+            return await JSONResponse({"detail": NO_TOKEN}, 401)(scope, receive, send)
+        if path.startswith(("/api/knowledge", "/api/voice")):  # files and recordings: these count their own bytes while they read
+            return await self.app(scope, receive, send)
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > BODY_LIMIT:
+                raise HTTPException(413, "This request is too large")
+            return message
+
+        await self.app(scope, limited, send)
 
 
 @asynccontextmanager
@@ -35,7 +72,9 @@ async def lifespan(_):
     yield
 
 
-app = FastAPI(title="Dagsmith Engineering Laboratory", lifespan=lifespan)
+# No /docs or /redoc: they need no token and load programs from another website.
+app = FastAPI(title="Dagsmith Engineering Laboratory", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(Guard)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 
@@ -43,6 +82,12 @@ api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 @app.exception_handler(providers.ProviderError)
 def provider_failed(_, e: providers.ProviderError):
     return JSONResponse({"detail": str(e)}, 502)
+
+
+@app.exception_handler(OperationalError)
+def database_failed(_, e: OperationalError):
+    log.error("Database error: %s", e.orig)
+    return JSONResponse({"detail": "Dagsmith's database is busy or cannot be written. Try again in a moment"}, 503)
 
 
 # --- health and overview ---
@@ -79,10 +124,12 @@ def iso(value) -> str:  # SQLite drops the zone; every stored time is UTC
 
 
 @api.get("/events")
-def events(db: DB, project_id: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 30) -> list[EventOut]:
+def events(db: DB, project_id: str | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 30, safety: bool = False) -> list[EventOut]:
     query = select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)
     if project_id:
         query = query.where(AuditLog.project_id == project_id)
+    if safety:  # approvals and physical work only, however old
+        query = query.where(or_(AuditLog.action.startswith("hardware."), AuditLog.action.startswith("approval.")), AuditLog.action != "hardware.list")
     return [EventOut(id=e.id, at=iso(e.at), action=e.action, safety_class=e.safety_class, outcome=e.outcome, detail=e.detail,
                      project_id=e.project_id) for e in db.scalars(query)]
 
@@ -187,6 +234,13 @@ class AgentOut(BaseModel):
     role: str
     ready: bool
     phase: int
+    inputs: list[str]  # artifact types it cannot work without
+    uses: list[str]  # artifact types it waits for when the plan makes them
+    output: str
+    gate: bool  # you must approve its result
+    tools: list[str]  # ids from /capabilities
+    asks_ai: bool
+    level: int | None  # index in the levels of /disciplines
 
 
 class TaskOut(BaseModel):
@@ -219,6 +273,7 @@ class ArtifactOut(BaseModel):
     model: str
     state: str
     content: dict
+    made_with: dict | None  # versions of the inputs and tools
     created_at: str
     needs_decision: bool  # you must say yes before the next specialist starts
     decision: DecisionOut | None
@@ -226,7 +281,13 @@ class ArtifactOut(BaseModel):
 
 @api.get("/agents")
 def agents() -> list[AgentOut]:
-    return [AgentOut(id=a.id, name=a.name, discipline=a.discipline, role=a.role, ready=a.run is not None, phase=a.phase) for a in core.AGENTS.values()]
+    return [AgentOut(id=a.id, name=a.name, discipline=a.discipline, role=a.role, ready=a.run is not None, phase=a.phase, inputs=a.inputs, uses=a.uses, output=a.output,
+                     gate=a.gate, tools=maturity.TOOLS.get(a.id, []), asks_ai=a.id not in maturity.FIXED_RULES, level=maturity.level(a.id)) for a in core.AGENTS.values()]
+
+
+@api.get("/disciplines")
+def disciplines():
+    return {"levels": maturity.LEVELS, "disciplines": maturity.DISCIPLINES}
 
 
 def task_list(db: Session, project_id: str) -> list[TaskOut]:
@@ -309,7 +370,7 @@ def artifacts(p: FoundProject, db: DB) -> list[ArtifactOut]:
             for d in db.scalars(select(Decision).join(Artifact, Artifact.id == Decision.artifact_id).where(Artifact.project_id == p.id))}
     current = {t.id for t in core.latest_round(db, p.id) if core.AGENTS[t.agent].gate}
     return [ArtifactOut(created_at=iso(a.created_at), decision=made.get(a.id), needs_decision=a.task_id in current and a.id not in made,
-                        **{f: getattr(a, f) for f in ("id", "task_id", "type", "version", "author", "model", "state", "content")}) for a in rows]
+                        **{f: getattr(a, f) for f in ("id", "task_id", "type", "version", "author", "model", "state", "content", "made_with")}) for a in rows]
 
 
 class DecisionIn(BaseModel):
@@ -343,6 +404,17 @@ def retry(task_id: str, db: DB):
     if not (t := db.get(EngineeringTask, task_id)):
         raise HTTPException(404, "Task not found")
     core.retry(db, t)
+
+
+class RedoIn(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+@api.post("/tasks/{task_id}/redo", status_code=202)
+def redo(task_id: str, body: RedoIn, db: DB):
+    if not (t := db.get(EngineeringTask, task_id)):
+        raise HTTPException(404, "Task not found")
+    core.redo(db, t, body.reason)
 
 
 # --- AI providers and models ---
@@ -538,7 +610,7 @@ def make_backup(db: DB) -> BackupOut:
     return backup_out(made)
 
 
-for part in (assistant, voice, knowledge, hardware):
+for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry):
     api.include_router(part.router)
 app.include_router(api)
 

@@ -1,31 +1,65 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/inter/wght.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
+@import '@fontsource/chakra-petch/500.css';
+@import '@fontsource/chakra-petch/600.css';
 
 /* Every color, font and radius of Dagsmith is here. Components use the names, never a hex value. */
 @theme {
-  --color-ink: #080d16;
-  --color-side: #0d1420;
-  --color-panel: #111b2a;
-  --color-raised: #172438;
-  --color-line: #24344a;
+  --color-ink: #050a13;
+  --color-side: #081120;
+  --color-panel: #0c1829;
+  --color-raised: #142640;
+  --color-line: #21395a;
   --color-text: #eaf2fa;
   --color-dim: #91a2b7;
-  --color-accent: #42b8f5;
+  --color-accent: #4cc4ff;
+  --color-ember: #ff8b3d;
   --color-teal: #36d6c3;
   --color-good: #35c98b;
   --color-warn: #f3b84b;
   --color-bad: #f16d76;
   --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Chakra Petch', 'Inter Variable', 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'Cascadia Code', Consolas, monospace;
   --animate-pulse-slow: pulse 2s ease-in-out infinite;
+  --animate-rise: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  --animate-sweep: sweep 2.2s linear infinite;
+  --animate-flow: flow 6s linear infinite;
+  @keyframes flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
 }
+
+/* Each page has its own accent. App.tsx names the page on <html>, and every link, tab and glow follows. */
+:root {
+  --hue-command: #4cc4ff; --hue-projects: #b79bff; --hue-workspace: #4cc4ff; --hue-electronics: #c3e94f; --hue-testing: #86a8ff;
+  --hue-agents: #f39af0; --hue-knowledge: #7fe3ff; --hue-assistant: #b79bff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc;
+}
+:root[data-page='projects'] { --color-accent: var(--hue-projects); }
+:root[data-page='electronics'] { --color-accent: var(--hue-electronics); }
+:root[data-page='testing'] { --color-accent: var(--hue-testing); }
+:root[data-page='agents'] { --color-accent: var(--hue-agents); }
+:root[data-page='knowledge'] { --color-accent: var(--hue-knowledge); }
+:root[data-page='assistant'] { --color-accent: var(--hue-assistant); }
+:root[data-page='safety'] { --color-accent: var(--hue-safety); }
+:root[data-page='settings'] { --color-accent: var(--hue-settings); }
 
 @layer base {
   html { color-scheme: dark; scrollbar-color: var(--color-line) transparent; }
   body { @apply bg-ink text-text font-sans text-sm leading-relaxed break-words; }
-  h1 { @apply text-xl font-semibold tracking-tight; }
-  h2 { @apply text-sm font-semibold; }
+  /* Blueprint paper: a fine and a coarse grid, lit from the top. */
+  body {
+    background-image:
+      radial-gradient(60rem 32rem at 78% -8%, color-mix(in srgb, var(--color-accent) 16%, transparent), transparent 70%),
+      radial-gradient(40rem 26rem at 8% 108%, color-mix(in srgb, var(--color-ember) 9%, transparent), transparent 70%),
+      linear-gradient(color-mix(in srgb, var(--color-line) 26%, transparent) 1px, transparent 1px),
+      linear-gradient(90deg, color-mix(in srgb, var(--color-line) 26%, transparent) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 2.5rem 2.5rem, 2.5rem 2.5rem;
+    background-attachment: fixed;
+  }
+  h1 { @apply font-display text-3xl font-semibold; }
+  h2 { @apply font-display text-base font-semibold; }
   button, select, summary { @apply cursor-pointer; }
   button:disabled { @apply cursor-not-allowed opacity-50; }
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
@@ -35,15 +69,17 @@
 
 @layer components {
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-md border border-line bg-raised px-3 py-1.5 font-medium transition-colors hover:border-accent; }
-  .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-accent px-3 py-1.5 font-semibold text-ink transition hover:brightness-110; }
+  .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-ember px-4 py-1.5 font-semibold text-ink transition hover:brightness-110; box-shadow: 0 0 1.5rem -0.4rem var(--color-ember); }
   .btn-quiet { @apply inline-flex items-center justify-center gap-2 rounded-md px-2 py-1.5 text-dim transition-colors hover:bg-raised hover:text-text; }
-  .panel { @apply rounded-lg border border-line bg-panel p-4; }
+  .panel { @apply relative rounded-lg border border-line p-4 transition-colors hover:border-accent/40; background: linear-gradient(160deg, color-mix(in srgb, var(--color-raised) 80%, transparent), color-mix(in srgb, var(--color-panel) 92%, transparent) 40%); }
+  .panel::before { content: ''; @apply pointer-events-none absolute -top-px left-4 h-px w-32 bg-linear-to-r from-accent to-transparent; }
+  .card { @apply rounded-lg border border-line bg-ink/50 p-3.5 transition; }
+  a.card { @apply hover:-translate-y-0.5 hover:border-accent/60 hover:bg-raised/60; }
   .link { @apply text-accent hover:underline; }
   p .link { @apply underline underline-offset-2; } /* inside a sentence, color alone is not enough */
   .label { @apply text-xs font-medium text-dim; }
   .code { @apply overflow-auto rounded-md border border-line bg-ink p-3 font-mono text-xs leading-relaxed; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-}
+/* motion.ts sets this: your own choice, else the system's wish. */
+:root[data-still='true'] { &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

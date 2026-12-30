@@ -73,6 +73,17 @@ test('a new result in the shared work loads its content, and typed details survi
   expect((await screen.findByLabelText('Description') as HTMLTextAreaElement).value).toBe('Two plants')
 })
 
+test('a finished task can be asked for again, only with a reason', async () => {
+  location.hash = '#/projects/p1/plan'
+  render(<App />)
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Do it again' }))[0])
+  const go = () => screen.getAllByRole('button', { name: 'Do it again' }).find((b) => b.className.includes('btn-main')) as HTMLButtonElement
+  expect(go().disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText(/What should be different/), { target: { value: ' Use a stronger pump ' } })
+  fireEvent.click(go())
+  await waitFor(() => expect(fetchMock.mock.calls.find(([url]) => url === '/api/tasks/T1/redo')?.[1]?.body).toBe('{"reason":"Use a stronger pump"}'))
+})
+
 test('a file is shown as text with line numbers', async () => {
   const { container } = render(<FileViewer projectId="p1" />)
   fireEvent.click(await screen.findByRole('button', { name: /main.cpp/ }))

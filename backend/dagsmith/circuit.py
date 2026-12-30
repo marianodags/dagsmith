@@ -174,6 +174,16 @@ def plan_mismatch(plan: dict) -> dict:
             "detail": f"The plan names a higher voltage in {', '.join(asks)}, but this circuit and its pump run on 5 V" if asks else "Nothing above 5 V in the plan"}
 
 
+def wrong_stop(plan: dict) -> dict:
+    """A plan that calls the USB cable the emergency stop is dangerous: the pump runs from its own supply."""
+    texts = {"the summary": plan.get("summary", ""), **{r["id"]: f"{r['text']}. {r['acceptance']}" for r in plan.get("requirements", [])},
+             **{f"risk {i}": f"{r['risk']}. {r['mitigation']}" for i, r in enumerate(plan.get("risks", []), 1)}}
+    says = [where for where, text in texts.items() if any(re.search(r"\busb\b", part, re.I) and re.search(r"\bstops?\b", part, re.I) and re.search(r"unplug|pull|remov|disconnect", part, re.I)
+                                                          and not re.search(r"\b(?:not|never)\b", part, re.I) for part in re.split(r"[.;,:]\s", text))]
+    return {"name": "The plan names the right emergency stop", "result": "warn" if says else "pass",
+            "detail": f"Wrong in {', '.join(says)}: pulling USB does not stop the pump. Use its hand switch or unplug the 5 V supply" if says else "It does not call the USB cable a stop"}
+
+
 def sensor_missing(plan: dict, parts: list[dict]) -> dict:
     """The other rules check the parts that are there. This one checks for the part everything else depends on."""
     asks = [r["id"] for r in plan.get("requirements", []) if re.search(r"moisture", f"{r['text']} {r['acceptance']}", re.I)]
@@ -186,7 +196,7 @@ def sensor_missing(plan: dict, parts: list[dict]) -> dict:
 def design(ctx: Context) -> Result:
     research = ctx.artifacts["ResearchReport"]
     circuit, plan = build(research), ctx.artifacts.get("EngineeringPlan", {})
-    checks = [*check(circuit, research), plan_mismatch(plan), sensor_missing(plan, circuit["components"])]
+    checks = [*check(circuit, research), plan_mismatch(plan), wrong_stop(plan), sensor_missing(plan, circuit["components"])]
     if failed := [f"{c['name']}: {c['detail']}" for c in checks if c["result"] == "fail"]:
         raise AgentError("The circuit broke a design rule. " + "; ".join(failed))
     parts = circuit["components"]
@@ -195,7 +205,9 @@ def design(ctx: Context) -> Result:
     circuit |= {
         "wiring": wiring(parts), "checks": checks, "supply": {"needs_ma": current_ma(parts, value), "gives_ma": SUPPLY_MA},
         "warnings": ["Never connect USB and the 5 V supply at the same time. Unplug the 5 V supply before you load firmware over USB.",
-                     *(["On USB, keep the pump's hand switch off. The board passes USB power to the pump, and a computer port may not carry it."] if any(c["kind"] == "motor" for c in parts) else []),
+                     *(["On USB, keep the pump's hand switch off. The board passes USB power to the pump, and a computer port may not carry it.",
+                       "To stop the pump in an emergency, turn its hand switch off or unplug the 5 V supply. Pulling the USB cable or sending STOP is not an emergency stop.",
+                       "Keep fingers, hair and loose clothes away from the turning pump head, and fix the tube at both ends so it cannot slip off."] if any(c["kind"] == "motor" for c in parts) else []),
                      "Keep water away from the electronics, and put the board higher than the water.",
                      "This was checked by rules on paper. No simulator ran and nothing was built.",
                      *(["The first start needs the display jumpers set to I2C."] if has_oled else [])],

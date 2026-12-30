@@ -4,30 +4,31 @@ It only listens. It never sends a command to the board. Needs Python 3.8 or newe
 except pyserial when you read a serial port directly (pip install pyserial).
 
   python moisture_monitor.py log.txt --csv readings.csv     read a saved log
-  python moisture_monitor.py --port COM3 --csv readings.csv read the board, Ctrl+C to stop
+  python moisture_monitor.py --port COM3 --csv readings.csv read the board, Ctrl+C to stop. It waits when the cable is pulled
   some-program | python moisture_monitor.py                 read another program's output
 """
 import argparse
 import csv
 import re
 import sys
+import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-LINE = re.compile(r"raw=(\d{1,4}) moisture=(-1|\d{1,3})% state=([A-Z][A-Z ]{0,30})")
-HEADER = ["received_at", "raw", "moisture_percent", "state"]
+LINE = re.compile(r"(?:t=(\d{1,10}) )?raw=(\d{1,4}) moisture=(-1|\d{1,3})% state=([A-Z][A-Z ]{0,30})")
+HEADER = ["received_at", "board_seconds", "raw", "moisture_percent", "state"]
 
 
 def parse(line):
-    """(raw, moisture or None, state), or None when this is not a complete reading. The board sends -1 for an unusable reading."""
+    """(seconds since the board started or None, raw, moisture or None, state), or None when this is not a complete reading. The board sends -1 for an unusable reading."""
     m = LINE.fullmatch(line.strip())
     if not m:
         return None
-    raw, moisture = int(m[1]), int(m[2])
+    raw, moisture = int(m[2]), int(m[3])
     if raw > 4095 or moisture > 100:  # more than the board's 12-bit input or 100 percent: a damaged line
         return None
-    return raw, None if moisture < 0 else moisture, m[3].strip()
+    return int(m[1]) if m[1] else None, raw, None if moisture < 0 else moisture, m[4].strip()
 
 
 class Summary:
@@ -36,7 +37,7 @@ class Summary:
         self.moisture, self.states, self.last = [], Counter(), None
 
     def add(self, reading):
-        _, moisture, state = reading
+        *_, moisture, state = reading
         self.count += 1
         if moisture is not None:
             self.moisture.append(moisture)
@@ -79,9 +80,9 @@ def collect(lines, summary, out=None, live=False):
             continue
         summary.add(reading)
         if writer:
-            raw, moisture, state = reading
+            seconds, raw, moisture, state = reading
             # A saved log has no times in it, so the column stays empty instead of showing a wrong one.
-            writer.writerow([datetime.now().isoformat(timespec="seconds") if live else "", raw, "" if moisture is None else moisture, state])
+            writer.writerow([datetime.now().isoformat(timespec="seconds") if live else "", "" if seconds is None else seconds, raw, "" if moisture is None else moisture, state])
             out.flush()
         if live:
             print(line.strip(), flush=True)
@@ -94,21 +95,31 @@ def file_lines(path):
         yield from f
 
 
-def port_lines(port):
+def port_lines(port, wait=2):
     try:
         import serial
     except ImportError:
         raise ValueError("Reading a port needs pyserial: pip install pyserial. Or save the output to a file and read that") from None
-    board = serial.Serial(baudrate=115200, timeout=2)
-    board.dtr = board.rts = False  # these lines can restart the board
-    board.port = port
-    try:
-        board.open()
-    except serial.SerialException as e:
-        raise ValueError(f"Cannot open {port}: {e}") from None
-    with board:
-        while True:
-            yield board.readline().decode("utf-8", "replace")
+    opened = connected = False
+    while True:
+        board = serial.Serial(baudrate=115200, timeout=2)
+        board.dtr = board.rts = False  # these lines can restart the board
+        board.port = port
+        try:
+            board.open()
+            with board:
+                if opened:
+                    print(f"{port} is back", file=sys.stderr)
+                opened = connected = True
+                while True:
+                    yield board.readline().decode("utf-8", "replace")
+        except (OSError, serial.SerialException) as e:
+            if not opened:  # a wrong port name, not a pulled cable
+                raise ValueError(f"Cannot open {port}: {e}") from None
+            if connected:
+                print(f"Lost {port}. Waiting for it, Ctrl+C to stop", file=sys.stderr)
+            connected = False
+            time.sleep(wait)
 
 
 def main(argv=None):

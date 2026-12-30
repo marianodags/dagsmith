@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { isStill } from '../../motion'
 
 export type Vec = [number, number, number]
 export type Stage = {
   scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls
-  /** True when the system asks for less motion. Then nothing may move by itself. */
+  /** True when you or the system ask for less motion. Then nothing may move by itself. */
   still: boolean
   /** Called before every picture with the seconds since the last one, 0.1 at most. Returns a function that ends it. */
   onFrame: (run: (seconds: number) => void) => () => void
@@ -19,7 +20,7 @@ export type Stage = {
 }
 
 /** A color of index.css by its name there, such as "accent". */
-export const color = (name: string) => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim() || '#42b8f5')
+export const color = (name: string, kind = 'color-') => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(`--${kind}${name}`).trim() || '#42b8f5')
 
 /**
  * A 3D picture inside `host`: turn with a drag, zoom with the wheel after a click into it, or pinch. `onPick` gets the `userData.id` of what was clicked, or '' for nothing.
@@ -28,7 +29,7 @@ export const color = (name: string) => new THREE.Color(getComputedStyle(document
 export function openStage(host: HTMLElement, { from, to = [0, 0, 0], onPick, onHover }: { from: Vec; to?: Vec; onPick?: (id: string) => void; onHover?: (id: string) => void }): Stage {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
   const canvas = renderer.domElement
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const still = isStill()
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500)
   camera.position.set(...from)
   const controls = new OrbitControls(camera, canvas)

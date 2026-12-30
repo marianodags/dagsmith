@@ -5,6 +5,8 @@ const PATHS = {
   assistant: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
   agents: 'M12 3v4M6 12v-2h12v2M12 7v3M4 12h4v4H4zM10 12h4v4h-4zM16 12h4v4h-4zM6 16v4M12 16v4M18 16v4',
   workspace: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+  electronics: 'M7 7h10v10H7zM3 10h4M3 14h4M17 10h4M17 14h4M10 3v4M14 3v4M10 17v4M14 17v4',
+  testing: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8',
   knowledge: 'M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z',
   safety: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9 12l2 2 4-4',
   settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4',

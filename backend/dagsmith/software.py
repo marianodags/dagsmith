@@ -14,7 +14,7 @@ from .safety import SafetyClass
 
 BASE = Path(__file__).parent / "software_base"
 PROGRAM, TEST = "moisture_monitor.py", "test_moisture_monitor.py"
-SERIAL_LINE = r'"raw=%d moisture=%d%% state=%s\n"'  # as it is written in the firmware
+SERIAL_LINE = r'"t=%lu raw=%d moisture=%d%% state=%s\n"'  # as it is written in the firmware
 MAIN = "firmware/src/main.cpp"
 
 
@@ -44,10 +44,10 @@ def write_software(ctx: Context) -> Result:
         raise AgentError(f"PC program tests failed: {', '.join(failed) or ran.output[-300:] or 'no result'}")
     return Result({
         "program": f"software/{PROGRAM}", "purpose": "Reads the board's serial lines, saves them as CSV and shows a summary. It only listens and never sends a command",
-        "reads": "raw=<number> moisture=<percent>% state=<word>",
+        "reads": "t=<seconds since start> raw=<number> moisture=<percent>% state=<word>",
         "files": {f"software/{n}": sha256(body.encode()) for n, body in template.items()},
         "python": ".".join(map(str, sys.version_info[:3])), "tests": tests,
         "usage": [f"python software/{PROGRAM} log.txt --csv readings.csv", f"python software/{PROGRAM} --port COM3 --csv readings.csv",
-                  "Reading a port directly needs pyserial. A saved log needs nothing extra", "Press Ctrl+C to stop reading a port and see the summary"],
+                  "Reading a port directly needs pyserial. A saved log needs nothing extra", "When the cable is pulled it waits for the board and goes on. Unplug the 5 V supply before you connect USB again", "Press Ctrl+C to stop reading a port and see the summary"],
         "not_tested": ["Reading a real serial port: the test used a stand-in for the port", "Lines from a real board: the test lines were written by hand"],
     }, "logic_tested")

@@ -35,7 +35,8 @@ export function WorkProvider({ children }: { children: ReactNode }) {
       for (const p of projects) {
         const old = before.current?.find((x) => x.id === p.id)
         if (!old) continue
-        for (const t of p.tasks) if (t.status === 'failed' && old.tasks.find((x) => x.id === t.id)?.status === 'running') say(`${p.name}: ${t.title} failed`, 'bad')
+        // A task can start and fail between two looks. `attempts` tells a new failure from one that was already reported.
+        for (const t of p.tasks) if (t.status === 'failed' && !old.tasks.some((x) => x.id === t.id && x.status === 'failed' && x.attempts === t.attempts)) say(`${p.name}: ${t.title} failed`, 'bad')
         for (const r of p.results) if (r.needs_decision && !old.results.some((x) => x.id === r.id)) say(`${p.name}: ${typeName(r.type)} needs your decision`, 'warn')
         if (old.tasks.some((t) => isActive(t.status)) && p.tasks.length && p.tasks.every((t) => t.status === 'succeeded')) say(`${p.name}: all tasks are done`, 'good')
       }

@@ -1,19 +1,21 @@
-"""Simulation Engineer: runs the project's own pump logic against invented soil, and the pump switch in ngspice when it is installed.
+"""Simulation Engineer: runs the project's own pump logic against invented soil, and the pump switch in ngspice when it is found.
 
 The two are kept apart: the first says nothing about the circuit, the second says nothing about the firmware.
 """
 import math
 import re
+import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from . import eda
 from .base import AgentError, Context, Result
-from .capabilities import TOOLS_PY
+from .capabilities import NGSPICE_RUN, TOOLS_PY
 from .circuit import PIN_LIMIT_MA, STARTUP_FACTOR, VOLTS
 from .firmware import BASE, sha256
 from .quality import _on_disk
-from .safety import SafetyClass
+from .safety import SafetyClass, ToolResult
 
 HARNESS = Path(__file__).parent / "simulation_base/soil_sim.cpp"
 HEADERS = ("control.h", "config.h")
@@ -148,9 +150,20 @@ def spice(circuit: dict, research: dict) -> tuple[str, list[dict]]:
     return "\n".join(text) + "\n", [{"name": n, "value": v, "unit": u} for n, v, u in rows]
 
 
-def parse_spice(output: str) -> dict[str, float]:
+def run_spice(tool: Callable[..., ToolResult], exe: str | Path, text: str, name: str = "pump_switch") -> str:
+    """The output of one ngspice run, by its program or by KiCad's library. `tool` is Context.tool or works like it."""
+    with tempfile.TemporaryDirectory(prefix="dagsmith-spice-") as temp:
+        (Path(temp) / f"{name}.cir").write_text(text, "utf-8", newline="\n")
+        command = (sys.executable, ["-I", str(NGSPICE_RUN), str(exe), f"{name}.cir"]) if str(exe).lower().endswith(".dll") else (exe, ["-n", "-b", f"{name}.cir"])
+        ran = tool(f"ngspice {name.replace('_', ' ')}", *command, SafetyClass.SIMULATION, 120, cwd=Path(temp))
+    if not ran.ok:
+        raise AgentError("it took over 2 minutes" if ran.timed_out else ran.output.strip()[-300:] or f"exit code {ran.exit_code}")
+    return ran.output
+
+
+def parse_spice(output: str, names=tuple(MEASURES)) -> dict[str, float]:
     out = {}
-    for name in MEASURES:
+    for name in names:
         found = re.findall(rf"(?im)^\s*{name}\s*=\s*([-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)(?=\s|$)", output)
         if len(found) != 1 or not math.isfinite(float(found[0])):
             raise AgentError(f"ngspice gave no usable value for {name}")
@@ -162,7 +175,7 @@ def pump_switch(ctx: Context) -> tuple[dict, dict[str, str]]:
     research = ctx.artifacts["ResearchReport"]
     text, assumptions = spice(ctx.artifacts["CircuitDesign"], research)
     report = {"status": "not_run", "tool": "", "values": {}, "checks": [], "assumptions": assumptions, "help": "",
-              "not_modelled": ["Wire inductance, motor brush noise and heat", "The controller's inside, the sensor and the display"]}
+              "not_modelled": ["Your exact transistor, diode and pump: their models are generic", "Wire inductance, motor brush noise and heat", "The controller's inside, the sensor and the display"]}
     files = {"simulation/pump_switch.cir": text}
     tool = eda.find("ngspice")
     console = Path(tool.path).with_name("ngspice_con.exe") if tool.path else None  # the Windows build without a window
@@ -171,12 +184,7 @@ def pump_switch(ctx: Context) -> tuple[dict, dict[str, str]]:
         why = "ngspice is not installed" if tool.status == "missing" else "ngspice was found but does not start"
         return report | {"summary": f"The circuit was not simulated: {why}. Its input file was written, but no simulator has read it.", "help": tool.help}, files
     try:
-        with tempfile.TemporaryDirectory(prefix="dagsmith-spice-") as temp:
-            (Path(temp) / "pump_switch.cir").write_text(text, "utf-8", newline="\n")
-            ran = ctx.tool("ngspice pump switch", exe, ["-n", "-b", "pump_switch.cir"], SafetyClass.SIMULATION, 120, cwd=Path(temp))
-        if not ran.ok:
-            raise AgentError("it took over 2 minutes" if ran.timed_out else ran.output.strip()[-300:] or f"exit code {ran.exit_code}")
-        v = parse_spice(ran.output)
+        v = parse_spice(run_spice(ctx.tool, exe, text))
     except AgentError as e:
         return report | {"status": "error", "summary": f"The circuit simulation did not work, so it shows nothing: {e}"}, files
     limit = next(p for p in research["parts"] if p["id"] == "mosfet")["facts"]["max_v"]["value"]
@@ -187,8 +195,9 @@ def pump_switch(ctx: Context) -> tuple[dict, dict[str, str]]:
         ("The transistor turns on fully", abs(v["vds_on"]) < 0.3, f"{v['vds_on']:.3f} V left across it, our limit is 0.3 V"))]
     if failed := [f"{c['name']}: {c['detail']}" for c in checks if c["result"] == "fail"]:
         raise AgentError("The circuit simulation found a problem. " + "; ".join(failed))
-    return report | {"status": "ran", "tool": f"ngspice {tool.version}".strip(), "values": v, "checks": checks,
-                     "summary": "ngspice simulated the pump switch with generic part models. The real parts were not measured."}, files
+    name = f"ngspice {tool.version}".strip() + (f" ({tool.note})" if tool.note else "")
+    return report | {"status": "ran", "tool": name, "values": v, "checks": checks,
+                     "summary": f"{name} simulated the pump switch with generic part models. This supports the idea of the circuit. It does not prove your exact parts, which nobody measured."}, files
 
 
 def run(ctx: Context) -> Result:

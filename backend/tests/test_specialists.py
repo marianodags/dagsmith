@@ -143,6 +143,15 @@ def test_a_plan_for_another_voltage_is_flagged_before_approval():
     assert ask("A 5 V pump")["result"] == "pass" and circuit.plan_mismatch({})["result"] == "pass"
 
 
+@pytest.mark.parametrize("text,result", [
+    ("The run cap and unplug-the-USB stop cover the moving parts.", "warn"), ("Keep clear, unplug USB as emergency stop, keep dry.", "warn"),
+    ("System stops when USB plug is pulled; documents cover hazards.", "warn"), ("Unplug the 5 V supply to stop the pump. Logs go over USB.", "pass"),
+    ("Pulling USB does not stop the pump.", "pass"), ("The logger survives a USB unplug.", "pass")])
+def test_a_plan_that_calls_usb_the_stop_is_flagged(text, result):
+    assert circuit.wrong_stop({"summary": "s", "requirements": [{"id": "R1", "text": text, "acceptance": "a"}]})["result"] == result
+    assert circuit.wrong_stop({"summary": text})["result"] == circuit.wrong_stop({"risks": [{"risk": "r", "mitigation": text}]})["result"] == result
+
+
 def test_a_moisture_project_without_a_sensor_never_reaches_your_approval(ctx):
     ctx.artifacts["ResearchReport"] = report(("controller", "pump", "mosfet", "diode"))
     assert circuit.design(ctx).state == "static_checked"  # this plan does not name moisture
@@ -252,7 +261,7 @@ def test_firmware_needs_a_pump(ctx):
 def test_logic_tests_really_run_then_the_audit_agrees(built, monkeypatch):
     done = quality.run_tests(built)
     assert done.state == "logic_tested" and len(done.content["logic_tests"]) == 32 and all(t["passed"] for t in done.content["logic_tests"])
-    assert {b["result"] for b in done.content["bench_tests"]} == {"not done"}
+    assert {b["result"] for b in done.content["bench_tests"]} == {"not done"} and "about 500 mA" in next(b["expect"] for b in done.content["bench_tests"] if "multimeter" in b["do"])
     built.artifacts["TestReport"] = done.content
     built.artifacts["EngineeringPlan"]["tasks"] = [{"agent": "electrical_engineer"}, {"agent": "energy_engineer"}, {"agent": "embedded_engineer"}]
     built.artifacts["ElectricalCalculation"] = {"calculations": [{"name": "Fuse size", "about": "pump line", "checks": [
@@ -263,6 +272,14 @@ def test_logic_tests_really_run_then_the_audit_agrees(built, monkeypatch):
     assert audit.content["calculations_failed"] == ["Fuse size, pump line: Fuse rating is 2.0 A, but must be at most 1.0 A", "The energy calculations are planned but were not made"]
     assert "Calculations that failed or are missing: 2" in audit.content["conclusion"]
     assert [(r["id"], r["verdict"]) for r in audit.content["requirements"]] == [("R1", "needs_physical_test"), ("R2", "not_reviewed")]
+    # A bench test that you reported counts, and a failed one is a problem. It is never called verified.
+    built.artifacts["TestReport"]["bench_tests"][1] |= {"reported": "failed", "result": "failed, reported by the user on 2026-12-29, measured 2.1 V"}
+    built.answers[:] = [{"requirements": [], "concerns": []}]
+    after = quality.review(built)
+    assert after.state == "problems_found" and "You reported 1 bench tests, and Dagsmith did not see them. Nothing is physically verified" in after.content["conclusion"]
+    shown = quality.evidence(built.folder, built.artifacts, [])
+    assert "measured 2.1 V" in shown["bench tests that the user reported, not seen by Dagsmith"] and "12 bench tests were not reported" in shown["never tested"]
+    assert [t["tool"] for t in built.ran][:1] == [f"ziglang {capabilities.tool_version(capabilities.TOOLS_PY, ['-m', 'ziglang']).split()[1]}"]
 
 
 def test_edited_code_never_runs_on_this_pc(built):

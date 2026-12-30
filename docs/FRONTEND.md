@@ -30,10 +30,15 @@ Addresses live after the `#`, so a page can be linked and the back button works.
 | `#/projects/<id>/<tab>` | One project: overview, plan, research, design, build, simulation, testing, audit, documents, files, history | `ProjectWorkspace.tsx`, `Plan.tsx` |
 | `#/assistant` (old: `#/talk`) | Assistant | `Talk.tsx` |
 | `#/agents` | Agents and workflow | `AgentCenter.tsx` |
-| `#/workspace/<project>/<result>` | Engineering workspace: one result in full | `Workspace.tsx` |
+| `#/workspace` | All results of all projects | `Workspace.tsx` |
+| `#/workspace/<project>/<result>` | Engineering workspace: results and tasks on the left, the document, workflow, systems and files in the middle, facts and proof on the right, activity, tests, errors and history below | `Workspace.tsx` |
+| `#/electronics/<tab>` | Electronics lab: simulate, results, compare, tools, choose a tool | `Electronics.tsx`, `components/electronics/` |
+| `#/testing` | Simulation and tests of every active project, each labelled by its kind | `Testing.tsx` |
 | `#/knowledge` | Documents, search, questions | `Knowledge.tsx` |
 | `#/safety` | Boards, physical approvals, bench tests, history | `SafetyCenter.tsx` |
-| `#/settings` | Providers, models, voice, backups, diagnostics | `Settings.tsx` |
+| `#/settings` | Providers, models, voice, tools and their tests, backups, diagnostics | `Settings.tsx` |
+
+The outer areas of the workspace close and resize, by pointer or arrow keys. The browser remembers their sizes. Below about 1090 px of page width they stack.
 
 ## Design tokens
 
@@ -48,8 +53,14 @@ All colors, fonts and shared classes are in `src/index.css`. Components use the 
 | `teal` | Only: written by an AI model |
 | `good`, `warn`, `bad` | Done, needs a look, failed. Always together with a word |
 | `font-sans`, `font-mono` | Inter, and JetBrains Mono for identifiers, numbers and code. Both come with the app, nothing loads from the internet |
+| `font-display` | Chakra Petch, for titles only. It comes with the app too |
+| `ember` | The warm second color, for the main button and the agent core. It never means a state |
 
-Classes: `btn`, `btn-main`, `btn-quiet`, `panel`, `link`, `label`, `code`. Motion stops when the system asks for reduced motion.
+Each page has its own accent. `App.tsx` writes the page's name on `<html data-page>`, and `index.css` sets `accent` from the `--hue-...` colors there. So use `accent` for links and highlights, and they follow the page. Good, warn and bad never change.
+
+`Page art="..."` draws the page's picture from `components/PageArt.tsx`. `components/Family.tsx` holds the picture and the color of each agent: five kinds of work, one color each. A new agent needs a line in both of its lists. These pictures are decoration, so they show no data, and the text next to them says the same.
+
+Classes: `btn`, `btn-main`, `btn-quiet`, `panel`, `link`, `label`, `code`. Motion follows the switch in the status bar. Until you use it, it follows the system's wish for less motion (`motion.ts`).
 
 ## Proof words
 
@@ -62,7 +73,12 @@ Classes: `btn`, `btn-main`, `btn-quiet`, `panel`, `link`, `label`, `code`. Motio
 - `stage.ts`: camera, turning, zoom, clicks, and freeing everything at the end. It draws only while something moves or changed.
 - `parts.ts`: one symbol per kind of part. A new kind needs a model there, until then it is a box.
 - `CircuitHologram.tsx`, `SimulationHologram.tsx`: the two pictures. Both show only what the data says, and give the same facts as text and form controls. Without WebGL the text and controls stay.
-- When the system asks for less motion, nothing moves until you press Play.
+- `core.ts`, `CoreHologram.tsx`: the agent core on the command center. A dot is an agent, and it lights up only while that agent works.
+- When motion is off, nothing moves until you press Play or turn motion on.
+
+## Electronics lab
+
+The schematic is drawn from the joints in the netlist, so it is not the original drawing. Choosing a part or a net marks its curves. The chart starts with the first three signals, which are the measured ones, and each unit has its own strip. A failed or refused run never has a curve. A result of a simulation is blue, never green: green is for what a person measured.
 
 ## API used
 
@@ -70,11 +86,14 @@ Classes: `btn`, `btn-main`, `btn-quiet`, `panel`, `link`, `label`, `code`. Motio
 |---|---|
 | Every page | `/work`, `/hardware/approvals`, `/models`, `/providers` |
 | Command center | `/overview`, `/events`, `/projects` |
-| Projects, project | `/projects`, `/projects/{id}`, its `/plan`, `/cancel`, `/tasks`, `/artifacts`, `/files`, `/file`, `/tasks/{id}/retry`, `/artifacts/{id}/decision`, `/events`, `/agents` |
+| Projects, project | `/projects`, `/projects/{id}`, its `/plan`, `/cancel`, `/tasks`, `/artifacts`, `/files`, `/file`, `/tasks/{id}/retry`, `/tasks/{id}/redo`, `/artifacts/{id}/decision`, `/events`, `/agents` |
 | Assistant | `/assistant`, `/assistant/conversations`, `/assistant/messages/{id}/confirm`, `/voice/status`, `/voice/transcribe`, `/voice/speak` |
 | Knowledge | `/knowledge/documents`, `/knowledge/search`, `/knowledge/ask` |
 | Safety center | `/hardware/ports`, `/projects/{id}/hardware/approvals`, `/hardware/approvals/{id}/...`, `/artifacts/{id}/bench-results`, `/events` |
-| Settings | `/settings`, `/overview`, `/providers`, `/models`, `/capabilities`, `/backups`, `/voice/status` |
+| Electronics | `/electronics/examples`, `/parse`, `/runs`, `/compare`, `/export`, `/tools`, `/recommend`, `/projects/{id}/pump-switch` |
+| Agents | `/agents`, `/disciplines`, `/capabilities`, `/models` |
+| Simulation and tests | `/projects/{id}/artifacts`, `/artifacts/{id}/bench-results` |
+| Settings | `/settings`, `/overview`, `/providers`, `/models`, `/capabilities`, `/tool-checks`, `/tools/{id}/check`, `/backups`, `/voice/status` |
 
 Every request carries the access token. A key that was saved is never sent back to the page.
 

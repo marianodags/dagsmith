@@ -2,19 +2,20 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Prose } from '../components/Prose'
 import { toWav } from '../components/voice'
-import { Talk } from './Talk'
+import { forgetTalk, Talk } from './Talk'
 
 const said = (id: number, text: string, more = {}) => ({ id, at: '2026-01-01T00:00:00Z', who: 'dagsmith', spoken: false, text, source: 'fixed rules, no AI model', link: '', proposal: null, ...more })
 const allReady = { ready: true, help: '', max_seconds: 60, speaks: true, speaker: 'am_liam' }
 let status = allReady
 let thread: unknown[] = []
+let known: { id: string; title: string; updated_at: string }[] = []
 let heard = 'plan the watter'
 const sound = async () => new Response('mp3', { headers: { 'Content-Type': 'audio/mpeg' } })
 let speak: () => Promise<Response> = sound
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => url === '/api/voice/speak' ? speak() : Response.json(
   url === '/api/voice/status' ? status : url === '/api/voice/transcribe' ? { text: heard }
     : init?.method === 'POST' ? { conversation_id: 'c1', reply: thread.at(-1) } : url.endsWith('/messages') ? thread
-      : url === '/api/projects' ? [{ id: 'p1', name: 'Waterer' }] : []))
+      : url === '/api/projects' ? [{ id: 'p1', name: 'Waterer' }] : url === '/api/assistant/conversations' ? known : []))
 const posts = (url: string) => fetchMock.mock.calls.filter(([u, i]) => u === url && i?.method === 'POST').map(([, i]) => i!.body)
 
 const track = { stop: vi.fn() }
@@ -33,6 +34,7 @@ const play = vi.fn(async () => {}), pause = vi.fn()
 class Sound { src = ''; onended?: () => void; play = play; pause = pause }
 
 beforeEach(() => {
+  forgetTalk(); known = []
   status = allReady; speak = sound; thread = [said(1, 'All good.')]; heard = 'plan the watter'
   vi.clearAllMocks()
   HTMLElement.prototype.setPointerCapture = vi.fn() // jsdom knows no active pointer
@@ -213,4 +215,66 @@ test('a proposal is confirmed by a click that sends only its number', async () =
   expect(await screen.findByText('I started planning Waterer.')).toBeTruthy()
   expect(posts('/api/assistant/messages/7/confirm')).toEqual([undefined])
   expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull()
+})
+
+test('the chat, the project and the draft survive a visit to another page, and are not written to the browser store', async () => {
+  const page = render(<Talk />)
+  await talkButton()
+  fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'p1' } })
+  send('status')
+  await screen.findByText('All good.')
+  await vi.waitFor(() => expect(box().readOnly).toBe(false))
+  fireEvent.change(box(), { target: { value: 'half a thou' } })
+  page.unmount()
+  render(<Talk />)
+  expect(screen.getByText('All good.')).toBeTruthy()
+  expect(box().value).toBe('half a thou')
+  await vi.waitFor(() => expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('p1'))
+  expect(JSON.stringify({ ...localStorage })).not.toContain('half a thou')
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await vi.waitFor(() => expect(JSON.parse(posts('/api/assistant').at(-1) as string)).toMatchObject({ conversation_id: 'c1', project_id: 'p1' }))
+})
+
+test('an answer that arrives while you are on another page is there when you come back, and is not asked twice', async () => {
+  let arrive = (_: Response) => {}
+  const plain = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation((url, init) => url === '/api/assistant' ? new Promise<Response>((done) => { arrive = done }) : plain(url, init))
+  const page = render(<Talk />)
+  await talkButton()
+  send('status')
+  page.unmount()
+  render(<Talk />)
+  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true)
+  await act(async () => arrive(Response.json({ conversation_id: 'c1', reply: thread[0] })))
+  expect(await screen.findByText('All good.')).toBeTruthy()
+  expect(box().value).toBe('')
+  expect(posts('/api/assistant')).toHaveLength(1)
+  fetchMock.mockImplementation(plain)
+})
+
+test('Stop work without an open chat uses the chat of earlier stops and opens none', async () => {
+  known = [{ id: 'other', title: 'Pump', updated_at: '2026-01-01T00:00:00Z' }, { id: 's1', title: 'stop', updated_at: '2026-01-01T00:00:00Z' }]
+  thread = [said(1, 'Nothing is running.')]
+  render(<Talk />)
+  await talkButton()
+  await screen.findByText('Conversations', { selector: 'button' })
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/api/assistant/conversations')).toBe(true))
+  await act(async () => {})
+  fireEvent.click(screen.getByRole('button', { name: 'Stop work' }))
+  expect(await screen.findByText('Nothing is running.')).toBeTruthy()
+  expect(JSON.parse(posts('/api/assistant')[0] as string)).toEqual({ text: 'stop', spoken: false, project_id: null, conversation_id: 's1' })
+  expect(screen.getByText('Put a question in the message box')).toBeTruthy()
+})
+
+test('Stop work during the first answer goes into that same chat', async () => {
+  known = [{ id: 'other', title: 'Pump', updated_at: '2026-01-01T00:00:00Z' }]
+  const plain = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation((url, init) => url === '/api/assistant' && !String(init?.body).includes('"stop"') ? new Promise<Response>(() => {}) : plain(url, init))
+  render(<Talk />)
+  await talkButton()
+  send('plan it')
+  known = [{ id: 'new', title: 'plan it', updated_at: '2026-01-02T00:00:00Z' }, ...known]
+  fireEvent.click(screen.getByRole('button', { name: 'Stop work' }))
+  await vi.waitFor(() => expect(JSON.parse(posts('/api/assistant').at(-1) as string)).toMatchObject({ text: 'stop', conversation_id: 'new' }))
+  fetchMock.mockImplementation(plain)
 })

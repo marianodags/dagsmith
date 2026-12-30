@@ -112,7 +112,7 @@ def test_tracing_works_from_parts_alone_and_needs_something(ctx):
 
 def test_the_pc_program_is_really_compiled_and_tested(lab):
     done = software.write_software(lab)
-    assert done.state == "logic_tested" and len(done.content["tests"]) == 8 and all(t["passed"] for t in done.content["tests"])
+    assert done.state == "logic_tested" and len(done.content["tests"]) == 9 and all(t["passed"] for t in done.content["tests"])
     assert quality._on_disk(lab.folder, done.content["files"]) == [] and any("real serial port" in x for x in done.content["not_tested"])
     assert sorted(p.name for p in (lab.folder / "software").iterdir()) == ["moisture_monitor.py", "test_moisture_monitor.py"]
 

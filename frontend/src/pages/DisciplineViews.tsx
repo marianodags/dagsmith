@@ -11,6 +11,7 @@ export type Calculation = {
     results: Quantity[]
     checks: { value: string; rule: string; limit: string; is: number; limit_is: number; unit: string; margin_percent: number | null; verdict: Verdict }[]
     sensitivity: { moved_percent: number; flips: boolean; alone: string[]; not_moved: string[]; text: string }
+    simulation?: { tool: string; version: string; status: 'ran' | 'failed' | 'not_run'; meshes: { bricks: string; deflection_mm: number }[]; text: string }
   }[]
   assumptions: string[]; warnings: string[]; not_covered: string[]; open_questions: string[]
 }
@@ -39,6 +40,13 @@ export const CalculationView = ({ c }: { c: Calculation }) => (
           <Badge tone={MARK[k.verdict][1]}>{MARK[k.verdict][0]}</Badge>, k.value, `${k.is} ${k.unit}`, `${words(k.limit)}: ${k.rule} ${k.limit_is} ${k.unit}`, k.margin_percent === null ? '' : `${k.margin_percent}%`])} />
         <Table caption="Inputs" head={['Input', 'Value', 'Basis', 'From']} rows={d.inputs.map((x) => [
           x.label, `${x.value} ${x.unit}`, <span className={x.basis === 'assumed' ? 'text-warn' : ''}>{words(x.basis)}</span>, <span className="text-dim">{x.source}</span>])} />
+        {d.simulation && (
+          <div className="space-y-2 rounded-md border border-line bg-ink/40 px-3 py-2">
+            <p><b>Second way, with {d.simulation.tool} {d.simulation.version}:</b> <Badge tone={d.simulation.status === 'ran' ? 'accent' : 'warn'} open={d.simulation.status !== 'ran'}>{{ ran: 'Simulated', failed: 'Failed', not_run: 'Not run' }[d.simulation.status]}</Badge></p>
+            <p className="break-words">{d.simulation.text}.</p>
+            {d.simulation.meshes.length > 0 && <Table caption="" head={['Bricks', 'Bend at the end']} rows={d.simulation.meshes.map((m) => [m.bricks, `${m.deflection_mm} mm`])} />}
+          </div>
+        )}
         <p className={d.sensitivity.flips ? 'font-medium text-warn' : 'text-dim'}>
           {d.sensitivity.text}.{d.sensitivity.not_moved.length > 0 && ` Could not be moved: ${d.sensitivity.not_moved.join(', ')}.`}
         </p>

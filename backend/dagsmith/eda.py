@@ -6,11 +6,12 @@ import json
 import re
 import tempfile
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from . import capabilities
 from .base import AgentError, Context
-from .safety import SafetyClass
+from .safety import SafetyClass, ToolResult
 
 FOLDER = "electronics/kicad"
 GRID = 2.54
@@ -110,8 +111,20 @@ def parse_erc(text: str) -> list[dict]:
         raise AgentError("KiCad's report could not be read") from e
 
 
+def rule_check(tool: Callable[..., ToolResult], exe: str, text: str) -> list[dict]:
+    """KiCad's electrical rule check on a copy in a temporary folder. `tool` is Context.tool or works like it."""
+    with tempfile.TemporaryDirectory(prefix="dagsmith-kicad-") as temp:
+        (Path(temp) / "circuit.kicad_sch").write_text(text, "utf-8", newline="\n")
+        ran = tool("KiCad rule check", exe, ["sch", "erc", "--format", "json", "--severity-all", "--output", "erc.json", "circuit.kicad_sch"],
+                   SafetyClass.SOFTWARE_EXECUTION, 120, cwd=Path(temp))
+        made = Path(temp) / "erc.json"
+        if not ran.ok or not made.is_file():
+            raise AgentError("It took over 2 minutes" if ran.timed_out else ran.output.strip()[-300:] or "It wrote no report")
+        return parse_erc(made.read_text("utf-8", "replace"))
+
+
 def export(ctx: Context) -> tuple[dict, dict[str, str]]:
-    """The report, and the files to save. KiCad checks a copy in a temporary folder."""
+    """The report, and the files to save."""
     circuit = ctx.artifacts["CircuitDesign"]
     files = {f"{FOLDER}/circuit.kicad_sch": schematic(circuit), f"{FOLDER}/circuit.net": netlist(circuit)}
     report = {"files": list(files), "status": "not_checked", "tool": "", "violations": [], "help": "",
@@ -122,14 +135,7 @@ def export(ctx: Context) -> tuple[dict, dict[str, str]]:
         why = "KiCad is not installed" if kicad.status == "missing" else "KiCad was found but does not start"
         return report | {"summary": f"The files were written, but no KiCad program has opened or checked them. {why}.", "help": kicad.help}, files
     try:
-        with tempfile.TemporaryDirectory(prefix="dagsmith-kicad-") as temp:
-            (Path(temp) / "circuit.kicad_sch").write_text(files[f"{FOLDER}/circuit.kicad_sch"], "utf-8", newline="\n")
-            ran = ctx.tool("KiCad rule check", kicad.path, ["sch", "erc", "--format", "json", "--severity-all", "--output", "erc.json", "circuit.kicad_sch"],
-                           SafetyClass.SOFTWARE_EXECUTION, 120, cwd=Path(temp))
-            made = Path(temp) / "erc.json"
-            if not ran.ok or not made.is_file():
-                raise AgentError("It took over 2 minutes" if ran.timed_out else ran.output.strip()[-300:] or "It wrote no report")
-            found = parse_erc(made.read_text("utf-8", "replace"))
+        found = rule_check(ctx.tool, kicad.path, files[f"{FOLDER}/circuit.kicad_sch"])
     except AgentError as e:
         return report | {"status": "error", "summary": f"The files were written, but KiCad's check did not work: {e}"}, files
     errors = sum(v["severity"] == "error" for v in found)

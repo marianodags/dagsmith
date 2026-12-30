@@ -60,7 +60,7 @@ export function WorkflowPanel({ agents }: { agents?: Agent[] }) {
       <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
         <span>{count('succeeded')} of {project.tasks.length} tasks done</span>
         {COUNTED.slice(1).filter((s) => s !== 'cancelled' || count(s)).map((s) => (
-          <Badge key={s} tone={count(s) ? TASK[s].tone : 'dim'} open={!count(s)}>{s === 'running' ? 'Running' : TASK[s].label} {count(s)}</Badge>
+          <Badge key={s} tone={count(s) ? TASK[s].tone : 'dim'} open={!count(s)} live={s === 'running' && count(s) > 0}>{s === 'running' ? 'Running' : TASK[s].label} {count(s)}</Badge>
         ))}
       </div>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">

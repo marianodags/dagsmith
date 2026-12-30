@@ -1,16 +1,20 @@
-import type { ReactNode } from 'react'
-import { useLoad, useOnChange, type Agent, type LogEvent, type Overview, type ProjectWork, type Settings } from '../api'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { useLoad, useOnChange, type Agent, type Capability, type LogEvent, type Overview, type ProjectWork, type Settings, type Task } from '../api'
 import { NewProjectForm } from '../components/NewProjectForm'
 import { agentName, Progress, stage } from '../components/Progress'
+import { PROOF } from '../components/Proof'
 import { WorkflowGraph } from '../components/WorkflowGraph'
-import { ago, Badge, Empty, Facts, Loading, Page, Panel, Problem, StatusText, typeName, when, words, type Tone } from '../ui'
+import { ago, Badge, Empty, Facts, Loading, Panel, Problem, StatusText, TASK, typeName, when, words, type Tone } from '../ui'
 import { isActive, useWork } from '../work'
+import { activity } from './AgentCenter'
+
+const CoreHologram = lazy(() => import('../components/hologram/CoreHologram').then((m) => ({ default: m.CoreHologram })).catch(() => ({ default: () => null })))
 
 const ACTIONS: Record<string, string> = {
   'project.create': 'Project created', 'project.update': 'Project changed', 'provider.create': 'AI provider added',
   'provider.update': 'AI provider changed', 'provider.delete': 'AI provider removed', 'model.set': 'Model chosen',
   'model.delete': 'Model removed', 'settings.update': 'Settings saved', 'plan.start': 'Planning started', 'plan.cancel': 'Planning stopped',
-  'task.retry': 'Task tried again', 'task.fail': 'Task failed', 'artifact.create': 'Document written',
+  'task.retry': 'Task tried again', 'task.redo': 'Task asked for again', 'plan.interrupted': 'Work was interrupted', 'tool.check': 'Tool tested', 'electronics.run': 'Circuit simulated', 'task.fail': 'Task failed', 'artifact.create': 'Document written',
   'approval.approve': 'You approved', 'approval.reject': 'You rejected', 'tool.run': 'Program run', 'datasheet.read': 'Datasheet read', 'backup.create': 'Backup made', 'knowledge.add': 'Document added', 'knowledge.delete': 'Document deleted',
   'hardware.list': 'Boards listed', 'hardware.request': 'Hardware approval asked', 'hardware.approve': 'You approved hardware work', 'hardware.reject': 'You rejected hardware work',
   'hardware.void': 'Hardware approval voided', 'hardware.start': 'Hardware work started', 'hardware.finish': 'Hardware work ended', 'bench.report': 'Bench result reported by you',
@@ -81,6 +85,9 @@ function ActiveProject({ project: p, agents }: { project: ProjectWork; agents?: 
   )
 }
 
+const CHECKS = [['SimulationReport', 'Simulation'], ['TestReport', 'Logic tests on this computer'], ['AuditReport', 'Audit on paper']]
+const COUNTED = ['running', 'pending', 'failed', 'blocked'] as const
+
 const Rows = ({ children }: { children: ReactNode }) => <ul className="divide-y divide-line/60">{children}</ul>
 
 export function CommandCenter() {
@@ -89,11 +96,14 @@ export function CommandCenter() {
   const agents = useLoad<Agent[]>('/agents')
   const events = useLoad<LogEvent[]>('/events?limit=8')
   const settings = useLoad<Settings>('/settings')
+  const tools = useLoad<Capability[]>('/capabilities')
   // Usage and events change with the work, so they follow its rhythm instead of polling on their own.
   const stamp = projects?.map((p) => `${p.id} ${p.updated_at} ${p.results.length} ${p.tasks.map((t) => t.status)}`).join() ?? ''
   useOnChange(stamp, () => { void overview.reload(); void events.reload() })
   const o = overview.data
   const problem = error ?? overview.error ?? events.error ?? agents.error
+
+  const results = projects?.flatMap((p) => p.results.map((r) => ({ p, r }))).sort((a, b) => Date.parse(b.r.created_at) - Date.parse(a.r.created_at)) ?? []
 
   const waiting: Waiting[] = [
     ...(projects ?? []).flatMap((p) => p.results.filter((r) => r.needs_decision).map((r): Waiting => (
@@ -103,42 +113,59 @@ export function CommandCenter() {
       where: h.project_name, link: '#/safety', action: 'Open the safety center' })),
     ...(projects ?? []).flatMap((p) => p.tasks.filter((t) => t.status === 'failed').map((t): Waiting => (
       { key: t.id, tone: 'bad', what: `Failed: ${t.title}`, where: p.name, note: t.note, link: `#/projects/${p.id}/plan`, action: 'Open the plan' }))),
+    ...(projects ?? []).flatMap((p): Waiting[] => {
+      const audit = results.find((x) => x.p === p && x.r.type === 'AuditReport')?.r
+      return audit?.state === 'problems_found' ? [{ key: audit.id, tone: 'bad', what: 'The audit found problems', where: p.name, note: `version ${audit.version}`, link: `#/workspace/${p.id}/${audit.id}`, action: 'Read the audit' }] : []
+    }),
+    ...(projects ?? []).flatMap((p): Waiting[] => {
+      const blocked = p.tasks.filter((t) => t.status === 'blocked') // one line per project: one cause often blocks many
+      return blocked.length ? [{ key: `blocked ${p.id}`, tone: 'warn', what: `${blocked.length} ${blocked.length === 1 ? 'task is' : 'tasks are'} blocked`, where: p.name, note: blocked[0].note, link: `#/projects/${p.id}/plan`, action: 'Open the plan' }] : []
+    }),
     ...(o && !o.default_model ? [{ key: 'model', tone: 'warn' as const, what: 'No AI model is chosen', note: 'Agents that need a model cannot work', link: '#/settings', action: 'Choose a model' }] : []),
   ]
   const active = projects?.find((p) => p.tasks.some((t) => isActive(t.status))) ?? projects?.find((p) => p.tasks.length)
   const working = projects?.flatMap((p) => p.tasks.filter((t) => t.status === 'running').map((t) => ({ p, t }))) ?? []
-  const results = projects?.flatMap((p) => p.results.map((r) => ({ p, r }))).sort((a, b) => Date.parse(b.r.created_at) - Date.parse(a.r.created_at)).slice(0, 6) ?? []
+  const count = (status: Task['status']) => projects?.flatMap((p) => p.tasks).filter((t) => t.status === status).length ?? 0
+  const ready = agents.data?.filter((a) => a.ready)
+  const headline = !projects ? (error ? 'Not connected' : 'Connecting') : working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} at the forge`
+    : waiting.length ? `${waiting.length} ${waiting.length === 1 ? 'thing needs' : 'things need'} you` : projects.length ? 'The forge is ready' : 'What will you build?'
+  // Who hands work to whom in the plan shown below. The key of a task leads to its agent.
+  const links = active?.tasks.flatMap((t) => t.needs.flatMap((key) => {
+    const from = active.tasks.find((x) => x.key === key)?.agent
+    return from && from !== t.agent ? [{ from, to: t.agent, live: t.status === 'running' }] : []
+  })) ?? []
 
   return (
-    <Page title="Command center" about={settings.data?.operator_name && `Welcome back, ${settings.data.operator_name}`}>
-      <Problem retry={() => { void reload(); void overview.reload(); void events.reload(); void agents.reload() }}>{problem}</Problem>
-      {(waiting.length > 0 || (projects && o && !problem)) && <Attention items={waiting} />}
-      <details className="panel !py-2.5" open={projects?.length === 0}>
-        <summary><h2 className="inline">Start an invention</h2></summary>
-        <div className="pt-3 pb-1.5"><NewProjectForm /></div>
-      </details>
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] 2xl:grid-cols-[minmax(0,1fr)_23rem_23rem]">
-        <div className="min-w-0 space-y-4">
-          {!projects && !error && <Panel title="Active project"><Loading what="Loading projects" /></Panel>}
-          {active && <ActiveProject project={active} agents={agents.data} />}
-          {projects && (
-            <Panel title="Recent projects" action={<a className="link" href="#/projects">All projects</a>}>
-              {!projects.length && <Empty>No projects yet. Create the first one above.</Empty>}
-              <Rows>
-                {projects.slice(0, 6).map((p) => (
-                  <li key={p.id} className="grid gap-x-4 gap-y-1 py-2 md:grid-cols-[minmax(0,1fr)_10rem_9rem]">
-                    <div className="min-w-0"><a className="block truncate font-medium hover:text-accent" href={`#/projects/${p.id}`}>{p.name}</a><p className="truncate text-xs text-dim" title={stage(p)}>{stage(p)}</p></div>
-                    <StatusText status={p.status} />
-                    {p.tasks.length > 0 && <Progress tasks={p.tasks} label={p.name} />}
-                  </li>
-                ))}
-              </Rows>
-            </Panel>
-          )}
+    <div className="animate-rise space-y-5">
+      <section aria-label="Dagsmith now" className="relative grid overflow-hidden rounded-xl border border-line bg-ink/60 lg:min-h-[27rem] lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+        <div className="relative z-10 flex flex-col justify-center gap-5 p-6 lg:p-8">
+          <div>
+            <h1 className="!text-base !font-medium text-dim">Command center</h1>
+            <p className="font-display text-4xl leading-tight font-semibold text-balance xl:text-5xl">{headline}</p>
+            <p className="mt-3 max-w-prose text-dim">{settings.data?.operator_name && `Welcome back, ${settings.data.operator_name}. `}{active && (working.length ? `Working on: ${stage(active)}` : `${active.name}: ${stage(active)}`)}</p>
+          </div>
+          <details className="group" open={projects?.length === 0}>
+            <summary className="btn-main list-none text-base group-open:mb-4 [&::-webkit-details-marker]:hidden">Start an invention</summary>
+            <NewProjectForm />
+          </details>
         </div>
+        <div className="relative h-72 lg:h-auto">
+          {ready && projects && <Suspense fallback={null}><CoreHologram links={links}
+            nodes={ready.map((a) => ({ id: a.id, name: a.name, inner: a.discipline === 'Dagsmith Core', state: activity(a.id, projects).state }))} /></Suspense>}
+        </div>
+      </section>
+      <Problem retry={() => { void reload(); void overview.reload(); void events.reload(); void agents.reload(); void tools.reload() }}>{problem}</Problem>
+      {(waiting.length > 0 || (projects && o && !problem)) && <Attention items={waiting} />}
+      {!projects && !error && <Panel title="Active project"><Loading what="Loading projects" /></Panel>}
+      {active && <ActiveProject project={active} agents={agents.data} />}
+      <div className="grid items-start gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4">
           {projects && (
             <Panel title="Agents working now">
+              <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                {COUNTED.map((s) => <Badge key={s} tone={count(s) ? TASK[s].tone : 'dim'} open={!count(s)} live={s === 'running' && count(s) > 0}>{s === 'running' ? 'Running' : TASK[s].label} {count(s)}</Badge>)}
+                <span className="text-dim">Idle agents: {ready ? `${ready.filter((a) => activity(a.id, projects).state === 'idle').length} of ${ready.length}` : 'Not known'}</span>
+              </div>
               {!working.length && <p className="text-dim">No agent is working.</p>}
               <Rows>
                 {working.map(({ p, t }) => (
@@ -153,10 +180,59 @@ export function CommandCenter() {
             </Panel>
           )}
           {projects && (
+            <Panel title="Recent projects" action={<a className="link" href="#/projects">All projects</a>}>
+              {!projects.length && <Empty>No projects yet. Create the first one above.</Empty>}
+              <Rows>
+                {projects.slice(0, 6).map((p) => (
+                  <li key={p.id} className="grid gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(0,1fr)_9rem]">
+                    <div className="min-w-0"><a className="block truncate font-medium hover:text-accent" href={`#/projects/${p.id}`}>{p.name}</a><p className="truncate text-xs text-dim" title={stage(p)}>{stage(p)}</p></div>
+                    <StatusText status={p.status} />
+                    {p.tasks.length > 0 && <Progress tasks={p.tasks} label={p.name} />}
+                  </li>
+                ))}
+              </Rows>
+            </Panel>
+          )}
+          <Panel title="System">
+            {o ? (
+              <Facts rows={[
+                ['AI model', o.default_model ?? <a key="m" className="text-warn underline" href="#/settings">Choose a model</a>],
+                ['Tools found', tools.data ? `${tools.data.filter((t) => t.status === 'available').length} of ${tools.data.length}` : tools.error ? 'Not known' : 'Looking…'],
+                ['AI requests', o.ai_usage.calls.toLocaleString()],
+                ['Tokens in / out', `${o.ai_usage.tokens_in.toLocaleString()} / ${o.ai_usage.tokens_out.toLocaleString()}`],
+                ['Known AI cost', (o.ai_usage.cost_usd === null ? 'No prices set' : `$${o.ai_usage.cost_usd.toFixed(4)}`)
+                  + (o.ai_usage.cost_usd !== null && o.ai_usage.calls_without_price > 0 ? `, ${o.ai_usage.calls_without_price} requests have no price` : '')],
+                ['Free disk space', `${o.system.disk_free_gb} GB`],
+                ['Computer', o.system.os],
+              ]} />
+            ) : !overview.error && <Loading what="Loading system facts" />}
+            {o?.default_model && <p className="mt-2 text-xs text-dim">The model is chosen. Dagsmith does not know if it answers until you test it in <a className="link" href="#/settings">Settings</a>.</p>}
+            <p className="mt-2 text-xs text-dim">Dagsmith does not measure processor, memory, graphics card or temperature.</p>
+          </Panel>
+        </div>
+        <div className="min-w-0 space-y-4">
+          {projects && (
+            <Panel title="Latest checks">
+              <Rows>
+                {CHECKS.map(([type, label]) => {
+                  const found = results.find((x) => x.r.type === type)
+                  return (
+                    <li key={type} className="py-2">
+                      <p className="flex justify-between gap-3"><span className="font-medium">{label}</span>{!found ? <span className="text-dim">None yet</span>
+                        : <a className="link shrink-0" href={`#/workspace/${found.p.id}/${found.r.id}`} aria-label={`Open ${typeName(type)}, version ${found.r.version}`}>Open v{found.r.version}</a>}</p>
+                      {found && <><p className="truncate text-xs text-dim">{found.p.name}, {ago(found.r.created_at)}</p>
+                        <p className={`text-xs ${found.r.state === 'problems_found' ? 'text-bad' : ''}`}>{PROOF[found.r.state] ?? words(found.r.state)}</p></>}
+                    </li>
+                  )
+                })}
+              </Rows>
+            </Panel>
+          )}
+          {projects && (
             <Panel title="Recent results">
               {!results.length && <p className="text-dim">No results yet.</p>}
               <Rows>
-                {results.map(({ p, r }) => (
+                {results.slice(0, 6).map(({ p, r }) => (
                   <li key={r.id} className="py-2">
                     <div className="flex justify-between gap-3"><a className="link min-w-0 truncate font-medium" href={`#/workspace/${p.id}/${r.id}`}>{typeName(r.type)} <span className="font-mono text-xs">v{r.version}</span></a>
                       <time className="shrink-0 text-xs leading-5 text-dim" dateTime={r.created_at} title={when(r.created_at)}>{ago(r.created_at)}</time></div>
@@ -168,24 +244,10 @@ export function CommandCenter() {
             </Panel>
           )}
         </div>
-        <div className="grid min-w-0 items-start gap-4 xl:col-span-2 xl:grid-cols-2 2xl:col-span-1 2xl:grid-cols-1">
+        <div className="min-w-0 space-y-4">
           <Panel title="Recent activity">{events.data ? <EventList events={events.data} projects={projects} /> : !events.error && <Loading what="Loading activity" />}</Panel>
-          <Panel title="System">
-            {o ? (
-              <Facts rows={[
-                ['AI model', o.default_model ?? <a key="m" className="text-warn underline" href="#/settings">Choose a model</a>],
-                ['AI requests', o.ai_usage.calls.toLocaleString()],
-                ['Tokens in / out', `${o.ai_usage.tokens_in.toLocaleString()} / ${o.ai_usage.tokens_out.toLocaleString()}`],
-                ['Known AI cost', (o.ai_usage.cost_usd === null ? 'No prices set' : `$${o.ai_usage.cost_usd.toFixed(4)}`)
-                  + (o.ai_usage.cost_usd !== null && o.ai_usage.calls_without_price > 0 ? `, ${o.ai_usage.calls_without_price} requests have no price` : '')],
-                ['Free disk space', `${o.system.disk_free_gb} GB`],
-                ['Computer', o.system.os],
-              ]} />
-            ) : !overview.error && <Loading what="Loading system facts" />}
-            <p className="mt-2 text-xs text-dim">Dagsmith does not measure processor, memory, graphics card or temperature.</p>
-          </Panel>
         </div>
       </div>
-    </Page>
+    </div>
   )
 }
