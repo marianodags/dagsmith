@@ -150,23 +150,27 @@ test('an inspection has no result until the person picks one', async () => {
 
 
 test('a test run can download its generated JUnit report with the API token in the header', async () => {
-  const create = vi.fn(() => 'blob:test-report')
+  let resolveCreated!: () => void
+  const created = new Promise<void>((resolve) => { resolveCreated = resolve })
+  const create = vi.fn(() => {
+    resolveCreated()
+    return 'blob:test-report'
+  })
   const revoke = vi.fn()
   vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke })
   render(<TestRuns project={project} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Show the run' }))
   const timers = vi.spyOn(window, 'setTimeout')
   fireEvent.click(await screen.findByRole('button', { name: 'Download JUnit XML' }))
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/test-runs/t1/junit.xml', {
+  // This promise resumes only after createObjectURL and the download's synchronous
+  // continuation have completed, including registration of the cleanup timer.
+  await created
+  expect(fetch).toHaveBeenCalledWith('/api/test-runs/t1/junit.xml', {
     headers: { Authorization: 'Bearer test-token' },
-  }))
-  // Fetch is observable before response.blob() and createObjectURL() finish.
-  await vi.waitFor(() => expect(create).toHaveBeenCalled())
-  // createObjectURL runs before the download anchor is clicked and the cleanup timer is registered.
-  // Wait for the complete sequence instead of racing the next synchronous statements.
-  await vi.waitFor(() => expect(timers).toHaveBeenCalledWith(expect.any(Function), 1000))
+  })
+  expect(timers).toHaveBeenCalledWith(expect.any(Function), 1000)
   expect(revoke).not.toHaveBeenCalled()
-  // The download cleanup is deliberately deferred so the browser can consume the blob URL.
+  // Invoke the download's deferred cleanup, not a waitFor helper's own timer.
   const cleanup = timers.mock.calls.find(([, delay]) => delay === 1000)?.[0]
   expect(typeof cleanup).toBe('function')
   if (typeof cleanup === 'function') cleanup()
