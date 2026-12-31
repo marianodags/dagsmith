@@ -272,7 +272,11 @@ def test_apply_finishes_an_exact_branch_left_by_a_crash(client, started, repo, b
     assert decide(client, change, reason="Reviewed before simulated crash").json()["status"] == "approved"
 
     ref = f"refs/heads/{change['branch']}"
-    git(repo, "update-ref", ref, change["commit_sha"], "0" * 40)  # crash after Git, before the database commit
+    # Reproduce the exact point after apply fetched Dagsmith's approved commit
+    # into the owner's repository, but before it recorded the database state.
+    own_copy = config.DATA / "changes" / f"{made['id']}.git"
+    git(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", str(own_copy), ref)
+    git(repo, "update-ref", ref, change["commit_sha"], "0" * 40)
 
     result = step(client, change, "apply")
     assert result.status_code == 200, result.text
@@ -524,7 +528,11 @@ def test_orphaned_release_folder_is_reported_and_never_deleted(client, tested):
 
     response = release(client, pid, change)
     assert response.status_code == 409
-    assert "unrecorded release folder" in response.text and str(orphan) in response.text and "Move it yourself" in response.text
+    detail = response.json()["detail"]
+    assert "unrecorded release folder" in detail and "Move it yourself" in detail
+    reported_path = detail.split("in the way: ", 1)[1].split(". Move it yourself", 1)[0]
+    # Windows may report an 8.3 alias; compare filesystem identity, not spelling.
+    assert Path(reported_path).samefile(orphan)
     assert marker.read_text(encoding="utf-8") == "leave this folder alone"
 
 
