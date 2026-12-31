@@ -26,7 +26,7 @@ test('a valid start-link token replaces the saved token', async () => {
 test('a refused start-link token does not replace the saved token', async () => {
   localStorage.setItem(TOKEN, 'old-good-token')
   location.hash = '#token=wrong-token'
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response))
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 }) as Response))
 
   await takeToken()
 
@@ -38,6 +38,17 @@ test('a network failure keeps the old token and leaves the link available to ret
   localStorage.setItem(TOKEN, 'old-good-token')
   location.hash = '#token=possibly-good-token'
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+
+  await takeToken()
+
+  expect(localStorage.getItem(TOKEN)).toBe('old-good-token')
+  expect(location.hash).toBe('#token=possibly-good-token')
+})
+
+test('a temporary server error keeps the old token and the link available to retry', async () => {
+  localStorage.setItem(TOKEN, 'old-good-token')
+  location.hash = '#token=possibly-good-token'
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503 }) as Response))
 
   await takeToken()
 

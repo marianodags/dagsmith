@@ -9,6 +9,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -691,3 +692,26 @@ def test_a_repository_with_change_history_cannot_be_unlinked(client, repo):
     assert response.status_code == 409 and "history" in response.text.lower()
     assert repo.is_dir() and git(repo, "rev-parse", "HEAD")
     assert client.get(f"/api/changes/{change['id']}").status_code == 200
+
+
+def test_repositories_report_history_outside_the_200_newest_test_runs(client, repo, tmp_path, dbs):
+    project = make(client)
+    linked = add(client, project["id"], repo)
+    other_folder = tmp_path / "other"
+    other_folder.mkdir()
+    git(other_folder, "init", "-q", "-b", "main")
+    (other_folder / "app.py").write_text("value = 0\n", encoding="utf-8")
+    git(other_folder, "add", "-A")
+    git(other_folder, "commit", "-qm", "First")
+    other = add(client, project["id"], other_folder)
+    now = datetime.now(timezone.utc)
+    common = {"project_id": project["id"], "change_id": None, "commit_sha": "a" * 40, "tree_sha256": "", "command": [], "image": "",
+              "limits": {}, "seconds": 0.0, "exit_code": 0, "timed_out": False, "state": "passed", "detail": "", "output": "", "tests": []}
+    dbs.add_all([db.TestRun(id=f"new{i:03d}", repository_id=other["id"], started_at=now + timedelta(seconds=i), **common) for i in range(200)])
+    dbs.add(db.TestRun(id="old", repository_id=linked["id"], started_at=now - timedelta(days=1), **common))
+    dbs.commit()
+    runs = client.get(f"/api/projects/{project['id']}/test-runs").json()
+    assert len(runs) == 200 and all(run["repository_id"] == other["id"] for run in runs)
+    listed = {item["id"]: item for item in client.get(f"/api/projects/{project['id']}/repositories").json()}
+    assert listed[linked["id"]]["has_history"] is True
+    assert client.delete(f"/api/repositories/{linked['id']}").status_code == 409

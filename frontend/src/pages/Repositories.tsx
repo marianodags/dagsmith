@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { call, downloadFile, useLoad, type Project } from '../api'
 import { Copyable, Table } from '../components/Table'
 import { Badge, Confirm, Empty, Facts, Field, Loading, Panel, Problem, useAction, when, words, type Tone } from '../ui'
 import type { Requirement } from './Sdlc'
 
-type RepositoryLine = { id: string; name: string; path: string; created_by: string; created_at: string }
+type RepositoryLine = { id: string; name: string; path: string; created_by: string; created_at: string; has_history: boolean }
 type Repository = RepositoryLine & {
   problem: string; branch: string | null; head: string | null; changed: { state: string; path: string }[]; changed_total: number
   branches: { name: string; commit: string }[]; commits: { commit: string; author: string; at: string; subject: string }[]
@@ -86,17 +86,35 @@ function RepositoryDetails({ id, tested }: { id: string; tested: () => void }) {
   )
 }
 
+type ProposedFile = { id: number; path: string; text: string; remove: boolean }
 function ProposeForm({ repositories, requirements, reload }: { repositories: RepositoryLine[]; requirements: Requirement[]; reload: () => Promise<void> }) {
   const action = useAction()
-  const [files, setFiles] = useState([{ path: '', text: '', remove: false }])
+  const nextFile = useRef(1)
+  const [files, setFiles] = useState<ProposedFile[]>([{ id: 0, path: '', text: '', remove: false }])
   const [linked, setLinked] = useState<string[]>([])
   const [fileError, setFileError] = useState('')
-  const edit = (i: number, more: Partial<(typeof files)[number]>) => setFiles(files.map((f, j) => (j === i ? { ...f, ...more } : f)))
+  const reads = useRef<Record<number, number>>({})
+  const edit = (i: number, more: Partial<ProposedFile>) => setFiles((prev) => prev.map((f, j) => (j === i ? { ...f, ...more } : f)))
+  const readFile = (row: ProposedFile, file: File) => {
+    const ticket = (reads.current[row.id] ?? 0) + 1
+    reads.current[row.id] = ticket
+    void file.text().then((text) => {
+      if (reads.current[row.id] !== ticket) return
+      setFiles((prev) => prev.map((x) => (x.id === row.id ? { ...x, path: x.path || file.name, text } : x)))
+    }).catch(() => {
+      if (reads.current[row.id] === ticket) setFileError(`Could not read ${file.name} as text.`)
+    })
+  }
+  const drop = (id: number) => {
+    delete reads.current[id]
+    setFiles((prev) => prev.filter((x) => x.id !== id))
+  }
   const propose = action.submit(async (f) => {
     await call(`/repositories/${f.repository}/changes`, 'POST', {
       title: f.title, base: f.base, requirement_ids: linked, files: files.map((x) => ({ path: x.path, text: x.remove ? null : x.text })),
     })
-    setFiles([{ path: '', text: '', remove: false }])
+    reads.current = {}
+    setFiles([{ id: nextFile.current++, path: '', text: '', remove: false }])
     await reload()
   })
   return (
@@ -116,23 +134,28 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
         </fieldset>
       )}
       {files.map((f, i) => (
-        <div key={i} className="space-y-2 rounded border border-line/70 p-3">
+        <div key={f.id} className="space-y-2 rounded border border-line/70 p-3">
           <Field label={`File ${i + 1}`} hint="A path inside the repository, such as src/main.py"><input required maxLength={400} value={f.path} onChange={(e) => edit(i, { path: e.target.value })} /></Field>
           {!f.remove && <Field label={`Choose a text file ${i + 1}`} hint="Loads the whole file into the proposal. Maximum 150 KB.">
             <input type="file" accept=".py,.js,.jsx,.mjs,.ts,.tsx,.html,.css,.c,.h,.cpp,.hpp,.ino,.java,.kt,.go,.rs,.rb,.php,.swift,.sql,.sh,.ps1,.bat,.cmd,.md,.json,.yml,.yaml,.toml,.xml,.txt" onChange={(e) => {
               const file = e.target.files?.[0]
               if (!file) return
-              if (file.size > 150_000) { setFileError(`${file.name} is larger than 150 KB. Choose a smaller text file.`); e.currentTarget.value = ''; return }
+              e.target.value = ''
+              if (file.size > 150_000) {
+                reads.current[f.id] = (reads.current[f.id] ?? 0) + 1
+                setFileError(`${file.name} is larger than 150 KB. Choose a smaller text file.`)
+                return
+              }
               setFileError('')
-              void file.text().then((text) => edit(i, { path: f.path || file.name, text })).catch(() => setFileError(`Could not read ${file.name} as text.`))
+              readFile(f, file)
             }} />
           </Field>}
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.remove} onChange={(e) => edit(i, { remove: e.target.checked })} />Delete this file</label>
           {!f.remove && <Field label={`Whole new text of file ${i + 1}`}><textarea rows={6} className="font-mono text-xs" spellCheck={false} value={f.text} onChange={(e) => edit(i, { text: e.target.value })} /></Field>}
-          {files.length > 1 && <button type="button" className="btn" onClick={() => setFiles(files.filter((_, j) => j !== i))}>Leave out file {i + 1}</button>}
+          {files.length > 1 && <button type="button" className="btn" onClick={() => drop(f.id)}>Leave out file {i + 1}</button>}
         </div>
       ))}
-      <button type="button" className="btn" onClick={() => setFiles([...files, { path: '', text: '', remove: false }])}>Add another file</button>
+      <button type="button" className="btn" onClick={() => setFiles((prev) => [...prev, { id: nextFile.current++, path: '', text: '', remove: false }])}>Add another file</button>
       <Problem>{fileError}</Problem>
       <Problem>{action.error}</Problem>
       <button type="submit" className="btn-main" disabled={action.busy}>{action.busy ? 'Working…' : 'Propose change'}</button>
@@ -226,12 +249,12 @@ export function CodeChanges({ project }: { project: Project }) {
                 <p className="min-w-0 break-words font-medium">{r.name} <span className="text-xs text-dim">{r.path}</span></p>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className="btn" aria-expanded={repo === r.id} onClick={() => setRepo(repo === r.id ? undefined : r.id)}>{repo === r.id ? 'Close' : `Look at ${r.name}`}</button>
-                  {changes.data && runs.data && !(changes.data.some((change) => change.repository_id === r.id) || runs.data.some((run) => run.repository_id === r.id)) && (
+                  {!r.has_history && (
                     <button type="button" className="btn" disabled={removeAction.busy} onClick={() => void removeAction.run(() => call(`/repositories/${r.id}`, 'DELETE').then(async () => { await Promise.all([repos.reload(), changes.reload(), runs.reload()]) }))}>
                       {removeAction.busy ? 'Removing…' : 'Remove link'}
                     </button>
                   )}
-                  {changes.data && runs.data && (changes.data.some((change) => change.repository_id === r.id) || runs.data.some((run) => run.repository_id === r.id)) && (
+                  {r.has_history && (
                     <span className="self-center text-xs text-dim">Removal locked: change or test history exists.</span>
                   )}
                 </div>

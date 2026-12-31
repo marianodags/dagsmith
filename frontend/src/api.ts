@@ -50,20 +50,19 @@ export const TOKEN = 'dagsmith-token'
 export async function takeToken() {
   const found = /^#token=([\w-]+)$/.exec(location.hash)
   if (!found) return
-  let answered = false
   try {
     // A stalled API must not keep the React application from starting forever.
     const response = await fetch('/api/overview', {
       headers: { Authorization: `Bearer ${found[1]}` },
       signal: AbortSignal.timeout(5000),
     })
-    answered = true
     if (response.ok) localStorage.setItem(TOKEN, found[1])
+    else if (response.status !== 401) return // not a refusal: keep the old token and the link to retry
   } catch {
     // The server may not be ready yet. Keep the old token and leave the link available to retry.
     return
   }
-  if (answered) history.replaceState(null, '', `${location.pathname}${location.search}#/`)
+  history.replaceState(null, '', `${location.pathname}${location.search}#/`)
 }
 
 export async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {

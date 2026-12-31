@@ -264,6 +264,7 @@ class RepositoryLine(BaseModel):
     path: str
     created_by: str
     created_at: str
+    has_history: bool = False
 
 
 class RepositoryOut(RepositoryLine):
@@ -500,13 +501,23 @@ def add_repository(project_id: str, body: RepositoryIn, db: DB) -> RepositoryOut
     db.add(row)
     audit(db, "repository.add", SafetyClass.READ_ONLY, "ok", f"{folder} at {facts['head']}", project_id)
     db.commit()
-    return _out(row, RepositoryOut, problem="", **facts)
+    return _out(row, RepositoryOut, problem="", has_history=False, **facts)
+
+
+def _history_ids(db: Session, repository_ids: list[str]) -> set[str]:
+    if not repository_ids:
+        return set()
+    changes = db.scalars(select(ChangeProposal.repository_id).where(ChangeProposal.repository_id.in_(repository_ids)).distinct())
+    runs = db.scalars(select(TestRun.repository_id).where(TestRun.repository_id.in_(repository_ids)).distinct())
+    return set(changes) | set(runs)
 
 
 @router.get("/projects/{project_id}/repositories")
 def list_repositories(project_id: str, db: DB) -> list[RepositoryLine]:
     sdlc.project_or_404(db, project_id)
-    return [_out(r, RepositoryLine) for r in db.scalars(select(Repository).where(Repository.project_id == project_id).order_by(Repository.created_at, Repository.id))]
+    rows = list(db.scalars(select(Repository).where(Repository.project_id == project_id).order_by(Repository.created_at, Repository.id)))
+    with_history = _history_ids(db, [r.id for r in rows])
+    return [_out(r, RepositoryLine, has_history=r.id in with_history) for r in rows]
 
 
 @router.get("/repositories/{repository_id}")
@@ -516,16 +527,14 @@ def get_repository(repository_id: str, db: DB) -> RepositoryOut:
         facts = _look(_here(row))
     except HTTPException as e:
         facts = {"problem": str(e.detail)}
-    return RepositoryOut(**_out(row, RepositoryLine).model_dump(), **facts)
+    return RepositoryOut(**_out(row, RepositoryLine, has_history=bool(_history_ids(db, [row.id]))).model_dump(), **facts)
 
 
 @router.delete("/repositories/{repository_id}", status_code=204)
 def remove_repository(repository_id: str, db: DB) -> Response:
     """Remove only Dagsmith's link. The folder on disk is never touched."""
     row = _row(db, Repository, repository_id, "Repository")
-    has_changes = db.scalar(select(ChangeProposal.id).where(ChangeProposal.repository_id == row.id).limit(1))
-    has_runs = db.scalar(select(TestRun.id).where(TestRun.repository_id == row.id).limit(1))
-    if has_changes or has_runs:
+    if _history_ids(db, [row.id]):
         raise HTTPException(409, "This repository has change proposals or test runs. Keep it linked so their history remains available")
     db.delete(row)
     audit(db, "repository.remove", SafetyClass.FILE_MODIFICATION, "ok",

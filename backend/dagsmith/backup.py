@@ -66,9 +66,12 @@ def create() -> Path:
             # Pair the database snapshot with the immutable commits it records.
             with repositories._writing:
                 with closing(sqlite3.connect(copy)) as snapshot:
+                    has_changes = snapshot.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_proposals'"
+                    ).fetchone()
                     changes = snapshot.execute(
                         "SELECT id, repository_id, branch, commit_sha FROM change_proposals ORDER BY id"
-                    ).fetchall()
+                    ).fetchall() if has_changes else []
                 for change_id, repository_id, branch, commit_sha in changes:
                     if (not re.fullmatch(r"[0-9a-f]{32}", change_id or "") or
                             not re.fullmatch(r"[0-9a-f]{32}", repository_id or "") or
@@ -81,14 +84,17 @@ def create() -> Path:
                         raise RuntimeError(f"The own Git copy for change {change_id} is missing; no backup was made")
                     if odd := repositories._odd(git):
                         raise RuntimeError(f"The own Git copy for change {change_id} has an unsafe setting ({odd}); no backup was made")
-                    found = _git(["--git-dir", str(git), "rev-parse", "--verify", "--quiet", ref])
-                    if found != commit_sha:
-                        raise RuntimeError(f"Change {change_id} is missing its exact commit in Dagsmith's own Git copy; no backup was made")
-                    bundle = Path(temp) / f"{change_id}.bundle"
-                    _git(["--git-dir", str(git), "bundle", "create", str(bundle), ref], timeout=600)
-                    if not bundle.is_file():
-                        raise RuntimeError(f"Could not back up Git history for change {change_id}")
-                    heads = _git(["--git-dir", str(git), "bundle", "list-heads", str(bundle)])
+                    try:
+                        found = _bundle_git(git, "rev-parse", "--verify", "--quiet", ref)
+                        if found != commit_sha:
+                            raise RuntimeError(f"Change {change_id} is missing its exact commit in Dagsmith's own Git copy; no backup was made")
+                        bundle = Path(temp) / f"{change_id}.bundle"
+                        _bundle_git(git, "bundle", "create", str(bundle), ref, timeout=600)
+                        if not bundle.is_file():
+                            raise RuntimeError(f"Could not back up Git history for change {change_id}")
+                        heads = _bundle_git(git, "bundle", "list-heads", str(bundle))
+                    except ValueError as e:
+                        raise RuntimeError(str(e)) from e
                     if heads.split()[:2] != [commit_sha, ref]:
                         raise RuntimeError(f"The Git bundle for change {change_id} does not identify its recorded commit")
                     z.write(bundle, f"data/change-bundles/{change_id}.bundle")
@@ -132,17 +138,17 @@ def restore(file: Path, home: Path) -> None:
             if not _healthy(restored_db):
                 raise ValueError("The database in this backup is damaged or empty")
             _restore_change_bundles(restored_db, home / "data/change-bundles", home / "data/changes")
-        except (ValueError, OSError, zipfile.BadZipFile, zlib.error):
+        except (ValueError, OSError, sqlite3.Error, zipfile.BadZipFile, zlib.error):
             shutil.rmtree(home, ignore_errors=True)  # it was new or empty, so everything in it came from this backup
             raise
 
 
 
-def _git(args: list[str], *, timeout: int = 120) -> str:
+def _git(args: list[str], *, timeout: int = 120, doing: str = "restore proposed changes") -> str:
     """Run a fixed Git command without reading caller or repository configuration."""
     exe = shutil.which("git")
     if not exe:
-        raise ValueError("Git is needed to restore proposed changes, but it was not found")
+        raise ValueError(f"Git is needed to {doing}, but it was not found")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
                 "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
@@ -153,16 +159,26 @@ def _git(args: list[str], *, timeout: int = 120) -> str:
                               capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise ValueError(f"Git could not restore a proposed change: {e}") from e
+        raise ValueError(f"Git could not {doing}: {e}") from e
     if done.returncode:
-        raise ValueError(f"Git could not restore a proposed change: {done.stderr.strip()[-300:]}")
+        raise ValueError(f"Git could not {doing}: {done.stderr.strip()[-300:]}")
     return done.stdout.strip()
+
+
+def _bundle_git(git: Path, *args: str, timeout: int = 120) -> str:
+    return _git(["--git-dir", str(git), *args], timeout=timeout, doing="back up proposed changes")
 
 
 def _restore_change_bundles(database: Path, bundle_folder: Path, changes_folder: Path) -> None:
     """Rebuild only recorded change refs. Bundle content is data, never Git configuration."""
-    with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        rows = db.execute("SELECT id, repository_id, branch, commit_sha FROM change_proposals ORDER BY id").fetchall()
+    try:
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            has_changes = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_proposals'"
+            ).fetchone()
+            rows = db.execute("SELECT id, repository_id, branch, commit_sha FROM change_proposals ORDER BY id").fetchall() if has_changes else []
+    except sqlite3.Error as e:
+        raise ValueError(f"The change records in this backup cannot be read: {e}") from e
     expected = {f"{ident}.bundle" for ident, *_ in rows}
     actual = {p.name for p in bundle_folder.glob("*.bundle")} if bundle_folder.exists() else set()
     if actual != expected:
@@ -206,6 +222,9 @@ if __name__ == "__main__":
             sys.exit(f"Nothing was restored. {e}")
         print(f'Restored. To use it: set "DAGSMITH_HOME={Path(sys.argv[3]).resolve()}" and run start.cmd. Type your API keys again if this is another computer.')
     elif len(sys.argv) == 1:
-        print(create())
+        try:
+            print(create())
+        except (RuntimeError, OSError) as e:
+            sys.exit(f"No backup was made. {e}")
     else:
         sys.exit(__doc__)

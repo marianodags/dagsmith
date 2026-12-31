@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { TOKEN, type Project } from '../api'
 import { CodeChanges, Releases, TestRuns, type Change, type TestRun, type TestState } from './Repositories'
@@ -24,7 +24,7 @@ beforeEach(() => {
   localStorage.setItem(TOKEN, 'test-token')
   sent = []
   answers = {
-    '/api/projects/p1/repositories': [{ id: 'r1', name: 'my-app', path: 'C:\\my-app', created_by: 'local user', created_at: at }],
+    '/api/projects/p1/repositories': [{ id: 'r1', name: 'my-app', path: 'C:\\my-app', created_by: 'local user', created_at: at, has_history: true }],
     '/api/projects/p1/requirements?include_history=true': [{ id: 'q1', key: 'REQ-001', title: 'Adds', status: 'approved' }],
     '/api/projects/p1/test-runs': [run], '/api/test-runs/t1': run, '/api/projects/p1/trace-links?active_only=true': [], '/api/projects/p1/inspections': [], '/api/projects/p1/releases': [],
   }
@@ -85,6 +85,33 @@ test('a proposal sends whole files, deletions and requirements', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Propose change' }))
   await vi.waitFor(() => expect(sent).toEqual([{ url: '/api/repositories/r1/changes', body: {
     title: 'Tidy', base: 'HEAD', requirement_ids: ['q1'], files: [{ path: 'a.py', text: 'x = 1\n' }, { path: 'old.py', text: null }] } }]))
+})
+
+test('loading a file does not overwrite changes made while it was being read', async () => {
+  render(<CodeChanges project={project} />)
+  fireEvent.click(await screen.findByText('Propose a change'))
+  let resolveText!: (text: string) => void
+  const file = new File(['ignored'], 'loaded.py', { type: 'text/plain' })
+  Object.defineProperty(file, 'text', { value: () => new Promise<string>((resolve) => { resolveText = resolve }) })
+  fireEvent.change(screen.getByLabelText(/^Choose a text file 1/), { target: { files: [file] } })
+  fireEvent.change(screen.getByLabelText(/^File 1/), { target: { value: 'typed.py' } })
+  resolveText('from file\n')
+  await vi.waitFor(() => expect((screen.getByLabelText('Whole new text of file 1') as HTMLTextAreaElement).value).toBe('from file\n'))
+  expect((screen.getByLabelText(/^File 1/) as HTMLInputElement).value).toBe('typed.py')
+})
+
+test('a file read does not land in another row after the first row is left out', async () => {
+  render(<CodeChanges project={project} />)
+  fireEvent.click(await screen.findByText('Propose a change'))
+  let resolveText!: (text: string) => void
+  const file = new File(['ignored'], 'loaded.py', { type: 'text/plain' })
+  Object.defineProperty(file, 'text', { value: () => new Promise<string>((resolve) => { resolveText = resolve }) })
+  fireEvent.change(screen.getByLabelText(/^Choose a text file 1/), { target: { files: [file] } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add another file' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Leave out file 1' }))
+  await act(async () => { resolveText('old\n'); await Promise.resolve() })
+  expect((screen.getByLabelText(/^File 1/) as HTMLInputElement).value).toBe('')
+  expect((screen.getByLabelText('Whole new text of file 1') as HTMLTextAreaElement).value).toBe('')
 })
 
 test('every test state has its own words, and only a pass is shown as good', async () => {
@@ -200,13 +227,16 @@ test('a test link can be retired only after a reason is supplied', async () => {
 test('an unused repository can be unlinked without removing its folder', async () => {
   answers['/api/projects/p1/changes'] = []
   answers['/api/projects/p1/test-runs'] = []
+  answers['/api/projects/p1/repositories'] = [{ ...(answers['/api/projects/p1/repositories'] as Record<string, unknown>[])[0], has_history: false }]
   render(<CodeChanges project={project} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Remove link' }))
   await vi.waitFor(() => expect(sent).toContainEqual({ url: '/api/repositories/r1', body: undefined }))
 })
 
 
-test('a repository with change or test history cannot be unlinked', async () => {
+test('a repository with history outside the newest test-run list still cannot be unlinked', async () => {
+  answers['/api/projects/p1/changes'] = []
+  answers['/api/projects/p1/test-runs'] = []
   render(<CodeChanges project={project} />)
   await screen.findByRole('button', { name: 'Look at my-app' })
   expect(screen.queryByRole('button', { name: 'Remove link' })).toBeNull()

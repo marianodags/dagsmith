@@ -218,3 +218,56 @@ def test_backup_restores_proposed_and_approved_change_commits_for_testing_and_ap
     applied = subprocess.run(["git", "rev-parse", "--verify", applied_ref], cwd=source, check=True,
                               capture_output=True, text=True).stdout.strip()
     assert applied == second["commit_sha"]
+
+def test_restoring_a_backup_from_before_repositories_keeps_working(client, tmp_path):
+    old_db = tmp_path / "old.db"
+    with closing(sqlite3.connect(old_db)) as con:
+        for table in backup.TABLES:
+            con.execute(f'CREATE TABLE "{table}" (id TEXT)')
+    old = tmp_path / "old.zip"
+    with zipfile.ZipFile(old, "w") as z:
+        z.write(old_db, "data/dagsmith.db")
+    home = tmp_path / "home"
+    backup.restore(old, home)
+    assert (home / "data/dagsmith.db").is_file()
+    assert not (home / "data/changes").exists()
+
+
+def test_an_unreadable_change_table_leaves_no_half_restore(client, tmp_path):
+    damaged_db = tmp_path / "damaged.db"
+    with closing(sqlite3.connect(damaged_db)) as con:
+        for table in backup.TABLES:
+            con.execute(f'CREATE TABLE "{table}" (id TEXT)')
+        con.execute("CREATE TABLE change_proposals (id TEXT)")
+    damaged = tmp_path / "damaged.zip"
+    with zipfile.ZipFile(damaged, "w") as z:
+        z.write(damaged_db, "data/dagsmith.db")
+    home = tmp_path / "home"
+    with pytest.raises(ValueError, match="change records"):
+        backup.restore(damaged, home)
+    assert not home.exists()
+
+
+def test_a_backup_that_cannot_find_git_reports_clearly_and_leaves_no_half_file(client, tmp_path, monkeypatch):
+    project = client.post("/api/projects", json={
+        "name": "Git backup", "lifecycle_type": "software", "project_type": "web_app"
+    }).json()
+    source = tmp_path / "source"
+    source.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=source, check=True)
+    (source / "app.py").write_text("value = 0\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=source, check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "Initial"], cwd=source, check=True)
+    linked = client.post(f"/api/projects/{project['id']}/repositories", json={"path": str(source)}).json()
+    change = client.post(f"/api/repositories/{linked['id']}/changes", json={
+        "title": "Change", "files": [{"path": "app.py", "text": "value = 1\n"}]
+    })
+    assert change.status_code == 201, change.text
+
+    monkeypatch.setattr(backup.shutil, "which", lambda _: None)
+    with pytest.raises(RuntimeError, match="Git is needed to back up proposed changes"):
+        backup.create()
+    assert backup.existing() == []
+    response = client.post("/api/backups")
+    assert response.status_code == 500 and "No backup was made. Git is needed" in response.text
