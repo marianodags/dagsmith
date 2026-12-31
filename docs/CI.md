@@ -4,7 +4,7 @@
 
 ## Triggers and permissions
 
-- Runs on pushes to `main`, pull requests targeting `main`, and manual `workflow_dispatch`.
+- Runs on pushes to `main`, pull requests targeting `main` or `software-lifecycle-readiness`, and manual `workflow_dispatch`.
 - `permissions: contents: read` only. No repository secrets are required.
 - One run per ref; a newer run cancels the older one for the same ref.
 - Jobs run on `windows-latest` because Dagsmith targets Windows: Windows keychain, Job Objects, paths and project-folder checks are part of the product.
