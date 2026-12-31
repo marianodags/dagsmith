@@ -10,8 +10,6 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
-
-import httpx
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
@@ -94,15 +92,11 @@ def fetch(url: str) -> tuple[Path, bool]:
     file = folder / (hashlib.sha256(url.encode()).hexdigest()[:24] + (".pdf" if url.lower().endswith(".pdf") else ".html"))
     if file.exists():
         return file, False
-    body = bytearray()
-    with httpx.stream("GET", url, follow_redirects=True, timeout=40, headers={"User-Agent": "Mozilla/5.0"}) as r:
-        r.raise_for_status()
-        if r.url.scheme != "https":
-            raise ValueError("the site sent Dagsmith on to an address without https")
-        for chunk in r.iter_bytes():
-            body += chunk
-            if len(body) > MAX_BYTES:
-                raise ValueError("the document is too large")
+    # Reuse the component verifier's redirect-by-redirect public-address checks.
+    # Import locally because components imports Document and MAX_BYTES from this module.
+    from .components import fetch as fetch_public_document
+
+    body = fetch_public_document(url)
     if url.lower().endswith(".pdf") and not body.startswith(b"%PDF"):
         raise ValueError("the maker's site did not send a PDF")
     folder.mkdir(parents=True, exist_ok=True)
