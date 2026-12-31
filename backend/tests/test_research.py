@@ -1,4 +1,5 @@
 import pytest
+from types import SimpleNamespace
 
 from dagsmith import components, research
 from dagsmith.base import AgentError
@@ -40,7 +41,7 @@ def test_component_fetch_checks_a_redirect_before_opening_its_target(monkeypatch
 
     class Redirect:
         has_redirect_location = True
-        next_request = type("Request", (), {"url": "https://127.0.0.1/private"})()
+        next_request = SimpleNamespace(url="https://127.0.0.1/private")
 
         def __enter__(self):
             return self
