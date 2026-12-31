@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from sqlalchemy.orm import Session
 
 from dagsmith import backup, config, db, pcb, projects, reference, repositories
 
@@ -165,7 +166,7 @@ def test_backup_restores_proposed_and_approved_change_commits_for_testing_and_ap
     source = tmp_path / "source"
     source.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=source, check=True)
-    (source / "app.py").write_text("def value():\\n    return 0\\n", encoding="utf-8")
+    (source / "app.py").write_text("def value():\n    return 0\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=source, check=True)
     subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                     "commit", "-qm", "Initial"], cwd=source, check=True)
@@ -173,10 +174,10 @@ def test_backup_restores_proposed_and_approved_change_commits_for_testing_and_ap
                                    capture_output=True, text=True).stdout.strip()
     linked = client.post(f"/api/projects/{project['id']}/repositories", json={"path": str(source)}).json()
     first = client.post(f"/api/repositories/{linked['id']}/changes", json={
-        "title": "Proposed edit", "files": [{"path": "app.py", "text": "def value():\\n    return 1\\n"}]
+        "title": "Proposed edit", "files": [{"path": "app.py", "text": "def value():\n    return 1\n"}]
     }).json()
     second = client.post(f"/api/repositories/{linked['id']}/changes", json={
-        "title": "Approved edit", "files": [{"path": "app.py", "text": "def value():\\n    return 2\\n"}]
+        "title": "Approved edit", "files": [{"path": "app.py", "text": "def value():\n    return 2\n"}]
     }).json()
     approved = client.post(f"/api/changes/{second['id']}/decision", json={
         "commit": second["commit_sha"], "approve": True, "accept_untested": True,
