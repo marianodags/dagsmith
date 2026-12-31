@@ -19,7 +19,7 @@ export type ChangeLine = {
 }
 export type Change = ChangeLine & { diff: string; hidden: number }
 export type TestRunLine = {
-  id: string; change_id: string | null; commit_sha: string; tree_sha256: string; image: string; started_at: string; seconds: number
+  id: string; project_id: string; repository_id: string; change_id: string | null; commit_sha: string; tree_sha256: string; image: string; started_at: string; seconds: number
   exit_code: number | null; timed_out: boolean; state: TestState; detail: string; counts: Record<string, number>
 }
 export type TestRun = TestRunLine & { command: string[]; output: string; tests: { name: string; state: string; seconds: number; detail: string }[] }
@@ -204,12 +204,18 @@ const alive = (all?: Requirement[]) => (all ?? []).filter((r) => r.status !== 'r
 export function CodeChanges({ project }: { project: Project }) {
   const repos = useLoad<RepositoryLine[]>(`/projects/${project.id}/repositories`)
   const changes = useLoad<ChangeLine[]>(`/projects/${project.id}/changes`)
+  const runs = useLoad<TestRunLine[]>(`/projects/${project.id}/test-runs`)
   const reqs = useRequirements(project)
   const action = useAction()
+  const removeAction = useAction()
   const [repo, setRepo] = useState<string>(), [open, setOpen] = useState<string>()
   const add = action.submit(async (f) => {
     await call(`/projects/${project.id}/repositories`, 'POST', { path: f.path })
     await repos.reload()
+  })
+  const remove = removeAction.submit(async (f) => {
+    await call(`/repositories/${f.repository}`, 'DELETE')
+    await Promise.all([repos.reload(), changes.reload(), runs.reload()])
   })
   return (
     <div className="space-y-5">
@@ -222,7 +228,17 @@ export function CodeChanges({ project }: { project: Project }) {
             <li key={r.id} className="py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="min-w-0 break-words font-medium">{r.name} <span className="text-xs text-dim">{r.path}</span></p>
-                <button type="button" className="btn" aria-expanded={repo === r.id} onClick={() => setRepo(repo === r.id ? undefined : r.id)}>{repo === r.id ? 'Close' : `Look at ${r.name}`}</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn" aria-expanded={repo === r.id} onClick={() => setRepo(repo === r.id ? undefined : r.id)}>{repo === r.id ? 'Close' : `Look at ${r.name}`}</button>
+                  {changes.data && runs.data && !(changes.data.some((change) => change.repository_id === r.id) || runs.data.some((run) => run.repository_id === r.id)) && (
+                    <button type="button" className="btn" disabled={removeAction.busy} onClick={() => void removeAction.run(() => call(`/repositories/${r.id}`, 'DELETE').then(async () => { await Promise.all([repos.reload(), changes.reload(), runs.reload()]) }))}>
+                      {removeAction.busy ? 'Removing…' : 'Remove link'}
+                    </button>
+                  )}
+                  {changes.data && runs.data && (changes.data.some((change) => change.repository_id === r.id) || runs.data.some((run) => run.repository_id === r.id)) && (
+                    <span className="self-center text-xs text-dim">Removal locked: change or test history exists.</span>
+                  )}
+                </div>
               </div>
               {repo === r.id && <RepositoryDetails id={r.id} tested={() => void changes.reload()} />}
             </li>
@@ -233,6 +249,7 @@ export function CodeChanges({ project }: { project: Project }) {
           <button type="submit" className="btn" disabled={action.busy}>Add repository</button>
         </form>
         <Problem>{action.error}</Problem>
+        <Problem>{removeAction.error}</Problem>
       </Panel>
       <Panel title="Changes">
         <Problem retry={changes.reload}>{changes.error}</Problem>
