@@ -511,6 +511,23 @@ def test_from_requirement_to_release(client, repo, tested, box):
     assert not [path for path in client.app.openapi()["paths"] if "deploy" in path or "push" in path]
 
 
+def test_orphaned_release_folder_is_reported_and_never_deleted(client, tested):
+    pid, made, req, change, run, qa = tested
+    assert link(client, pid, run, req).status_code == 201
+    assert gate(client, qa)["status"] == "passed"
+
+    project_folder = Path(client.get(f"/api/projects/{pid}").json()["folder"])
+    orphan = project_folder / "exports" / "releases" / "1.0.0"
+    orphan.mkdir(parents=True)
+    marker = orphan / "owner-note.txt"
+    marker.write_text("leave this folder alone", encoding="utf-8")
+
+    response = release(client, pid, change)
+    assert response.status_code == 409
+    assert "unrecorded release folder" in response.text and str(orphan) in response.text and "Move it yourself" in response.text
+    assert marker.read_text(encoding="utf-8") == "leave this folder alone"
+
+
 @pytest.mark.parametrize("what", ["run", "requirement", "change", "link"])
 def test_qa_is_stale_when_its_evidence_changes(client, tested, box, what):
     pid, made, req, change, run, qa = tested
