@@ -5,6 +5,7 @@ python -m dagsmith.backup                         makes one
 python -m dagsmith.backup restore FILE FOLDER     unpacks one into a new, empty folder. Nothing is ever overwritten
 """
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -112,7 +113,7 @@ def restore(file: Path, home: Path) -> None:
                    not n.startswith(("data/library/", "data/boards/", "data/reference/", "data/change-bundles/", "projects/"))]:
             raise ValueError(f"This backup holds a file that Dagsmith never puts there, so it was not unpacked: {odd[0][:100]}")
         bundles = [n for n in z.namelist() if n.startswith("data/change-bundles/")]
-        if any(not re.fullmatch(r"data/change-bundles/[0-9a-f]{32}\\.bundle", n) for n in bundles):
+        if any(not re.fullmatch(r"data/change-bundles/[0-9a-f]{32}\.bundle", n) for n in bundles):
             raise ValueError("This backup has a Git bundle with an invalid name, so it was not unpacked")
         if any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist()):
             raise ValueError("This backup holds a link to another place. Dagsmith never makes one, so it was not unpacked")
