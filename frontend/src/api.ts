@@ -52,7 +52,11 @@ export async function takeToken() {
   if (!found) return
   let answered = false
   try {
-    const response = await fetch('/api/overview', { headers: { Authorization: `Bearer ${found[1]}` } })
+    // A stalled API must not keep the React application from starting forever.
+    const response = await fetch('/api/overview', {
+      headers: { Authorization: `Bearer ${found[1]}` },
+      signal: AbortSignal.timeout(5000),
+    })
     answered = true
     if (response.ok) localStorage.setItem(TOKEN, found[1])
   } catch {
@@ -99,7 +103,8 @@ export async function downloadFile(path: string, filename: string) {
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
-  URL.revokeObjectURL(url)
+  // Let the browser begin consuming the download before releasing its blob URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function useLoad<T>(path: string) {
