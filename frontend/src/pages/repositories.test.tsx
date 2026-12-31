@@ -155,6 +155,7 @@ test('a test run can download its generated JUnit report with the API token in t
   vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke })
   render(<TestRuns project={project} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Show the run' }))
+  const timers = vi.spyOn(window, 'setTimeout')
   fireEvent.click(await screen.findByRole('button', { name: 'Download JUnit XML' }))
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/test-runs/t1/junit.xml', {
     headers: { Authorization: 'Bearer test-token' },
@@ -162,7 +163,6 @@ test('a test run can download its generated JUnit report with the API token in t
   // Fetch is observable before response.blob() and createObjectURL() finish.
   await vi.waitFor(() => expect(create).toHaveBeenCalled())
   expect(revoke).not.toHaveBeenCalled()
-  const timers = vi.spyOn(window, 'setTimeout')
   // The download cleanup is deliberately deferred so the browser can consume the blob URL.
   const cleanup = timers.mock.calls.find(([, delay]) => delay === 1000)?.[0]
   expect(typeof cleanup).toBe('function')
