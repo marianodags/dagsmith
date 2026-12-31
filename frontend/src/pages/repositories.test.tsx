@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Project } from '../api'
+import { TOKEN, type Project } from '../api'
 import { CodeChanges, Releases, TestRuns, type Change, type TestRun, type TestState } from './Repositories'
 
 const project = { id: 'p1', name: 'App' } as Project
@@ -20,6 +20,8 @@ let sent: { url: string; body: unknown }[]
 const show = (over: Partial<Change>) => { answers['/api/projects/p1/changes'] = [{ ...change, ...over }]; answers['/api/changes/c1'] = { ...change, ...over } }
 
 beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem(TOKEN, 'test-token')
   sent = []
   answers = {
     '/api/projects/p1/repositories': [{ id: 'r1', name: 'my-app', path: 'C:\\my-app', created_by: 'local user', created_at: at }],
