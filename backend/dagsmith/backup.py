@@ -77,15 +77,17 @@ def create() -> Path:
                         raise RuntimeError(f"Change {change_id!r} has an invalid Git identity; no backup was made")
                     git = config.DATA / "changes" / f"{repository_id}.git"
                     ref = f"refs/heads/{branch}"
-                    found = repositories._try(git, "rev-parse", "--verify", "--quiet", ref)
-                    if not found.ok or found.output.strip() != commit_sha:
+                    if odd := repositories._odd(git):
+                        raise RuntimeError(f"The own Git copy for change {change_id} has an unsafe setting ({odd}); no backup was made")
+                    found = _git(["--git-dir", str(git), "rev-parse", "--verify", "--quiet", ref])
+                    if found != commit_sha:
                         raise RuntimeError(f"Change {change_id} is missing its exact commit in Dagsmith's own Git copy; no backup was made")
                     bundle = Path(temp) / f"{change_id}.bundle"
-                    made = repositories._try(git, "bundle", "create", str(bundle), ref, write=True, timeout=600)
-                    if not made.ok or not bundle.is_file():
-                        raise RuntimeError(f"Could not back up Git history for change {change_id}: {made.output.strip()[-300:]}")
-                    heads = repositories._try(git, "bundle", "list-heads", str(bundle))
-                    if not heads.ok or heads.output.split()[:2] != [commit_sha, ref]:
+                    _git(["--git-dir", str(git), "bundle", "create", str(bundle), ref], timeout=600)
+                    if not bundle.is_file():
+                        raise RuntimeError(f"Could not back up Git history for change {change_id}")
+                    heads = _git(["--git-dir", str(git), "bundle", "list-heads", str(bundle)])
+                    if heads.split()[:2] != [commit_sha, ref]:
                         raise RuntimeError(f"The Git bundle for change {change_id} does not identify its recorded commit")
                     z.write(bundle, f"data/change-bundles/{change_id}.bundle")
             for name, root, still in (("projects", config.PROJECTS, projects._saving), ("data/library", config.DATA / "library", nullcontext()),
