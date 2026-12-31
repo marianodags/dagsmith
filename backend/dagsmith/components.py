@@ -13,10 +13,11 @@ import socket
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -176,27 +177,50 @@ def _in(doc: Document, text: str, page: int | None) -> bool:
     return False
 
 
-def _public(url: str) -> None:
-    """Only a public https address. A maker's site must not lead Dagsmith to something inside this network."""
-    # shortcut: the name is looked up again when it is opened, enough for the makers in the shipped file, not for addresses that anybody types in
+def _public(url: str) -> str:
+    """Only a public https address. Returns the checked address, so the request goes to that exact address."""
     try:
         at = urlsplit(url)
-        good = at.scheme == "https" and at.hostname and at.port in (None, 443) and not at.username
-        good = good and all(ipaddress.ip_address(a[4][0]).is_global for a in socket.getaddrinfo(at.hostname, 443, type=socket.SOCK_STREAM))
+        good = at.scheme == "https" and at.hostname and at.port in (None, 443) and not at.username and not at.password
+        addresses = socket.getaddrinfo(at.hostname, 443, type=socket.SOCK_STREAM) if good else []
+        good = good and bool(addresses) and all(ipaddress.ip_address(a[4][0]).is_global for a in addresses)
     except (OSError, ValueError) as e:
         raise AgentError("The maker's address was not found") from e
     if not good:
         raise AgentError("The maker's site leads to an address that Dagsmith does not open")
+    return addresses[0][4][0]
+
+
+def _host_name(host: str) -> str:
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
+@contextmanager
+def _open(url: str, address: str):
+    """Open the checked address itself, with the maker's name as the host and TLS name, so DNS cannot change in between."""
+    at = urlsplit(url)
+    host = _host_name(at.hostname or "")
+    literal = f"[{address}]" if ":" in address else address
+    pinned = urlunsplit(("https", literal, at.path or "/", at.query, ""))
+    with httpx.Client(timeout=20) as client:
+        with client.stream("GET", pinned, headers={"User-Agent": "Mozilla/5.0", "Host": host}, extensions={"sni_hostname": host}, timeout=20) as r:
+            yield r
 
 
 def fetch(url: str) -> bytes:
     """The document as it is now. research.fetch keeps a saved copy, which would prove nothing about today."""
     end = time.monotonic() + SECONDS
     for _ in range(6):
-        _public(url)
-        with httpx.stream("GET", url, timeout=20, headers={"User-Agent": "Mozilla/5.0"}) as r:
+        address = _public(url)
+        with _open(url, address) as r:
             if r.has_redirect_location:
-                url = str(r.next_request.url)
+                location = r.headers.get("location")
+                if not location:
+                    raise AgentError("The maker's site sent a redirect without an address")
+                url = urljoin(url, location)
                 continue
             r.raise_for_status()
             body = bytearray()

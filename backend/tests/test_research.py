@@ -1,5 +1,6 @@
+from contextlib import contextmanager
+
 import pytest
-from types import SimpleNamespace
 
 from dagsmith import components, research
 from dagsmith.base import AgentError
@@ -32,7 +33,6 @@ def test_research_fetch_does_not_cache_a_refused_download(tmp_path, monkeypatch)
 
 
 def test_component_fetch_checks_a_redirect_before_opening_its_target(monkeypatch):
-    checked = []
     requests = []
 
     def resolve(host, port, type):
@@ -41,7 +41,7 @@ def test_component_fetch_checks_a_redirect_before_opening_its_target(monkeypatch
 
     class Redirect:
         has_redirect_location = True
-        next_request = SimpleNamespace(url="https://127.0.0.1/private")
+        headers = {"location": "https://127.0.0.1/private"}
 
         def __enter__(self):
             return self
@@ -49,8 +49,13 @@ def test_component_fetch_checks_a_redirect_before_opening_its_target(monkeypatch
         def __exit__(self, *_args):
             return False
 
+    @contextmanager
+    def open_(url, address):
+        requests.append(url)
+        yield Redirect()
+
     monkeypatch.setattr(components.socket, "getaddrinfo", resolve)
-    monkeypatch.setattr(components.httpx, "stream", lambda *a, **k: requests.append(a[1]) or Redirect())
+    monkeypatch.setattr(components, "_open", open_)
 
     with pytest.raises(AgentError, match="does not open"):
         components.fetch("https://maker.example/datasheet.pdf")

@@ -1,5 +1,6 @@
 """Component records. No test here opens the network: a pretended page takes the place of the maker's."""
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -29,7 +30,7 @@ def altered(id, rating, **more):
 @pytest.fixture(autouse=True)
 def alone(monkeypatch):
     (components.config.DATA / "component_checks.json").unlink(missing_ok=True)
-    monkeypatch.setattr(components.httpx, "stream", lambda *a, **k: pytest.fail("a test opened the network"))
+    monkeypatch.setattr(components.httpx, "Client", lambda *a, **k: pytest.fail("a test opened the network"))
 
 
 @pytest.fixture
@@ -124,14 +125,55 @@ def test_a_redirect_is_checked_again(monkeypatch):
 
     class Moved:
         has_redirect_location = True
-        next_request = type("R", (), {"url": "https://inside.example/"})
+        headers = {"location": "https://inside.example/"}
         __enter__, __exit__ = lambda self: self, lambda self, *a: None
 
     opened = []
-    monkeypatch.setattr(components.httpx, "stream", lambda method, url, **k: opened.append(url) or Moved())
+
+    @contextmanager
+    def open_(url, address):
+        opened.append(url)
+        yield Moved()
+
+    monkeypatch.setattr(components, "_open", open_)
     with pytest.raises(AgentError, match="does not open"):
         components.fetch("https://maker.example/a.pdf")
     assert opened == ["https://maker.example/a.pdf"]
+
+
+def test_a_rebound_name_is_not_looked_up_or_opened_again(monkeypatch):
+    asked = []
+
+    def resolve(host, *a, **k):
+        asked.append(host)
+        return [(2, 1, 6, "", ("93.184.216.34" if len(asked) == 1 else "127.0.0.1", 443))]
+
+    monkeypatch.setattr(components.socket, "getaddrinfo", resolve)
+
+    class Reply:
+        has_redirect_location = False
+        __enter__, __exit__ = lambda self: self, lambda self, *a: None
+        raise_for_status = lambda self: None
+        iter_bytes = lambda self: iter([b"<html>ok</html>"])
+
+    calls = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+        __enter__, __exit__ = lambda self: self, lambda self, *a: False
+
+        def stream(self, method, url, **kwargs):
+            calls.append((method, url, kwargs))
+            return Reply()
+
+    monkeypatch.setattr(components.httpx, "Client", Client)
+    assert components.fetch("https://maker.example/datasheet.pdf") == b"<html>ok</html>"
+    assert asked == ["maker.example"]
+    method, url, kwargs = calls[0]
+    assert method == "GET" and url == "https://93.184.216.34/datasheet.pdf"
+    assert kwargs["headers"]["Host"] == "maker.example"
+    assert kwargs["extensions"] == {"sni_hostname": "maker.example"}
 
 
 # --- choosing ---
