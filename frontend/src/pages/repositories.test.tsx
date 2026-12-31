@@ -118,6 +118,23 @@ test('picked files are limited to 150 KB together, not only one at a time', asyn
   expect(sent).toEqual([])
 })
 
+test('a proposal waits for a picked file to finish loading', async () => {
+  render(<CodeChanges project={project} />)
+  fireEvent.click(await screen.findByText('Propose a change'))
+  let resolveText!: (text: string) => void
+  const file = new File(['x = 1\n'], 'loaded.py', { type: 'text/plain' })
+  Object.defineProperty(file, 'text', { value: () => new Promise<string>((resolve) => { resolveText = resolve }) })
+  const picker = screen.getByLabelText(/^Choose a text file 1/) as HTMLInputElement
+  fireEvent.change(picker, { target: { files: [file] } })
+  const submit = screen.getByRole('button', { name: 'Propose change' }) as HTMLButtonElement
+  expect(submit.disabled).toBe(true)
+  expect(picker.disabled).toBe(true)
+  resolveText('x = 1\n')
+  await vi.waitFor(() => expect(submit.disabled).toBe(false))
+  expect(picker.disabled).toBe(false)
+  expect((screen.getByLabelText('Whole new text of file 1') as HTMLTextAreaElement).value).toBe('x = 1\n')
+})
+
 test('a file read does not land in another row after the first row is left out', async () => {
   render(<CodeChanges project={project} />)
   fireEvent.click(await screen.findByText('Propose a change'))

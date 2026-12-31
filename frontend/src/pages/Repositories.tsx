@@ -95,28 +95,47 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
   const [files, setFiles] = useState<ProposedFile[]>([{ id: 0, path: '', text: '', remove: false }])
   const [linked, setLinked] = useState<string[]>([])
   const [fileError, setFileError] = useState('')
+  const [pending, setPending] = useState<Record<number, number>>({})
   const reads = useRef<Record<number, number>>({})
+  const waiting = Object.keys(pending).length > 0
   const edit = (i: number, more: Partial<ProposedFile>) => setFiles((prev) => prev.map((f, j) => (j === i ? { ...f, ...more } : f)))
+  const settle = (id: number) => setPending((prev) => {
+    if (!(id in prev)) return prev
+    const next = { ...prev }
+    delete next[id]
+    return next
+  })
   const readFile = (row: ProposedFile, file: File) => {
     const ticket = (reads.current[row.id] ?? 0) + 1
     reads.current[row.id] = ticket
+    setPending((prev) => ({ ...prev, [row.id]: file.size }))
     void file.text().then((text) => {
       if (reads.current[row.id] !== ticket) return
       setFiles((prev) => prev.map((x) => (x.id === row.id ? { ...x, path: x.path || file.name, text } : x)))
+      settle(row.id)
     }).catch(() => {
-      if (reads.current[row.id] === ticket) setFileError(`Could not read ${file.name} as text.`)
+      if (reads.current[row.id] === ticket) {
+        setFileError(`Could not read ${file.name} as text.`)
+        settle(row.id)
+      }
     })
   }
   const drop = (id: number) => {
     delete reads.current[id]
+    settle(id)
     setFiles((prev) => prev.filter((x) => x.id !== id))
   }
-  const usedBytes = (skip: number) => files.reduce((n, x) => n + (x.id === skip || x.remove ? 0 : textBytes(x.text)), 0)
+  const usedBytes = (skip: number) => files.reduce((n, x) => n + (x.id === skip || x.remove ? 0 : (pending[x.id] ?? textBytes(x.text))), 0)
   const propose = action.submit(async (f) => {
+    if (waiting) {
+      setFileError('Wait for the chosen file to finish loading.')
+      return
+    }
     await call(`/repositories/${f.repository}/changes`, 'POST', {
       title: f.title, base: f.base, requirement_ids: linked, files: files.map((x) => ({ path: x.path, text: x.remove ? null : x.text })),
     })
     reads.current = {}
+    setPending({})
     setFiles([{ id: nextFile.current++, path: '', text: '', remove: false }])
     await reload()
   })
@@ -140,12 +159,14 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
         <div key={f.id} className="space-y-2 rounded border border-line/70 p-3">
           <Field label={`File ${i + 1}`} hint="A path inside the repository, such as src/main.py"><input required maxLength={400} value={f.path} onChange={(e) => edit(i, { path: e.target.value })} /></Field>
           {!f.remove && <Field label={`Choose a text file ${i + 1}`} hint="Loads the whole file into the proposal. All files together may hold at most 150 KB.">
-            <input type="file" accept=".py,.js,.jsx,.mjs,.ts,.tsx,.html,.css,.c,.h,.cpp,.hpp,.ino,.java,.kt,.go,.rs,.rb,.php,.swift,.sql,.sh,.ps1,.bat,.cmd,.md,.json,.yml,.yaml,.toml,.xml,.txt" onChange={(e) => {
+            <input type="file" disabled={waiting} accept=".py,.js,.jsx,.mjs,.ts,.tsx,.html,.css,.c,.h,.cpp,.hpp,.ino,.java,.kt,.go,.rs,.rb,.php,.swift,.sql,.sh,.ps1,.bat,.cmd,.md,.json,.yml,.yaml,.toml,.xml,.txt" onChange={(e) => {
               const file = e.target.files?.[0]
               if (!file) return
               e.target.value = ''
+              if (waiting) return
               if (file.size > FILE_LIMIT || usedBytes(f.id) + file.size > FILE_LIMIT) {
                 reads.current[f.id] = (reads.current[f.id] ?? 0) + 1
+                settle(f.id)
                 setFileError(file.size > FILE_LIMIT ? `${file.name} is larger than 150 KB. Choose a smaller text file.` : `${file.name} would make the files larger than 150 KB together. Choose a smaller text file.`)
                 return
               }
@@ -161,7 +182,7 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
       <button type="button" className="btn" onClick={() => setFiles((prev) => [...prev, { id: nextFile.current++, path: '', text: '', remove: false }])}>Add another file</button>
       <Problem>{fileError}</Problem>
       <Problem>{action.error}</Problem>
-      <button type="submit" className="btn-main" disabled={action.busy}>{action.busy ? 'Working…' : 'Propose change'}</button>
+      <button type="submit" className="btn-main" disabled={action.busy || waiting}>{action.busy ? 'Working…' : 'Propose change'}</button>
       <p className="text-xs text-dim">This makes a commit in Dagsmith's own copy. Your folder stays as it is until you apply an approved change.</p>
     </form>
   )
