@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { Photo, photoOf } from './Photo'
 import type { Parsed, Part } from './types'
 
 /** What the person chose in the picture. */
@@ -160,9 +161,14 @@ export function Inspector({ netlist, parsed, pick, onPick }: { netlist: string; 
   const c: Part | undefined = parsed.components.find((x) => x.ref === pick.part)
   if (!c) return null
   const model = parsed.models?.find((m) => m.name.toLowerCase() === c.model?.toLowerCase())
+  const photo = photoOf(c.ref, c.value, c.model, model?.text), kind = c.ref[0]?.toUpperCase(), symbol = SYMBOL[kind] ?? BOXED[kind]
   return (
     <>
       <h3 className="font-semibold">Part {c.ref}</h3>
+      {(photo || symbol) && <div className="my-3 flex items-start gap-4">
+        {photo && <Photo name={photo} />}
+        {symbol && <svg role="img" aria-label="Its symbol" viewBox="-24 -24 48 48" className="size-20 shrink-0 stroke-accent" fill="none" strokeWidth={1.5} strokeLinejoin="round"><path d={symbol} /></svg>}
+      </div>}
       <dl className="divide-y divide-line/60"><Row name="Kind">{c.kind}</Row>{c.value && <Row name="Value">{c.value}</Row>}{c.model && <Row name="Model">{c.model}</Row>}
         {Object.entries(c.pins).map(([pin, net]) => <Row key={pin} name={`Pin ${pin}`}>{jump({ net }, net)}</Row>)}</dl>
       <h4 className="mt-3 font-semibold">In the netlist</h4><pre className="code whitespace-pre-wrap break-all">{from(netlist, c.line)}</pre>

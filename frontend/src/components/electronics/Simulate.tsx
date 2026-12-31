@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
+import { ExamplePhotos } from './Photo'
 import { Symbol } from './Symbol'
 import { call, useLoad } from '../../api'
 import { Empty, Field, List, Loading, Panel, Problem, useAction, words } from '../../ui'
@@ -68,12 +69,12 @@ function Opening({ open }: { open: (d: Draft) => void }) {
     <div className="space-y-5">
       <Problem>{action.error}</Problem>
       <Panel title="Start with a circuit that has a known answer">
-        <p className="mb-3 text-dim">Choose one, then press Run. The simulator's result is compared with the value from the formula.</p>
+        <p className="mb-3 text-dim">Choose one, then press Run. The simulator's result is compared with the value from the formula. The photos show the kind of part, not an exact one.</p>
         <Problem retry={reload}>{error}</Problem>
         {!data ? !error && <Loading what="Loading the examples" lines={4} /> : !data.length ? <Empty>No example is installed.</Empty> : (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">{data.map((e) => (
-            <li key={e.id}><button type="button" disabled={action.busy} className="card group h-full w-full text-left hover:border-accent/60 hover:bg-raised/60" onClick={() => load(async () => ({ ...e, example: e }))}>
-              <Symbol id={e.id} /><span className="label block">{words(e.group)}</span><span className="block font-display text-base font-semibold">{e.name}</span><span className="block text-dim">{e.what}</span></button></li>
+            <li key={e.id}><button type="button" disabled={action.busy} className="card group flex h-full w-full flex-col text-left hover:border-accent/60 hover:bg-raised/60" onClick={() => load(async () => ({ ...e, example: e }))}>
+              <ExamplePhotos id={e.id} /><Symbol id={e.id} /><span className="label block">{words(e.group)}</span><span className="block font-display text-base font-semibold">{e.name}</span><span className="block text-dim">{e.what}</span></button></li>
           ))}</ul>)}
       </Panel>
       <div className="grid items-start gap-5 lg:grid-cols-2">

@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { checkPart, reviewPart, useLoad, type PartOption, type PartRating, type PartRecord, type PartShortlist, type PartStatus } from '../api'
+import { Photo, type PhotoName } from '../components/electronics/Photo'
 import { Table } from '../components/Table'
 import { Badge, Empty, Facts, Field, Loading, Page, Panel, Problem, Tabs, useAction, useNotify, when, words, type Tone } from '../ui'
 
 const STATUS: Record<PartStatus, [Tone, string]> = { verified: ['good', 'Found at the maker'], partly: ['warn', 'Partly found'], unverified: ['bad', 'Not found'], stale: ['warn', 'Check is old'] }
 const VERDICT: Record<PartOption['verdict'], [Tone, string]> = { fits: ['good', 'Fits'], missing_data: ['warn', 'Numbers missing'], rejected: ['bad', 'Does not fit'] }
+const PHOTOS: Record<string, PhotoName> = { motor: 'motor', controller: 'esp32' } // the kinds that have a photo
 const CATEGORIES = ['actuators', 'electronics', 'sensors', 'mechanical'] as const
 const GROUPS: PartRating['group'][] = ['electrical', 'mechanical', 'temperature', 'dimensions']
 const UNIT: Record<string, string> = { In: 'x rated current', 'min -1': 'rpm', 'Ω/1000ft': 'Ω for 1000 ft' }
@@ -50,6 +52,7 @@ function Part({ part, changed }: { part: PartRecord; changed: () => Promise<void
         <p className="label">{part.manufacturer}, {part.kind_name}</p>
         <h3 className="break-words font-display text-xl font-semibold">{part.mpn}</h3>
         <p className="break-words">{part.name}</p>
+        {PHOTOS[part.kind] && <div className="mt-2"><Photo name={PHOTOS[part.kind]} /></div>}
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1"><Status status={part.status} /><Review part={part} />{part.in_design && <Badge tone="accent">In the Microfactory's design</Badge>}</div>
       </div>
       {part.note && <p className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2">{part.note}</p>}

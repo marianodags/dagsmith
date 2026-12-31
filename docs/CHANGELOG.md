@@ -2,6 +2,7 @@
 
 ## 0.5.0, not released yet
 
+- Real photos of parts beside the circuit symbols: on the example cards, for the chosen part of a circuit, and for motors and controller boards under Components. All are free of rights, with a list of sources.
 - Software lifecycle: a project can be software or hybrid. It has requirements with versions, stories, risks, decisions, milestones, and gates that you approve for exactly the proof you saw.
 - Repositories: Dagsmith works on its own copy of your Git repository. A change is a commit that you read, test in the locked Docker container, approve and apply as a new branch. Your own files and branch stay as they are.
 - Test runs, inspections and local releases with checksums, each with its own page in the project. A release needs an applied change and a passed QA gate. Nothing is deployed.
