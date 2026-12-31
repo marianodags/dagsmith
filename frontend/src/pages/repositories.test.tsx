@@ -31,6 +31,7 @@ beforeEach(() => {
   show({})
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') { sent.push({ url, body: init.body && JSON.parse(init.body as string) }); return Response.json({}) }
+    if (url === '/api/test-runs/t1/junit.xml') return new Response('<testsuite tests="1" />', { status: 200, headers: { 'Content-Type': 'application/xml' } })
     return url in answers ? Response.json(answers[url]) : Response.json({ detail: `Not found ${url}` }, { status: 404 })
   }))
 })
