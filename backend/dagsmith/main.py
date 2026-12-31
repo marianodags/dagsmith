@@ -90,7 +90,7 @@ async def lifespan(_):
 # No /docs or /redoc: they need no token and load programs from another website.
 app = FastAPI(title="Dagsmith Engineering Laboratory", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(Guard)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
 
 
