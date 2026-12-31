@@ -959,8 +959,10 @@ def make_release(project_id: str, body: ReleaseIn, db: DB) -> ReleaseOut:
         if not gate or gate.inputs["commit"] != change.commit_sha:
             raise HTTPException(409, "The QA gate has not passed for this commit, or something changed since")
         folder = _release_folder(project, body.version)
-        if db.scalar(select(Release.id).where(Release.project_id == project_id, Release.version == body.version)) or folder.exists():
-            raise HTTPException(409, f"Version {body.version} already exists. A release is never replaced")
+        if db.scalar(select(Release.id).where(Release.project_id == project_id, Release.version == body.version)):
+            raise HTTPException(409, f"Version {body.version} already has a release record. A release is never replaced")
+        if folder.exists():
+            raise HTTPException(409, f"An unrecorded release folder is in the way: {folder}. Move it yourself; Dagsmith will not delete or replace it")
         return project, change, gate, folder
 
     project, change, gate, folder = ready()
