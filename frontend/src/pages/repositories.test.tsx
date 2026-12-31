@@ -177,3 +177,20 @@ test('a test link can be retired only after a reason is supplied', async () => {
     url: '/api/trace-links/link1/retire', body: { reason: 'The test no longer covers this requirement.' },
   }))
 })
+
+
+test('an unused repository can be unlinked without removing its folder', async () => {
+  answers['/api/projects/p1/changes'] = []
+  answers['/api/projects/p1/test-runs'] = []
+  render(<CodeChanges project={project} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove link' }))
+  await vi.waitFor(() => expect(sent).toContainEqual({ url: '/api/repositories/r1', body: undefined }))
+})
+
+
+test('a repository with change or test history cannot be unlinked', async () => {
+  render(<CodeChanges project={project} />)
+  await screen.findByRole('button', { name: 'Look at my-app' })
+  expect(screen.queryByRole('button', { name: 'Remove link' })).toBeNull()
+  expect(screen.getByText('Removal locked: change or test history exists.')).toBeTruthy()
+})
