@@ -2,6 +2,7 @@
 import logging
 import re
 import secrets
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -22,6 +23,7 @@ from .safety import SafetyClass, audit, without_key
 
 log = logging.getLogger("dagsmith.api")
 DB = Annotated[Session, Depends(session)]
+_CONFIG_LOCK = threading.RLock()  # serialize first writes and reads of settings and model roles
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300), AfterValidator(providers.check_url)]
 
@@ -624,26 +626,29 @@ Role = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,59}$")]
 
 @api.get("/models")
 def list_model_configs(db: DB) -> list[ModelOut]:
-    return db.scalars(select(ModelConfiguration).order_by(ModelConfiguration.role)).all()
+    with _CONFIG_LOCK:
+        return db.scalars(select(ModelConfiguration).order_by(ModelConfiguration.role)).all()
 
 
 @api.put("/models/{role}")
 def put_model(role: Role, body: ModelIn, db: DB) -> ModelOut:
-    if not db.get(AIProvider, body.provider_id):
-        raise HTTPException(422, "Choose an existing provider")
-    cfg = db.merge(ModelConfiguration(role=role, **body.model_dump()))
-    audit(db, "model.set", SafetyClass.FILE_MODIFICATION, "ok", f"{role}: {body.model}")
-    db.commit()
-    return cfg
+    with _CONFIG_LOCK:
+        if not db.get(AIProvider, body.provider_id):
+            raise HTTPException(422, "Choose an existing provider")
+        cfg = db.merge(ModelConfiguration(role=role, **body.model_dump()))
+        audit(db, "model.set", SafetyClass.FILE_MODIFICATION, "ok", f"{role}: {body.model}")
+        db.commit()
+        return cfg
 
 
 @api.delete("/models/{role}", status_code=204)
 def delete_model(role: Role, db: DB):
-    if not (cfg := db.get(ModelConfiguration, role)):
-        raise HTTPException(404, "Role not found")
-    db.delete(cfg)
-    audit(db, "model.delete", SafetyClass.FILE_MODIFICATION, "ok", role)
-    db.commit()
+    with _CONFIG_LOCK:
+        if not (cfg := db.get(ModelConfiguration, role)):
+            raise HTTPException(404, "Role not found")
+        db.delete(cfg)
+        audit(db, "model.delete", SafetyClass.FILE_MODIFICATION, "ok", role)
+        db.commit()
 
 
 @api.post("/models/{role}/test")
@@ -663,16 +668,18 @@ class Settings(BaseModel):
 
 @api.get("/settings")
 def get_settings(db: DB) -> Settings:
-    return Settings(**{s.key: s.value for s in db.scalars(select(Setting)) if s.key in Settings.model_fields})
+    with _CONFIG_LOCK:
+        return Settings(**{s.key: s.value for s in db.scalars(select(Setting)) if s.key in Settings.model_fields})
 
 
 @api.put("/settings")
 def put_settings(body: Settings, db: DB) -> Settings:
-    for key, value in body.model_dump().items():
-        db.merge(Setting(key=key, value=value))
-    audit(db, "settings.update", SafetyClass.FILE_MODIFICATION, "ok")
-    db.commit()
-    return body
+    with _CONFIG_LOCK:
+        for key, value in body.model_dump().items():
+            db.merge(Setting(key=key, value=value))
+        audit(db, "settings.update", SafetyClass.FILE_MODIFICATION, "ok")
+        db.commit()
+        return body
 
 
 # --- backups ---
