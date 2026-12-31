@@ -264,6 +264,39 @@ def test_a_change_is_tested_approved_applied_and_taken_back(client, repo, starte
     assert {"repository.add", "change.propose", "tests.run", "change.approve", "change.apply", "change.revert"} <= set(actions)
 
 
+def test_apply_finishes_an_exact_branch_left_by_a_crash(client, started, repo, box):
+    _, made = started
+    change = created_json(propose(client, made["id"]))
+    run = client.post(f"/api/changes/{change['id']}/test-runs").json()
+    assert run["state"] == "passed"
+    assert decide(client, change, reason="Reviewed before simulated crash").json()["status"] == "approved"
+
+    ref = f"refs/heads/{change['branch']}"
+    git(repo, "update-ref", ref, change["commit_sha"], "0" * 40)  # crash after Git, before the database commit
+
+    result = step(client, change, "apply")
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "applied"
+    assert git(repo, "rev-parse", ref) == change["commit_sha"]
+
+
+def test_apply_leaves_a_foreign_branch_untouched(client, started, repo, box):
+    _, made = started
+    change = created_json(propose(client, made["id"]))
+    run = client.post(f"/api/changes/{change['id']}/test-runs").json()
+    assert run["state"] == "passed"
+    assert decide(client, change, reason="Reviewed").json()["status"] == "approved"
+
+    ref = f"refs/heads/{change['branch']}"
+    git(repo, "update-ref", ref, made["head"], "0" * 40)
+
+    result = step(client, change, "apply")
+    assert result.status_code == 409
+    assert "different commit" in result.text or "another commit" in result.text
+    assert git(repo, "rev-parse", ref) == made["head"]
+    assert client.get(f"/api/changes/{change['id']}").json()["status"] == "approved"
+
+
 def test_untested_reject_and_withdraw(client, started):
     _, made = started
     one, two, three = (propose(client, made["id"], title=t).json() for t in "abc")
