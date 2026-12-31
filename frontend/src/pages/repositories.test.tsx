@@ -171,7 +171,7 @@ test('a test run can download its generated JUnit report with the API token in t
   expect(timers).toHaveBeenCalledWith(expect.any(Function), 1000)
   expect(revoke).not.toHaveBeenCalled()
   // Invoke the download's deferred cleanup, not a waitFor helper's own timer.
-  const cleanup = timers.mock.calls.find(([, delay]) => delay === 1000)?.[0]
+  const cleanup = timers.mock.calls.find(([callback, delay]) => delay === 1000 && callback.toString().includes('revokeObjectURL'))?.[0]
   expect(typeof cleanup).toBe('function')
   if (typeof cleanup === 'function') cleanup()
   expect(revoke).toHaveBeenCalledWith('blob:test-report')
