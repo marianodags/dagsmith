@@ -46,6 +46,7 @@ _SECRET = re.compile(rf"(?i)({_KEY}"
                      r"|(?:api[ _-]?key|token|password|secret)\s+is\s+[\"']?(?=[^\s\"']*\d)[^\s\"']{6,}|bearer\s+[\w.~+/=-]{8,}|(?:api[ _-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
 
 _SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASSWORD", re.I)
+_INVISIBLE = re.compile("[\\u200b\\u2060\\U000e0000-\\U000e007f]")  # zero-width space, word joiner and Unicode tag characters; keep ZWJ/ZWNJ
 # What touches a board: the ESP flash tools, a serial terminal, inline code that opens a port, an upload target, or a port name.
 _BOARD = re.compile(r"""(?isx) (?:-\w*?m)? (?:.*[\\/])? (?:esptool|espefuse|esp_rfc2217_server|pyserial-\w+) (?:\.(?:exe|py|cmd|bat|__main__))?
                         | (?:-\w*?m)? serial (?:\.tools[.\w]*)?
@@ -85,7 +86,9 @@ def redact(text: str) -> str:
 
 
 def without_key(text: str) -> str:
-    """For text that is kept in the database, in files and in Git, where a key would stay for ever."""
+    """For text kept in the database, files and Git, where a hidden character or key would stay for ever."""
+    if _INVISIBLE.search(text):
+        raise ValueError("This text holds an invisible formatting character. Remove it so the text can be reviewed clearly")
     if re.search(rf"(?i){_KEY}", text):
         raise ValueError("This text holds what looks like a key. Take it out: keys belong in Settings, where the Windows keychain keeps them")
     return text
