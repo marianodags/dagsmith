@@ -213,10 +213,6 @@ export function CodeChanges({ project }: { project: Project }) {
     await call(`/projects/${project.id}/repositories`, 'POST', { path: f.path })
     await repos.reload()
   })
-  const remove = removeAction.submit(async (f) => {
-    await call(`/repositories/${f.repository}`, 'DELETE')
-    await Promise.all([repos.reload(), changes.reload(), runs.reload()])
-  })
   return (
     <div className="space-y-5">
       <Panel title="Repositories">
