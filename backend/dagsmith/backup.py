@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -16,7 +17,7 @@ from contextlib import closing, nullcontext
 from datetime import datetime
 from pathlib import Path
 
-from . import config, pcb, projects, reference
+from . import config, pcb, projects, reference, repositories
 from .safety import is_link
 
 FOLDER = config.HOME / "backups"
@@ -61,7 +62,31 @@ def create() -> Path:
             if not _healthy(copy):
                 raise RuntimeError("The database is damaged or empty, so no backup was made")
             z.write(copy, "data/dagsmith.db")
-            # shortcut: this holds off Git only inside this process. Take a lock file when backups run beside Dagsmith often.
+            # Pair the database snapshot with the immutable commits it records.
+            with repositories._writing:
+                with closing(sqlite3.connect(copy)) as snapshot:
+                    changes = snapshot.execute(
+                        "SELECT id, repository_id, branch, commit_sha FROM change_proposals ORDER BY id"
+                    ).fetchall()
+                for change_id, repository_id, branch, commit_sha in changes:
+                    if (not re.fullmatch(r"[0-9a-f]{32}", change_id or "") or
+                            not re.fullmatch(r"[0-9a-f]{32}", repository_id or "") or
+                            not re.fullmatch(r"dagsmith/[0-9a-f]{8}", branch or "") or
+                            not re.fullmatch(r"[0-9a-f]{40}", commit_sha or "")):
+                        raise RuntimeError(f"Change {change_id!r} has an invalid Git identity; no backup was made")
+                    git = config.DATA / "changes" / f"{repository_id}.git"
+                    ref = f"refs/heads/{branch}"
+                    found = repositories._try(git, "rev-parse", "--verify", "--quiet", ref)
+                    if not found.ok or found.output.strip() != commit_sha:
+                        raise RuntimeError(f"Change {change_id} is missing its exact commit in Dagsmith's own Git copy; no backup was made")
+                    bundle = Path(temp) / f"{change_id}.bundle"
+                    made = repositories._try(git, "bundle", "create", str(bundle), ref, write=True, timeout=600)
+                    if not made.ok or not bundle.is_file():
+                        raise RuntimeError(f"Could not back up Git history for change {change_id}: {made.output.strip()[-300:]}")
+                    heads = repositories._try(git, "bundle", "list-heads", str(bundle))
+                    if not heads.ok or heads.output.split()[:2] != [commit_sha, ref]:
+                        raise RuntimeError(f"The Git bundle for change {change_id} does not identify its recorded commit")
+                    z.write(bundle, f"data/change-bundles/{change_id}.bundle")
             for name, root, still in (("projects", config.PROJECTS, projects._saving), ("data/library", config.DATA / "library", nullcontext()),
                                       ("data/boards", config.DATA / "boards", pcb._files), ("data/reference", config.DATA / "reference", reference._files)):
                 with still:
@@ -83,8 +108,12 @@ def restore(file: Path, home: Path) -> None:
         if "data/dagsmith.db" not in z.namelist() or any(not n.startswith(("data/", "projects/")) or ".." in n.split("/") for n in z.namelist()):
             raise ValueError("This is not a Dagsmith backup")
         # Only what a backup is made of. An access token or a build setting in it would work for whoever put it there.
-        if odd := [n for n in z.namelist() if n != "data/dagsmith.db" and not n.startswith(("data/library/", "data/boards/", "data/reference/", "projects/"))]:
+        if odd := [n for n in z.namelist() if n != "data/dagsmith.db" and
+                   not n.startswith(("data/library/", "data/boards/", "data/reference/", "data/change-bundles/", "projects/"))]:
             raise ValueError(f"This backup holds a file that Dagsmith never puts there, so it was not unpacked: {odd[0][:100]}")
+        bundles = [n for n in z.namelist() if n.startswith("data/change-bundles/")]
+        if any(not re.fullmatch(r"data/change-bundles/[0-9a-f]{32}\\.bundle", n) for n in bundles):
+            raise ValueError("This backup has a Git bundle with an invalid name, so it was not unpacked")
         if any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist()):
             raise ValueError("This backup holds a link to another place. Dagsmith never makes one, so it was not unpacked")
         place = home.absolute()
@@ -94,11 +123,70 @@ def restore(file: Path, home: Path) -> None:
             raise ValueError(f"This backup unpacks to {size / 1e9:.1f} GB, which does not fit on this disk")
         try:
             z.extractall(home)  # checks every file's checksum
-            if not _healthy(home / "data/dagsmith.db"):
+            restored_db = home / "data/dagsmith.db"
+            if not _healthy(restored_db):
                 raise ValueError("The database in this backup is damaged or empty")
+            _restore_change_bundles(restored_db, home / "data/change-bundles", home / "data/changes")
         except (ValueError, OSError, zipfile.BadZipFile, zlib.error):
             shutil.rmtree(home, ignore_errors=True)  # it was new or empty, so everything in it came from this backup
             raise
+
+
+
+def _git(args: list[str], *, timeout: int = 120) -> str:
+    """Run a fixed Git command without reading caller or repository configuration."""
+    exe = shutil.which("git")
+    if not exe:
+        raise ValueError("Git is needed to restore proposed changes, but it was not found")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+                "GIT_OPTIONAL_LOCKS": "0"})
+    try:
+        done = subprocess.run([exe, "-c", "core.hooksPath=/dev/null",
+                               "-c", "protocol.file.allow=always", *args],
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"Git could not restore a proposed change: {e}") from e
+    if done.returncode:
+        raise ValueError(f"Git could not restore a proposed change: {done.stderr.strip()[-300:]}")
+    return done.stdout.strip()
+
+
+def _restore_change_bundles(database: Path, bundle_folder: Path, changes_folder: Path) -> None:
+    """Rebuild only recorded change refs. Bundle content is data, never Git configuration."""
+    with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT id, repository_id, branch, commit_sha FROM change_proposals ORDER BY id").fetchall()
+    expected = {f"{ident}.bundle" for ident, *_ in rows}
+    actual = {p.name for p in bundle_folder.glob("*.bundle")} if bundle_folder.exists() else set()
+    if actual != expected:
+        raise ValueError("The backup's Git bundles do not match its change records; nothing was restored")
+    for change_id, repository_id, branch, commit_sha in rows:
+        if (not re.fullmatch(r"[0-9a-f]{32}", change_id or "") or
+                not re.fullmatch(r"[0-9a-f]{32}", repository_id or "") or
+                not re.fullmatch(r"dagsmith/[0-9a-f]{8}", branch or "") or
+                not re.fullmatch(r"[0-9a-f]{40}", commit_sha or "")):
+            raise ValueError(f"Change {change_id!r} has an invalid Git identity; nothing was restored")
+        bundle = bundle_folder / f"{change_id}.bundle"
+        advertised = _git(["bundle", "list-heads", str(bundle)])
+        if advertised.splitlines() != [f"{commit_sha} refs/heads/{branch}"]:
+            raise ValueError(f"The bundle for change {change_id} does not match its recorded commit; nothing was restored")
+        git = changes_folder / f"{repository_id}.git"
+        if not git.exists():
+            git.parent.mkdir(parents=True, exist_ok=True)
+            _git(["init", "--bare", "--template=", str(git)])
+            (git / "info").mkdir(exist_ok=True)
+            (git / "info" / "attributes").write_text(
+                "* -export-ignore -export-subst -text !eol -ident -filter -working-tree-encoding !diff\\n",
+                encoding="utf-8", newline="\\n")
+        _git(["--git-dir", str(git), "fetch", "--no-tags", "--no-recurse-submodules",
+              "--no-write-fetch-head", str(bundle),
+              f"refs/heads/{branch}:refs/heads/{branch}"], timeout=600)
+        restored = _git(["--git-dir", str(git), "rev-parse", "--verify", "--quiet",
+                         f"refs/heads/{branch}"])
+        if restored != commit_sha:
+            raise ValueError(f"Restored change {change_id} does not match its recorded commit; nothing was restored")
 
 
 def existing() -> list[Path]:
