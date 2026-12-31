@@ -26,7 +26,7 @@ LIMITS = {"seconds": 60, "memory_mb": 512, "processes": 64, "cpus": 1, "network"
 MAX_FILES, MAX_BYTES = 12, 100_000
 NAME = re.compile(r"[a-z][a-z0-9_]{0,40}\.(?:py|txt|csv|json)", re.ASCII)
 DEVICE = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)\..*")  # Windows opens a device under these names, not a file
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # text that shows differently from what Python reads
+HIDDEN = re.compile("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060\\u2066-\\u2069\\U000e0000-\\U000e007f]")  # text that shows differently from what Python reads
 # Only the sandboxes of this installation, so a second Dagsmith does not end the run of the first.
 LABEL = f"dagsmith.sandbox={hashlib.sha256(str(config.HOME).encode()).hexdigest()[:16]}"
 # -I keeps the image's settings out and also drops the folder of the program from the search path, so it is put back here.
