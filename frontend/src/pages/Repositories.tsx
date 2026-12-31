@@ -320,6 +320,8 @@ export function Releases({ project }: { project: Project }) {
   const reqs = useRequirements(project)
   const checking = useAction(), making = useAction()
   const [channel, setChannel] = useState('dev')
+  const [version, setVersion] = useState('')
+  const prereleaseStable = channel === 'stable' && version.split('+', 1)[0].includes('-')
   const usable = (changes.data ?? []).filter((c) => c.status === 'proposed' || c.status === 'approved' || c.status === 'applied')
   const applied = usable.filter((c) => c.status === 'applied')
   const inspect = checking.submit(async (f) => {
@@ -387,13 +389,14 @@ export function Releases({ project }: { project: Project }) {
             <form onSubmit={release} className="mt-3 space-y-3">
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label="Applied change"><select name="change">{applied.map((c) => <option key={c.id} value={c.id}>{short(c.commit_sha)} {c.title}</option>)}</select></Field>
-                <Field label="Version" hint="Such as 1.0.0"><input name="version" required maxLength={80} /></Field>
+                <Field label="Version" hint="Such as 1.0.0"><input name="version" value={version} onChange={(e) => setVersion(e.target.value)} required maxLength={80} /></Field>
                 <Field label="Channel"><select name="channel" value={channel} onChange={(e) => setChannel(e.target.value)}>{['dev', 'alpha', 'beta', 'rc', 'stable'].map((c) => <option key={c}>{c}</option>)}</select></Field>
               </div>
               <Field label="Release notes"><textarea name="notes" rows={3} maxLength={8000} /></Field>
               {channel === 'stable' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm_stable" required />I confirm that this is a stable release</label>}
+              {prereleaseStable && <p className="text-sm text-bad">Stable releases cannot use prerelease versions such as 1.0.0-rc.1. Choose the rc channel or a final version.</p>}
               <Problem>{making.error}</Problem>
-              <button type="submit" className="btn-main" disabled={making.busy}>{making.busy ? 'Working…' : 'Make release'}</button>
+              <button type="submit" className="btn-main" disabled={making.busy || prereleaseStable}>{making.busy ? 'Working…' : 'Make release'}</button>
               <p className="text-xs text-dim">A release is a package of source code on this computer. Nothing is uploaded or deployed.</p>
             </form>
           </details>
