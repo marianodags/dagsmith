@@ -53,7 +53,8 @@ The documentation has its own list: [07_DOCUMENTATION_AUDIT.md](07_DOCUMENTATION
 | RR-01 | **P1** | A failing test file could hide behind a pass | Fixed | Below |
 | DR-00 | P1 | Repository tests failed in a restricted environment | No defect of Dagsmith | DR |
 | SEC-01 | P2 | A lifecycle stage could start although no gate was passed | Fixed | [04](04_SECURITY_AND_SAFETY_AUDIT.md) |
-| SEC-02 | P2 | A stale or incomplete approval still opened the way | Fixed | 04 || REL-02 | P2 | A left over Git lock turned off the history, and own edits were lost | Fixed | 05 |
+| SEC-02 | P2 | A stale or incomplete approval still opened the way | Fixed | 04 |
+| REL-02 | P2 | A left over Git lock turned off the history, and own edits were lost | Fixed | 05 |
 | REL-03 | P2 | "Nothing was changed" was not true for a failed update | Fixed | 05 |
 | REL-04 | P2 | A project that could not be made left its folder | Fixed | 05 |
 | REL-08 | P2 | Migration 0012 and the model did not agree | Fixed | 05 |
