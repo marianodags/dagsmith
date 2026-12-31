@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { call, useLoad, type Project } from '../api'
+import { call, downloadFile, useLoad, type Project } from '../api'
 import { Copyable, Table } from '../components/Table'
 import { Badge, Confirm, Empty, Facts, Field, Loading, Panel, Problem, useAction, when, words, type Tone } from '../ui'
 import type { Requirement } from './Sdlc'
@@ -256,8 +256,16 @@ function RunDetails({ id, project }: { id: string; project: Project }) {
   const reqs = useRequirements(project)
   const links = useLoad<TraceLink[]>(`/projects/${project.id}/trace-links?active_only=true`)
   const action = useAction()
+  const downloadAction = useAction()
+  const [retiring, setRetiring] = useState<string>()
+  const retireAction = useAction()
   const link = action.submit(async (f) => {
     await call(`/projects/${project.id}/trace-links`, 'POST', { from_type: 'test_run', from_id: id, to_type: 'requirement', to_id: f.requirement, link_type: 'verifies', test_name: f.test })
+    await links.reload()
+  })
+  const retire = retireAction.submit(async (f) => {
+    await call(`/trace-links/${f.link}/retire`, 'POST', { reason: f.reason })
+    setRetiring(undefined)
     await links.reload()
   })
   const r = load.data
@@ -276,7 +284,24 @@ function RunDetails({ id, project }: { id: string; project: Project }) {
         <Badge key="s" tone={t.state === 'passed' ? 'good' : t.state === 'failed' || t.state === 'error' ? 'bad' : 'dim'}>{words(t.state)}</Badge>, t.seconds])} />}
       {r.command.length > 0 && <details><summary className="cursor-pointer font-medium">Exact command</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{r.command.join(' ')}</pre></details>}
       {r.output && <details><summary className="cursor-pointer font-medium">Output</summary><pre tabIndex={0} className="mt-2 max-h-80 overflow-auto font-mono text-xs">{r.output}</pre></details>}
-      {proven.length > 0 && <ul aria-label="Links to requirements" className="list-disc pl-5">{proven.map((l) => <li key={l.id} className="break-words">{l.test_name} checks {name(l)}</li>)}</ul>}
+      <button type="button" className="btn" disabled={downloadAction.busy} onClick={() => void downloadAction.run(() => downloadFile(`/test-runs/${id}/junit.xml`, `test-run-${id}.xml`))}>
+        {downloadAction.busy ? 'Preparing…' : 'Download JUnit XML'}
+      </button>
+      <Problem>{downloadAction.error}</Problem>
+      {proven.length > 0 && <ul aria-label="Links to requirements" className="space-y-2">{proven.map((l) => (
+        <li key={l.id} className="break-words">
+          <span>{l.test_name} checks {name(l)}.</span>
+          {retiring === l.id ? (
+            <form onSubmit={retire} className="mt-2 flex flex-wrap items-end gap-2">
+              <input type="hidden" name="link" value={l.id} />
+              <Field label="Reason for retiring this link"><input name="reason" required maxLength={8000} /></Field>
+              <button type="submit" className="btn" disabled={retireAction.busy}>Confirm retirement</button>
+              <button type="button" className="btn" onClick={() => setRetiring(undefined)}>Cancel</button>
+            </form>
+          ) : <button type="button" className="btn ml-2" onClick={() => setRetiring(l.id)}>Retire link</button>}
+        </li>
+      ))}</ul>}
+      <Problem>{retireAction.error}</Problem>
       {good.length > 0 && alive(reqs.data).length > 0 && (
         <form onSubmit={link} className="flex flex-wrap items-end gap-2">
           <Field label="This test"><select name="test">{good.map((t) => <option key={t.name}>{t.name}</option>)}</select></Field>
