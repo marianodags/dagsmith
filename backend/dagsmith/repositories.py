@@ -683,7 +683,7 @@ def withdraw(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
 
 @router.post("/changes/{change_id}/apply")
 def apply(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
-    """One new branch in your repository. Nothing is checked out or merged."""
+    """One new branch in your repository. Safe to retry if the exact approved branch was already created."""
     row = _step(db, change_id, body.commit, "approved")
     place, repo = _own_commit(db, row), db.get(Repository, row.repository_id)
     commit, base, ref = row.commit_sha, row.base_sha, f"refs/heads/{row.branch}"
@@ -691,20 +691,30 @@ def apply(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
     git = _here(repo) / ".git"
     if not _try(git, "cat-file", "-e", base + "^{commit}").ok:
         raise HTTPException(409, "The commit this change started from is no longer in your repository")
-    if _try(git, "show-ref", "--verify", "--quiet", ref).ok or _try(git, "symbolic-ref", "--quiet", "HEAD").output.strip() == ref:
-        raise HTTPException(409, f"Your repository already has a branch {row.branch}")
-    _git(git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", str(place), ref, write=True, timeout=600)
-    row = _step(db, change_id, body.commit, "approved")
-    _git(git, "update-ref", ref, commit, "0" * 40, write=True)  # the zeros: only if the branch does not exist
-    try:
-        row.status, row.applied_at = "applied", now()
-        audit(db, "change.apply", SafetyClass.FILE_MODIFICATION, "ok", f"New branch {row.branch} at {commit} in {repo.path}. Nothing was checked out or merged", row.project_id)
-        db.commit()
-    except Exception:
-        _try(git, "update-ref", "-d", ref, commit, write=True)
-        raise
-    return _change_out(db, row)
 
+    # A crash may happen after update-ref but before the database commit. Finish only
+    # when the existing branch points at this exact approved commit; never move a branch.
+    existing = _try(git, "rev-parse", "--verify", "--quiet", ref)
+    if existing.ok and existing.output.strip() != commit:
+        raise HTTPException(409, f"Your repository already has a branch {row.branch} at another commit. It was left alone")
+    if not existing.ok:
+        if _try(git, "symbolic-ref", "--quiet", "HEAD").output.strip() == ref:
+            raise HTTPException(409, f"Your repository already has a branch {row.branch}")
+        _git(git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", str(place), ref, write=True, timeout=600)
+        row = _step(db, change_id, body.commit, "approved")
+        made = _try(git, "update-ref", ref, commit, "0" * 40, write=True)
+        if not made.ok:
+            # Another request may have created it between the check and update-ref.
+            existing = _try(git, "rev-parse", "--verify", "--quiet", ref)
+            if not existing.ok or existing.output.strip() != commit:
+                raise HTTPException(409, f"The branch {row.branch} appeared with a different commit, so it was left alone")
+
+    row = _step(db, change_id, body.commit, "approved")
+    row.status, row.applied_at = "applied", now()
+    audit(db, "change.apply", SafetyClass.FILE_MODIFICATION, "ok", f"New branch {row.branch} at {commit} in {repo.path}. Nothing was checked out or merged", row.project_id)
+    # Do not delete the exact branch if this commit fails: a retry can safely finish the record.
+    db.commit()
+    return _change_out(db, row)
 
 @router.post("/changes/{change_id}/revert")
 def revert(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
