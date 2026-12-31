@@ -77,6 +77,8 @@ def create() -> Path:
                         raise RuntimeError(f"Change {change_id!r} has an invalid Git identity; no backup was made")
                     git = config.DATA / "changes" / f"{repository_id}.git"
                     ref = f"refs/heads/{branch}"
+                    if not git.is_dir() or not (git / "config").is_file():
+                        raise RuntimeError(f"The own Git copy for change {change_id} is missing; no backup was made")
                     if odd := repositories._odd(git):
                         raise RuntimeError(f"The own Git copy for change {change_id} has an unsafe setting ({odd}); no backup was made")
                     found = _git(["--git-dir", str(git), "rev-parse", "--verify", "--quiet", ref])
