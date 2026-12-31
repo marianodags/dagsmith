@@ -180,7 +180,8 @@ def test_testserver_is_not_an_allowed_runtime_host(client):
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize("hidden", ["zero\u200bwidth", "word\u2060joiner", "tag\U000e0061character"])
+@pytest.mark.parametrize("hidden", ["zero\u200bwidth", "word\u2060joiner", "tag\U000e0061character", "right\u200emark", "left\u200fmark", "embed\u202atext",
+                                     "override\u202etext", "isolate\u2066text\u2069", "arabic\u061cmark"])
 def test_invisible_characters_are_refused_in_saved_text(hidden):
     with pytest.raises(ValueError, match="invisible formatting character"):
         safety.without_key(hidden)

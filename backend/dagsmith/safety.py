@@ -46,7 +46,7 @@ _SECRET = re.compile(rf"(?i)({_KEY}"
                      r"|(?:api[ _-]?key|token|password|secret)\s+is\s+[\"']?(?=[^\s\"']*\d)[^\s\"']{6,}|bearer\s+[\w.~+/=-]{8,}|(?:api[ _-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
 
 _SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASSWORD", re.I)
-_INVISIBLE = re.compile("[\\u200b\\u2060\\U000e0000-\\U000e007f]")  # zero-width space, word joiner and Unicode tag characters; keep ZWJ/ZWNJ
+_INVISIBLE = re.compile("[\\u061c\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060\\u2066-\\u2069\\U000e0000-\\U000e007f]")  # zero-width, bidi and Unicode tag controls; keep ZWJ/ZWNJ
 # What touches a board: the ESP flash tools, a serial terminal, inline code that opens a port, an upload target, or a port name.
 _BOARD = re.compile(r"""(?isx) (?:-\w*?m)? (?:.*[\\/])? (?:esptool|espefuse|esp_rfc2217_server|pyserial-\w+) (?:\.(?:exe|py|cmd|bat|__main__))?
                         | (?:-\w*?m)? serial (?:\.tools[.\w]*)?
