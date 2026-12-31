@@ -46,12 +46,20 @@ export type Completion = { text: string; provider: string; model: string; tokens
 
 export const TOKEN = 'dagsmith-token'
 
-/** The start link carries the token after "#". Keep it, then take it out of the address bar. */
-export function takeToken() {
+/** Test a start-link token before replacing the one already saved on this computer. */
+export async function takeToken() {
   const found = /^#token=([\w-]+)$/.exec(location.hash)
   if (!found) return
-  localStorage.setItem(TOKEN, found[1])
-  history.replaceState(null, '', '#/')
+  let answered = false
+  try {
+    const response = await fetch('/api/overview', { headers: { Authorization: `Bearer ${found[1]}` } })
+    answered = true
+    if (response.ok) localStorage.setItem(TOKEN, found[1])
+  } catch {
+    // The server may not be ready yet. Keep the old token and leave the link available to retry.
+    return
+  }
+  if (answered) history.replaceState(null, '', `${location.pathname}${location.search}#/`)
 }
 
 export async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
