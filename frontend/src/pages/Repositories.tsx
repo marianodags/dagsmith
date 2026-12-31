@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from 'react'
-import { call, useLoad, type Project } from '../api'
+import { useRef, useState, type ReactNode } from 'react'
+import { call, downloadFile, useLoad, type Project } from '../api'
 import { Copyable, Table } from '../components/Table'
 import { Badge, Confirm, Empty, Facts, Field, Loading, Panel, Problem, useAction, when, words, type Tone } from '../ui'
 import type { Requirement } from './Sdlc'
 
-type RepositoryLine = { id: string; name: string; path: string; created_by: string; created_at: string }
+type RepositoryLine = { id: string; name: string; path: string; created_by: string; created_at: string; has_history: boolean }
 type Repository = RepositoryLine & {
   problem: string; branch: string | null; head: string | null; changed: { state: string; path: string }[]; changed_total: number
   branches: { name: string; commit: string }[]; commits: { commit: string; author: string; at: string; subject: string }[]
@@ -19,7 +19,7 @@ export type ChangeLine = {
 }
 export type Change = ChangeLine & { diff: string; hidden: number }
 export type TestRunLine = {
-  id: string; change_id: string | null; commit_sha: string; tree_sha256: string; image: string; started_at: string; seconds: number
+  id: string; project_id: string; repository_id: string; change_id: string | null; commit_sha: string; tree_sha256: string; image: string; started_at: string; seconds: number
   exit_code: number | null; timed_out: boolean; state: TestState; detail: string; counts: Record<string, number>
 }
 export type TestRun = TestRunLine & { command: string[]; output: string; tests: { name: string; state: string; seconds: number; detail: string }[] }
@@ -33,6 +33,8 @@ type Release = {
 const TEST_TONE: Record<TestState, Tone> = { passed: 'good', failed: 'bad', blocked: 'warn', inconclusive: 'warn', skipped: 'dim', not_executed: 'dim' }
 const CHANGE_TONE: Record<ChangeLine['status'], Tone> = { proposed: 'warn', approved: 'accent', applied: 'good', rejected: 'bad', withdrawn: 'dim' }
 const short = (commit: string) => commit.slice(0, 10)
+const FILE_LIMIT = 150_000
+const textBytes = (text: string) => new TextEncoder().encode(text).length
 const TestBadge = ({ state }: { state: TestState }) => <Badge tone={TEST_TONE[state]} open={state !== 'passed' && state !== 'failed'}>Tests: {words(state)}</Badge>
 
 function Diff({ text }: { text: string }) {
@@ -86,16 +88,55 @@ function RepositoryDetails({ id, tested }: { id: string; tested: () => void }) {
   )
 }
 
+type ProposedFile = { id: number; path: string; text: string; remove: boolean }
 function ProposeForm({ repositories, requirements, reload }: { repositories: RepositoryLine[]; requirements: Requirement[]; reload: () => Promise<void> }) {
   const action = useAction()
-  const [files, setFiles] = useState([{ path: '', text: '', remove: false }])
+  const nextFile = useRef(1)
+  const [files, setFiles] = useState<ProposedFile[]>([{ id: 0, path: '', text: '', remove: false }])
   const [linked, setLinked] = useState<string[]>([])
-  const edit = (i: number, more: Partial<(typeof files)[number]>) => setFiles(files.map((f, j) => (j === i ? { ...f, ...more } : f)))
+  const [fileError, setFileError] = useState('')
+  const [pending, setPending] = useState<Record<number, number>>({})
+  const reads = useRef<Record<number, number>>({})
+  const waiting = Object.keys(pending).length > 0
+  const edit = (i: number, more: Partial<ProposedFile>) => setFiles((prev) => prev.map((f, j) => (j === i ? { ...f, ...more } : f)))
+  const settle = (id: number) => setPending((prev) => {
+    if (!(id in prev)) return prev
+    const next = { ...prev }
+    delete next[id]
+    return next
+  })
+  const readFile = (row: ProposedFile, file: File) => {
+    const ticket = (reads.current[row.id] ?? 0) + 1
+    reads.current[row.id] = ticket
+    setPending((prev) => ({ ...prev, [row.id]: file.size }))
+    void file.text().then((text) => {
+      if (reads.current[row.id] !== ticket) return
+      setFiles((prev) => prev.map((x) => (x.id === row.id ? { ...x, path: x.path || file.name, text } : x)))
+      settle(row.id)
+    }).catch(() => {
+      if (reads.current[row.id] === ticket) {
+        setFileError(`Could not read ${file.name} as text.`)
+        settle(row.id)
+      }
+    })
+  }
+  const drop = (id: number) => {
+    delete reads.current[id]
+    settle(id)
+    setFiles((prev) => prev.filter((x) => x.id !== id))
+  }
+  const usedBytes = (skip: number) => files.reduce((n, x) => n + (x.id === skip || x.remove ? 0 : (pending[x.id] ?? textBytes(x.text))), 0)
   const propose = action.submit(async (f) => {
+    if (waiting) {
+      setFileError('Wait for the chosen file to finish loading.')
+      return
+    }
     await call(`/repositories/${f.repository}/changes`, 'POST', {
       title: f.title, base: f.base, requirement_ids: linked, files: files.map((x) => ({ path: x.path, text: x.remove ? null : x.text })),
     })
-    setFiles([{ path: '', text: '', remove: false }])
+    reads.current = {}
+    setPending({})
+    setFiles([{ id: nextFile.current++, path: '', text: '', remove: false }])
     await reload()
   })
   return (
@@ -115,16 +156,33 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
         </fieldset>
       )}
       {files.map((f, i) => (
-        <div key={i} className="space-y-2 rounded border border-line/70 p-3">
+        <div key={f.id} className="space-y-2 rounded border border-line/70 p-3">
           <Field label={`File ${i + 1}`} hint="A path inside the repository, such as src/main.py"><input required maxLength={400} value={f.path} onChange={(e) => edit(i, { path: e.target.value })} /></Field>
+          {!f.remove && <Field label={`Choose a text file ${i + 1}`} hint="Loads the whole file into the proposal. All files together may hold at most 150 KB.">
+            <input type="file" disabled={waiting} accept=".py,.js,.jsx,.mjs,.ts,.tsx,.html,.css,.c,.h,.cpp,.hpp,.ino,.java,.kt,.go,.rs,.rb,.php,.swift,.sql,.sh,.ps1,.bat,.cmd,.md,.json,.yml,.yaml,.toml,.xml,.txt" onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (!file) return
+              e.target.value = ''
+              if (waiting) return
+              if (file.size > FILE_LIMIT || usedBytes(f.id) + file.size > FILE_LIMIT) {
+                reads.current[f.id] = (reads.current[f.id] ?? 0) + 1
+                settle(f.id)
+                setFileError(file.size > FILE_LIMIT ? `${file.name} is larger than 150 KB. Choose a smaller text file.` : `${file.name} would make the files larger than 150 KB together. Choose a smaller text file.`)
+                return
+              }
+              setFileError('')
+              readFile(f, file)
+            }} />
+          </Field>}
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.remove} onChange={(e) => edit(i, { remove: e.target.checked })} />Delete this file</label>
           {!f.remove && <Field label={`Whole new text of file ${i + 1}`}><textarea rows={6} className="font-mono text-xs" spellCheck={false} value={f.text} onChange={(e) => edit(i, { text: e.target.value })} /></Field>}
-          {files.length > 1 && <button type="button" className="btn" onClick={() => setFiles(files.filter((_, j) => j !== i))}>Leave out file {i + 1}</button>}
+          {files.length > 1 && <button type="button" className="btn" onClick={() => drop(f.id)}>Leave out file {i + 1}</button>}
         </div>
       ))}
-      <button type="button" className="btn" onClick={() => setFiles([...files, { path: '', text: '', remove: false }])}>Add another file</button>
+      <button type="button" className="btn" onClick={() => setFiles((prev) => [...prev, { id: nextFile.current++, path: '', text: '', remove: false }])}>Add another file</button>
+      <Problem>{fileError}</Problem>
       <Problem>{action.error}</Problem>
-      <button type="submit" className="btn-main" disabled={action.busy}>{action.busy ? 'Working…' : 'Propose change'}</button>
+      <button type="submit" className="btn-main" disabled={action.busy || waiting}>{action.busy ? 'Working…' : 'Propose change'}</button>
       <p className="text-xs text-dim">This makes a commit in Dagsmith's own copy. Your folder stays as it is until you apply an approved change.</p>
     </form>
   )
@@ -193,8 +251,10 @@ const alive = (all?: Requirement[]) => (all ?? []).filter((r) => r.status !== 'r
 export function CodeChanges({ project }: { project: Project }) {
   const repos = useLoad<RepositoryLine[]>(`/projects/${project.id}/repositories`)
   const changes = useLoad<ChangeLine[]>(`/projects/${project.id}/changes`)
+  const runs = useLoad<TestRunLine[]>(`/projects/${project.id}/test-runs`)
   const reqs = useRequirements(project)
   const action = useAction()
+  const removeAction = useAction()
   const [repo, setRepo] = useState<string>(), [open, setOpen] = useState<string>()
   const add = action.submit(async (f) => {
     await call(`/projects/${project.id}/repositories`, 'POST', { path: f.path })
@@ -211,7 +271,17 @@ export function CodeChanges({ project }: { project: Project }) {
             <li key={r.id} className="py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="min-w-0 break-words font-medium">{r.name} <span className="text-xs text-dim">{r.path}</span></p>
-                <button type="button" className="btn" aria-expanded={repo === r.id} onClick={() => setRepo(repo === r.id ? undefined : r.id)}>{repo === r.id ? 'Close' : `Look at ${r.name}`}</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn" aria-expanded={repo === r.id} onClick={() => setRepo(repo === r.id ? undefined : r.id)}>{repo === r.id ? 'Close' : `Look at ${r.name}`}</button>
+                  {!r.has_history && (
+                    <button type="button" className="btn" disabled={removeAction.busy} onClick={() => void removeAction.run(() => call(`/repositories/${r.id}`, 'DELETE').then(async () => { await Promise.all([repos.reload(), changes.reload(), runs.reload()]) }))}>
+                      {removeAction.busy ? 'Removing…' : 'Remove link'}
+                    </button>
+                  )}
+                  {r.has_history && (
+                    <span className="self-center text-xs text-dim">Removal locked: change or test history exists.</span>
+                  )}
+                </div>
               </div>
               {repo === r.id && <RepositoryDetails id={r.id} tested={() => void changes.reload()} />}
             </li>
@@ -222,6 +292,7 @@ export function CodeChanges({ project }: { project: Project }) {
           <button type="submit" className="btn" disabled={action.busy}>Add repository</button>
         </form>
         <Problem>{action.error}</Problem>
+        <Problem>{removeAction.error}</Problem>
       </Panel>
       <Panel title="Changes">
         <Problem retry={changes.reload}>{changes.error}</Problem>
@@ -256,8 +327,16 @@ function RunDetails({ id, project }: { id: string; project: Project }) {
   const reqs = useRequirements(project)
   const links = useLoad<TraceLink[]>(`/projects/${project.id}/trace-links?active_only=true`)
   const action = useAction()
+  const downloadAction = useAction()
+  const [retiring, setRetiring] = useState<string>()
+  const retireAction = useAction()
   const link = action.submit(async (f) => {
     await call(`/projects/${project.id}/trace-links`, 'POST', { from_type: 'test_run', from_id: id, to_type: 'requirement', to_id: f.requirement, link_type: 'verifies', test_name: f.test })
+    await links.reload()
+  })
+  const retire = retireAction.submit(async (f) => {
+    await call(`/trace-links/${f.link}/retire`, 'POST', { reason: f.reason })
+    setRetiring(undefined)
     await links.reload()
   })
   const r = load.data
@@ -276,7 +355,24 @@ function RunDetails({ id, project }: { id: string; project: Project }) {
         <Badge key="s" tone={t.state === 'passed' ? 'good' : t.state === 'failed' || t.state === 'error' ? 'bad' : 'dim'}>{words(t.state)}</Badge>, t.seconds])} />}
       {r.command.length > 0 && <details><summary className="cursor-pointer font-medium">Exact command</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{r.command.join(' ')}</pre></details>}
       {r.output && <details><summary className="cursor-pointer font-medium">Output</summary><pre tabIndex={0} className="mt-2 max-h-80 overflow-auto font-mono text-xs">{r.output}</pre></details>}
-      {proven.length > 0 && <ul aria-label="Links to requirements" className="list-disc pl-5">{proven.map((l) => <li key={l.id} className="break-words">{l.test_name} checks {name(l)}</li>)}</ul>}
+      <button type="button" className="btn" disabled={downloadAction.busy} onClick={() => void downloadAction.run(() => downloadFile(`/test-runs/${id}/junit.xml`, `test-run-${id}.xml`))}>
+        {downloadAction.busy ? 'Preparing…' : 'Download JUnit XML'}
+      </button>
+      <Problem>{downloadAction.error}</Problem>
+      {proven.length > 0 && <ul aria-label="Links to requirements" className="space-y-2">{proven.map((l) => (
+        <li key={l.id} className="break-words">
+          <span>{l.test_name} checks {name(l)}.</span>
+          {retiring === l.id ? (
+            <form onSubmit={retire} className="mt-2 flex flex-wrap items-end gap-2">
+              <input type="hidden" name="link" value={l.id} />
+              <Field label="Reason for retiring this link"><input name="reason" required maxLength={8000} /></Field>
+              <button type="submit" className="btn" disabled={retireAction.busy}>Confirm retirement</button>
+              <button type="button" className="btn" onClick={() => setRetiring(undefined)}>Cancel</button>
+            </form>
+          ) : <button type="button" className="btn ml-2" onClick={() => setRetiring(l.id)}>Retire link</button>}
+        </li>
+      ))}</ul>}
+      <Problem>{retireAction.error}</Problem>
       {good.length > 0 && alive(reqs.data).length > 0 && (
         <form onSubmit={link} className="flex flex-wrap items-end gap-2">
           <Field label="This test"><select name="test">{good.map((t) => <option key={t.name}>{t.name}</option>)}</select></Field>
@@ -320,6 +416,8 @@ export function Releases({ project }: { project: Project }) {
   const reqs = useRequirements(project)
   const checking = useAction(), making = useAction()
   const [channel, setChannel] = useState('dev')
+  const [version, setVersion] = useState('')
+  const prereleaseStable = channel === 'stable' && version.split('+', 1)[0].includes('-')
   const usable = (changes.data ?? []).filter((c) => c.status === 'proposed' || c.status === 'approved' || c.status === 'applied')
   const applied = usable.filter((c) => c.status === 'applied')
   const inspect = checking.submit(async (f) => {
@@ -387,13 +485,14 @@ export function Releases({ project }: { project: Project }) {
             <form onSubmit={release} className="mt-3 space-y-3">
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label="Applied change"><select name="change">{applied.map((c) => <option key={c.id} value={c.id}>{short(c.commit_sha)} {c.title}</option>)}</select></Field>
-                <Field label="Version" hint="Such as 1.0.0"><input name="version" required maxLength={80} /></Field>
+                <Field label="Version" hint="Such as 1.0.0"><input name="version" value={version} onChange={(e) => setVersion(e.target.value)} required maxLength={80} /></Field>
                 <Field label="Channel"><select name="channel" value={channel} onChange={(e) => setChannel(e.target.value)}>{['dev', 'alpha', 'beta', 'rc', 'stable'].map((c) => <option key={c}>{c}</option>)}</select></Field>
               </div>
               <Field label="Release notes"><textarea name="notes" rows={3} maxLength={8000} /></Field>
               {channel === 'stable' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm_stable" required />I confirm that this is a stable release</label>}
+              {prereleaseStable && <p className="text-sm text-bad">Stable releases cannot use prerelease versions such as 1.0.0-rc.1. Choose the rc channel or a final version.</p>}
               <Problem>{making.error}</Problem>
-              <button type="submit" className="btn-main" disabled={making.busy}>{making.busy ? 'Working…' : 'Make release'}</button>
+              <button type="submit" className="btn-main" disabled={making.busy || prereleaseStable}>{making.busy ? 'Working…' : 'Make release'}</button>
               <p className="text-xs text-dim">A release is a package of source code on this computer. Nothing is uploaded or deployed.</p>
             </form>
           </details>

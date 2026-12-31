@@ -46,12 +46,23 @@ export type Completion = { text: string; provider: string; model: string; tokens
 
 export const TOKEN = 'dagsmith-token'
 
-/** The start link carries the token after "#". Keep it, then take it out of the address bar. */
-export function takeToken() {
+/** Test a start-link token before replacing the one already saved on this computer. */
+export async function takeToken() {
   const found = /^#token=([\w-]+)$/.exec(location.hash)
   if (!found) return
-  localStorage.setItem(TOKEN, found[1])
-  history.replaceState(null, '', '#/')
+  try {
+    // A stalled API must not keep the React application from starting forever.
+    const response = await fetch('/api/overview', {
+      headers: { Authorization: `Bearer ${found[1]}` },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (response.ok) localStorage.setItem(TOKEN, found[1])
+    else if (response.status !== 401) return // not a refusal: keep the old token and the link to retry
+  } catch {
+    // The server may not be ready yet. Keep the old token and leave the link available to retry.
+    return
+  }
+  history.replaceState(null, '', `${location.pathname}${location.search}#/`)
 }
 
 export async function call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -70,6 +81,29 @@ export async function call<T>(path: string, method = 'GET', body?: unknown, sign
   if (r.ok) return data as T
   const detail = data?.detail
   throw new Error(Array.isArray(detail) ? detail.map((d) => d.msg.replace('Value error, ', '')).join('. ') : (detail ?? `Dagsmith answered with error ${r.status}`))
+}
+
+/** Download a protected server-generated file without exposing the API token in a URL. */
+export async function downloadFile(path: string, filename: string) {
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}` } })
+  } catch {
+    throw new Error('Dagsmith is not running. Start it, then reload this page.')
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => undefined)
+    throw new Error(data?.detail ?? `Dagsmith answered with error ${response.status}`)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  // Let the browser begin consuming the download before releasing its blob URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function useLoad<T>(path: string) {

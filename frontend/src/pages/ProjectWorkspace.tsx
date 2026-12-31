@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { call, STATUSES, useLoad, useOnChange, type Agent, type Artifact, type LogEvent, type Project, type Task } from '../api'
 import { FileViewer } from '../components/FileViewer'
 import { WorkflowGraph } from '../components/WorkflowGraph'
@@ -8,7 +8,7 @@ import { isActive, useWork, type HardwareRequest } from '../work'
 import { EventList } from './CommandCenter'
 import { BriefPanel, PLACE, PlanTab, TaskRow, tabOf } from './Plan'
 import { ArtifactPanel, Source } from './Results'
-import { SdlcWorkspace } from './Sdlc'
+const SdlcWorkspace = lazy(() => import('./Sdlc').then((module) => ({ default: module.SdlcWorkspace })))
 
 export const SECTIONS = [['research', 'Research'], ['design', 'Design'], ['build', 'Build'], ['simulation', 'Simulation'], ['testing', 'Testing'], ['audit', 'Audit'], ['documents', 'Documents']]
 
@@ -206,7 +206,7 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
   const softwareLifecycle = p.lifecycle_type === 'software' || p.lifecycle_type === 'hybrid'
   const tabs = [
     { id: 'overview', label: 'Overview', content: overview },
-    ...(softwareLifecycle ? [{ id: 'sdlc', label: 'Software lifecycle', content: <SdlcWorkspace project={p} /> }] : []),
+    ...(softwareLifecycle ? [{ id: 'sdlc', label: 'Software lifecycle', content: <Suspense fallback={<Loading what="Loading software lifecycle" />}><SdlcWorkspace project={p} /></Suspense> }] : []),
     ...(p.lifecycle_type === 'software' ? [] : [{ id: 'plan', label: 'Requirements and plan', content: known ? <PlanTab project={id} tasks={tasks} agents={agents} artifacts={all} selected={selected} select={select} retry={retry} /> : unknown }]),
     ...(p.lifecycle_type === 'software' ? [] : SECTIONS).map(([key, label]) => {
       const count = results.filter((a) => tabOf(a.type) === key).length

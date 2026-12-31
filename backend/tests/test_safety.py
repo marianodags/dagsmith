@@ -136,7 +136,7 @@ def test_output_is_capped_without_hanging():
     assert r.ok and len(r.output) == OUTPUT_LIMIT
 
 
-@pytest.mark.parametrize("text", ["key sk-abcdefgh12345", "Authorization: Bearer abcdefgh123", 'api_key="hunter2222"', "password=hunter2222", "my API key is hunter2222", "AIzaabcdefgh1234567890abcd", "gsk_abcdefgh1234", "ghp_abcdefgh1234", "xai-abcdefgh1234"])
+@pytest.mark.parametrize("text", ["key sk-abcdefgh12345", "Authorization: Bearer abcdefgh123", 'api_key="hunter2222"', "password=hunter2222", "my API key is hunter2222", "AIzaabcdefgh1234567890abcd", "gsk_abcdefgh1234", "ghp_abcdefgh1234", "xai-abcdefgh1234", "xoxb-12345678-abcdefgh", "npm_123456789012345678901234567890123456", "glpat-12345678901234567890", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature123", "https://alice:password123@example.com/path", "-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA1234567890\\n-----END RSA PRIVATE KEY-----"])
 def test_secrets_are_redacted(text):
     assert "[redacted]" in redact(text) and "hunter" not in redact(text) and "abcdefgh" not in redact(text)
 
@@ -173,3 +173,19 @@ def test_every_answer_has_the_browser_rules(client):
 @pytest.mark.parametrize("path", ["/api/knowledge/ask", "/api/voice/speak", "/api/vision/evaluate"])
 def test_only_uploads_may_be_large(client, path):
     assert client.post(path, content=b"x" * 1_100_000, headers={"Content-Type": "application/json"}).status_code == 413
+
+
+def test_testserver_is_not_an_allowed_runtime_host(client):
+    response = client.get("/api/health", headers={"host": "testserver"})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("hidden", ["zero\u200bwidth", "word\u2060joiner", "tag\U000e0061character", "right\u200emark", "left\u200fmark", "embed\u202atext",
+                                     "override\u202etext", "isolate\u2066text\u2069", "arabic\u061cmark"])
+def test_invisible_characters_are_refused_in_saved_text(hidden):
+    with pytest.raises(ValueError, match="invisible formatting character"):
+        safety.without_key(hidden)
+
+
+def test_language_and_emoji_joiners_are_preserved():
+    assert safety.without_key("emoji 👩‍💻 and Persian می‌خواهم") == "emoji 👩‍💻 and Persian می‌خواهم"

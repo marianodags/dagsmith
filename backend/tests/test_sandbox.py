@@ -31,6 +31,9 @@ GOOD = {"main.py": "def add(a, b):\n    return a + b\n\n\nif __name__ == '__main
     ({f"f{i}.py": "x=1" for i in range(13)} | {"main.py": "x=1"}, "1 to 12"),
     ({"main.py": "def f(:\n    pass\n"}, "not correct Python"),
     ({"main.py": "print('a')\x00"}, "hidden control character"),
+    ({"main.py": "print('a')\u200b"}, "hidden control character"),
+    ({"main.py": "print('a')\u2060"}, "hidden control character"),
+    ({"main.py": "print('a')\U000e0061"}, "hidden control character"),
 ])
 def test_bad_files_are_refused_with_a_reason(files, why):
     with pytest.raises(sandbox.Refused) as e:
@@ -41,6 +44,10 @@ def test_bad_files_are_refused_with_a_reason(files, why):
 def test_check_normalises_line_ends_and_keeps_good_files():
     out = sandbox.check({"main.py": "a = 1\r\nb = 2\r"})
     assert out == {"main.py": "a = 1\nb = 2\n"}
+
+def test_sandbox_keeps_joiners_used_by_emoji_and_languages():
+    text = "print('👩‍💻 می‌خواهم')"
+    assert sandbox.check({"main.py": text})["main.py"].strip() == text
 
 
 # --- a fake docker: it records every call and answers from a script ---

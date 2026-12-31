@@ -470,3 +470,17 @@ def test_a_key_is_not_kept_in_lifecycle_texts(client):
     assert r.status_code == 422 and "looks like a key" in r.text
     r = client.post(f"/api/projects/{pid}/trace-links", json={"from_type": "a", "from_id": "b", "to_type": "c", "to_id": "d", "link_type": "e", "test_name": "sk-abcdefgh12345"})
     assert r.status_code == 422 and "looks like a key" in r.text
+
+
+def test_concurrent_first_lifecycle_reads_create_each_stage_once(client):
+    project = make(client)
+    with db.Session(db.engine) as session:
+        session.query(db.StageVisit).filter_by(project_id=project["id"]).delete()
+        session.commit()
+    with ThreadPoolExecutor(6) as pool:
+        responses = list(pool.map(lambda _: client.get(f"/api/projects/{project['id']}/sdlc"), range(12)))
+    assert all(response.status_code == 200 for response in responses)
+    with db.Session(db.engine) as session:
+        visits = session.query(db.StageVisit).filter_by(project_id=project["id"]).all()
+    assert len(visits) == 10
+    assert len({(visit.stage_code, visit.workstream, visit.visit_no) for visit in visits}) == 10
