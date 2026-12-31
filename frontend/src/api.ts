@@ -80,6 +80,28 @@ export async function call<T>(path: string, method = 'GET', body?: unknown, sign
   throw new Error(Array.isArray(detail) ? detail.map((d) => d.msg.replace('Value error, ', '')).join('. ') : (detail ?? `Dagsmith answered with error ${r.status}`))
 }
 
+/** Download a protected server-generated file without exposing the API token in a URL. */
+export async function downloadFile(path: string, filename: string) {
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN) ?? ''}` } })
+  } catch {
+    throw new Error('Dagsmith is not running. Start it, then reload this page.')
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => undefined)
+    throw new Error(data?.detail ?? `Dagsmith answered with error ${response.status}`)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
 export function useLoad<T>(path: string) {
   const [state, set] = useState<{ path: string; data?: T; error?: string }>({ path })
   const last = useRef(0)
