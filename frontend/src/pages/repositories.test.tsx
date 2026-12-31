@@ -144,3 +144,36 @@ test('an inspection has no result until the person picks one', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save inspection' }))
   await vi.waitFor(() => expect(sent[0].body).toEqual({ requirement_id: 'q1', commit: sha, inspector: 'Sam', passed: false, note: 'Wrong sum' }))
 })
+
+
+test('a test run can download its generated JUnit report with the API token in the header', async () => {
+  const create = vi.fn(() => 'blob:test-report')
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke })
+  render(<TestRuns project={project} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Show the run' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Download JUnit XML' }))
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/test-runs/t1/junit.xml', {
+    headers: { Authorization: 'Bearer test-token' },
+  }))
+  expect(create).toHaveBeenCalled()
+  expect(revoke).toHaveBeenCalledWith('blob:test-report')
+})
+
+
+test('a test link can be retired only after a reason is supplied', async () => {
+  answers['/api/projects/p1/trace-links?active_only=true'] = [{
+    id: 'link1', from_id: 't1', to_type: 'requirement', to_id: 'q1', link_type: 'verifies',
+    test_name: 'test_calc.T.test_add', retired_at: null,
+  }]
+  render(<TestRuns project={project} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Show the run' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Retire link' }))
+  const reason = screen.getByLabelText('Reason for retiring this link')
+  expect((reason as HTMLInputElement).required).toBe(true)
+  fireEvent.change(reason, { target: { value: 'The test no longer covers this requirement.' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm retirement' }))
+  await vi.waitFor(() => expect(sent).toContainEqual({
+    url: '/api/trace-links/link1/retire', body: { reason: 'The test no longer covers this requirement.' },
+  }))
+})
