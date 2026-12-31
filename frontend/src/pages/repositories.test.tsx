@@ -159,7 +159,8 @@ test('a test run can download its generated JUnit report with the API token in t
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/test-runs/t1/junit.xml', {
     headers: { Authorization: 'Bearer test-token' },
   }))
-  expect(create).toHaveBeenCalled()
+  // Fetch is observable before response.blob() and createObjectURL() finish.
+  await vi.waitFor(() => expect(create).toHaveBeenCalled())
   expect(revoke).toHaveBeenCalledWith('blob:test-report')
 })
 
