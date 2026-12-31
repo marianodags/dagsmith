@@ -519,6 +519,21 @@ def get_repository(repository_id: str, db: DB) -> RepositoryOut:
     return RepositoryOut(**_out(row, RepositoryLine).model_dump(), **facts)
 
 
+@router.delete("/repositories/{repository_id}", status_code=204)
+def remove_repository(repository_id: str, db: DB) -> Response:
+    """Remove only Dagsmith's link. The folder on disk is never touched."""
+    row = _row(db, Repository, repository_id, "Repository")
+    has_changes = db.scalar(select(ChangeProposal.id).where(ChangeProposal.repository_id == row.id).limit(1))
+    has_runs = db.scalar(select(TestRun.id).where(TestRun.repository_id == row.id).limit(1))
+    if has_changes or has_runs:
+        raise HTTPException(409, "This repository has change proposals or test runs. Keep it linked so their history remains available")
+    db.delete(row)
+    audit(db, "repository.remove", SafetyClass.FILE_MODIFICATION, "ok",
+          f"Removed Dagsmith's link to {row.path}. The folder was not changed", row.project_id)
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.get("/repositories/{repository_id}/diff")
 def working_diff(repository_id: str, db: DB) -> dict:
     """Your changes that are not committed yet. New files that Git does not follow are not in it."""
