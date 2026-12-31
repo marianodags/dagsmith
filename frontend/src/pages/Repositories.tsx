@@ -33,6 +33,8 @@ type Release = {
 const TEST_TONE: Record<TestState, Tone> = { passed: 'good', failed: 'bad', blocked: 'warn', inconclusive: 'warn', skipped: 'dim', not_executed: 'dim' }
 const CHANGE_TONE: Record<ChangeLine['status'], Tone> = { proposed: 'warn', approved: 'accent', applied: 'good', rejected: 'bad', withdrawn: 'dim' }
 const short = (commit: string) => commit.slice(0, 10)
+const FILE_LIMIT = 150_000
+const textBytes = (text: string) => new TextEncoder().encode(text).length
 const TestBadge = ({ state }: { state: TestState }) => <Badge tone={TEST_TONE[state]} open={state !== 'passed' && state !== 'failed'}>Tests: {words(state)}</Badge>
 
 function Diff({ text }: { text: string }) {
@@ -109,6 +111,7 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
     delete reads.current[id]
     setFiles((prev) => prev.filter((x) => x.id !== id))
   }
+  const usedBytes = (skip: number) => files.reduce((n, x) => n + (x.id === skip || x.remove ? 0 : textBytes(x.text)), 0)
   const propose = action.submit(async (f) => {
     await call(`/repositories/${f.repository}/changes`, 'POST', {
       title: f.title, base: f.base, requirement_ids: linked, files: files.map((x) => ({ path: x.path, text: x.remove ? null : x.text })),
@@ -136,14 +139,14 @@ function ProposeForm({ repositories, requirements, reload }: { repositories: Rep
       {files.map((f, i) => (
         <div key={f.id} className="space-y-2 rounded border border-line/70 p-3">
           <Field label={`File ${i + 1}`} hint="A path inside the repository, such as src/main.py"><input required maxLength={400} value={f.path} onChange={(e) => edit(i, { path: e.target.value })} /></Field>
-          {!f.remove && <Field label={`Choose a text file ${i + 1}`} hint="Loads the whole file into the proposal. Maximum 150 KB.">
+          {!f.remove && <Field label={`Choose a text file ${i + 1}`} hint="Loads the whole file into the proposal. All files together may hold at most 150 KB.">
             <input type="file" accept=".py,.js,.jsx,.mjs,.ts,.tsx,.html,.css,.c,.h,.cpp,.hpp,.ino,.java,.kt,.go,.rs,.rb,.php,.swift,.sql,.sh,.ps1,.bat,.cmd,.md,.json,.yml,.yaml,.toml,.xml,.txt" onChange={(e) => {
               const file = e.target.files?.[0]
               if (!file) return
               e.target.value = ''
-              if (file.size > 150_000) {
+              if (file.size > FILE_LIMIT || usedBytes(f.id) + file.size > FILE_LIMIT) {
                 reads.current[f.id] = (reads.current[f.id] ?? 0) + 1
-                setFileError(`${file.name} is larger than 150 KB. Choose a smaller text file.`)
+                setFileError(file.size > FILE_LIMIT ? `${file.name} is larger than 150 KB. Choose a smaller text file.` : `${file.name} would make the files larger than 150 KB together. Choose a smaller text file.`)
                 return
               }
               setFileError('')

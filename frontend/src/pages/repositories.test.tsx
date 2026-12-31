@@ -100,6 +100,24 @@ test('loading a file does not overwrite changes made while it was being read', a
   expect((screen.getByLabelText(/^File 1/) as HTMLInputElement).value).toBe('typed.py')
 })
 
+test('picked files are limited to 150 KB together, not only one at a time', async () => {
+  render(<CodeChanges project={project} />)
+  fireEvent.click(await screen.findByText('Propose a change'))
+  const pick = (name: string, text: string) => {
+    const file = new File([text], name, { type: 'text/plain' })
+    Object.defineProperty(file, 'text', { value: () => Promise.resolve(text) })
+    return file
+  }
+  const first = 'x'.repeat(100_000)
+  fireEvent.change(screen.getByLabelText(/^Choose a text file 1/), { target: { files: [pick('a.py', first)] } })
+  await vi.waitFor(() => expect((screen.getByLabelText('Whole new text of file 1') as HTMLTextAreaElement).value).toBe(first))
+  fireEvent.click(screen.getByRole('button', { name: 'Add another file' }))
+  fireEvent.change(screen.getByLabelText(/^Choose a text file 2/), { target: { files: [pick('b.py', 'y'.repeat(50_001))] } })
+  expect(screen.getByRole('alert').textContent).toContain('b.py would make the files larger than 150 KB together')
+  expect((screen.getByLabelText('Whole new text of file 2') as HTMLTextAreaElement).value).toBe('')
+  expect(sent).toEqual([])
+})
+
 test('a file read does not land in another row after the first row is left out', async () => {
   render(<CodeChanges project={project} />)
   fireEvent.click(await screen.findByText('Propose a change'))
