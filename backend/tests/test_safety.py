@@ -173,3 +173,8 @@ def test_every_answer_has_the_browser_rules(client):
 @pytest.mark.parametrize("path", ["/api/knowledge/ask", "/api/voice/speak", "/api/vision/evaluate"])
 def test_only_uploads_may_be_large(client, path):
     assert client.post(path, content=b"x" * 1_100_000, headers={"Content-Type": "application/json"}).status_code == 413
+
+
+def test_testserver_is_not_an_allowed_runtime_host(client):
+    response = client.get("/api/health", headers={"host": "testserver"})
+    assert response.status_code == 400
