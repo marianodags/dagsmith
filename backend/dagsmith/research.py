@@ -10,8 +10,6 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
-
-import httpx
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
@@ -99,8 +97,6 @@ def fetch(url: str) -> tuple[Path, bool]:
     from .components import fetch as fetch_public_document
 
     body = fetch_public_document(url)
-    if url.lower().endswith(".pdf") and not body.startswith(b"%PDF"):
-        raise ValueError("the maker's site did not send a PDF")
     if url.lower().endswith(".pdf") and not body.startswith(b"%PDF"):
         raise ValueError("the maker's site did not send a PDF")
     folder.mkdir(parents=True, exist_ok=True)
