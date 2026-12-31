@@ -15,9 +15,10 @@ test('a valid start-link token replaces the saved token', async () => {
 
   await takeToken()
 
-  expect(fetchMock).toHaveBeenCalledWith('/api/overview', {
+  expect(fetchMock).toHaveBeenCalledWith('/api/overview', expect.objectContaining({
     headers: { Authorization: 'Bearer new-good-token' },
-  })
+    signal: expect.any(AbortSignal),
+  }))
   expect(localStorage.getItem(TOKEN)).toBe('new-good-token')
   expect(location.hash).toBe('#/')
 })
