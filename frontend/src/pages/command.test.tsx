@@ -33,6 +33,23 @@ afterEach(cleanup)
 
 const panel = async (title: string) => within((await screen.findByRole('heading', { name: title })).closest('section')!)
 
+test('the top bar says Nothing only when nothing needs you', async () => {
+  const work = (tasks: Task[], results: unknown[] = []) => [{ id: 'p1', name: 'Pump', status: 'PLANNING', updated_at: at, results, tasks }]
+  const audit = (version: number, state: string) => ({ ...circuit, id: `x${version}`, type: 'AuditReport', version, state, needs_decision: false, created_at: `2026-01-0${version}T00:00:00Z` })
+  answers['/api/hardware/approvals'] = { approvals: [] }
+  for (const [value, says] of [
+    [work([task('b', 'failed')]), 'Problems to look at'], [work([task('b', 'blocked')]), 'Problems to look at'],
+    [work([task('b', 'succeeded')], [audit(1, 'audited_on_paper'), audit(2, 'problems_found')]), 'Problems to look at'],
+    [work([task('b', 'succeeded')], [audit(1, 'problems_found'), audit(2, 'audited_on_paper')]), 'Nothing'],
+  ] as const) {
+    answers['/api/work'] = value
+    render(<App />)
+    const bar = within(await screen.findByLabelText('System status'))
+    expect(await bar.findByText(says)).toBeTruthy()
+    cleanup()
+  }
+})
+
 test('the command center shows what waits, what runs and what failed', async () => {
   render(<App />)
   const waits = await panel('Needs your attention')
