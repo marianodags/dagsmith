@@ -8,15 +8,15 @@ P0: security breach, lost data or a way around an approval. P1: a main workflow 
 
 ## Count
 
-| Level | Found | Fixed | Open | Not a defect |
-|---|---|---|---|---|
-| P0 | 0 | 0 | 0 | |
-| P1 | 4 | 3 | 0 | 1 |
-| P2 | 13 | 13 | 0 | |
-| P3 | 29 | 22 | 7 | |
-| P4 | 12 | 7 | 5 | |
-| Info | 5 | 1 | 4 | |
-| **All** | **63** | **46** | **16** | **1** |
+| Level | Found | Fixed | Open | Accepted | Not a defect |
+|---|---|---|---|---|---|
+| P0 | 0 | 0 | 0 | 0 | |
+| P1 | 4 | 3 | 0 | 0 | 1 |
+| P2 | 13 | 13 | 0 | 0 | |
+| P3 | 29 | 22 | 6 | 1 | |
+| P4 | 12 | 7 | 5 | 0 | |
+| Info | 5 | 1 | 4 | 0 | |
+| **All** | **63** | **46** | **15** | **1** | **1** |
 
 A finding that is fixed only in part counts as open. SEC-04 and DR-09 are the same fault, found by two audits.
 
@@ -25,7 +25,6 @@ A finding that is fixed only in part counts as open. SEC-04 and DR-09 are the sa
 | ID | Level | Part | Finding | What it means for you |
 |---|---|---|---|---|
 | SEC-10 | P3 | Research | A maker's site may still send Dagsmith on to another `https` address, also inside your network. Plain `http` is refused | No key is sent. The first addresses are fixed in the code |
-| SEC-11 | P3 | Start | The start link with its token may stay in the browser history | Someone with your Windows account could read it there |
 | SEC-12 | P3 | CI | Python packages are installed without hashes, and what they bring along has no fixed version | A bad package version could enter a CI run |
 | SEC-16 | Info | Packages | Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9, with no fixed release when it was checked | The affected part is not used |
 | SEC-17 | Info | Hiding of keys | Slack, npm and GitLab keys, web tokens and private key blocks are not recognised (L37) | Do not paste them anywhere |
@@ -38,6 +37,12 @@ A finding that is fixed only in part counts as open. SEC-04 and DR-09 are the sa
 | REL-09 | P4 | Settings, lifecycle | Two first requests at the same moment can refuse one click | Click again. Nothing is lost |
 | PERF-01 to 03 | P4 | Speed | Slow tool page, long results list, start in 8 s | Left on purpose, see [06](06_PERFORMANCE_AUDIT.md) |
 | DR-04 | P3 | Build | One script file is large | It comes from your own computer |
+
+## Accepted risks
+
+| ID | Level | Part | Finding | Reason for acceptance |
+|---|---|---|---|---|
+| SEC-11 | P3 | Start | The start link token may remain in browser history | Accepted for this single-user localhost installation. The token is restricted to this PC, and anyone with the same Windows account can already read `data/api_token`. A one-time exchange would require an unauthenticated endpoint and additional protocol changes for little practical security gain. |
 
 The documentation has its own list: [07_DOCUMENTATION_AUDIT.md](07_DOCUMENTATION_AUDIT.md). Most of its corrections are not made yet.
 
@@ -67,7 +72,8 @@ The documentation has its own list: [07_DOCUMENTATION_AUDIT.md](07_DOCUMENTATION
 | SEC-07 | P3 | A key went along when a provider's address changed | Fixed | 04 |
 | SEC-08 | P3 | A high risk could be closed without a reason | Fixed | 04 |
 | SEC-09 | P3 | An archived project could still pass a gate | Fixed | 04 |
-| SEC-10, 11, 12 | P3 | See "Open" | Open | 04 |
+| SEC-10, 12 | P3 | See "Open" | Open | 04 |
+| SEC-11 | P3 | Start-link token may remain in browser history | Accepted for this single-user localhost installation; see Accepted risks | 04 |
 | REL-F2 | P3 | Lifecycle writes at the same moment failed or counted twice | Fixed | 05 |
 | REL-01 | P3 | A hung Dagsmith looked alive | Fixed | 05 |
 | REL-05 | P3 | The file list failed when a folder was gone | Fixed | 05 |
