@@ -162,6 +162,9 @@ test('a test run can download its generated JUnit report with the API token in t
   }))
   // Fetch is observable before response.blob() and createObjectURL() finish.
   await vi.waitFor(() => expect(create).toHaveBeenCalled())
+  // createObjectURL runs before the download anchor is clicked and the cleanup timer is registered.
+  // Wait for the complete sequence instead of racing the next synchronous statements.
+  await vi.waitFor(() => expect(timers).toHaveBeenCalledWith(expect.any(Function), 1000))
   expect(revoke).not.toHaveBeenCalled()
   // The download cleanup is deliberately deferred so the browser can consume the blob URL.
   const cleanup = timers.mock.calls.find(([, delay]) => delay === 1000)?.[0]
