@@ -154,9 +154,10 @@ def create(db: Session, name: str, description: str, disciplines: list[str], lif
         note = save(project, "Create project")
         db.add(project)
         db.flush()
-        sdlc.initialize(db, project)
-        audit(db, "project.create", SafetyClass.FILE_MODIFICATION, "ok", f"{name}: {note}", pid)
-        db.commit()
+        with sdlc._initialization_lock:
+            sdlc.initialize(db, project)
+            audit(db, "project.create", SafetyClass.FILE_MODIFICATION, "ok", f"{name}: {note}", pid)
+            db.commit()
     except Exception:
         db.rollback()
         shutil.rmtree(folder, onerror=_writable)  # only the folder made a moment ago
