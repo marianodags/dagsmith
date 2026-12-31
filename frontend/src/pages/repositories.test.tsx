@@ -115,6 +115,25 @@ test('a stable release needs its box, and a changed package is shown', async () 
   await vi.waitFor(() => expect(sent[0]).toEqual({ url: '/api/projects/p1/releases', body: { change_id: 'c1', version: '1.0.0', channel: 'stable', notes: '', confirm_stable: true } }))
 })
 
+test('the stable release form blocks prerelease versions but allows a final version', async () => {
+  show({ status: 'applied', test_state: 'passed' })
+  render(<Releases project={project} />)
+  fireEvent.click(await screen.findByText('Make a release'))
+  const version = screen.getByLabelText(/^Version/) as HTMLInputElement
+  const channel = screen.getByLabelText('Channel') as HTMLSelectElement
+  const submit = screen.getByRole('button', { name: 'Make release' }) as HTMLButtonElement
+
+  fireEvent.change(version, { target: { value: '1.0.0-rc.1' } })
+  fireEvent.change(channel, { target: { value: 'stable' } })
+  expect(submit.disabled).toBe(true)
+  expect(screen.getByText(/Stable releases cannot use prerelease versions/)).toBeTruthy()
+  expect(sent).toEqual([])
+
+  fireEvent.change(version, { target: { value: '1.0.0' } })
+  expect(submit.disabled).toBe(false)
+})
+
+
 test('an inspection has no result until the person picks one', async () => {
   render(<Releases project={project} />)
   fireEvent.click(await screen.findByText('Record an inspection'))
