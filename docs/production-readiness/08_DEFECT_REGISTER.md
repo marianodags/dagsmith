@@ -111,7 +111,7 @@ Review of `repositories.py`, migration 0012, `sandbox.run_tree` and the gates fo
 | RR-03 | P3 | The name of an inspector could hold a key and was kept | Probe: status 201 | Fixed. 422 |
 | RR-04 | P3 | The lifecycle page said "test runs are not linked yet" next to a number that comes from linked tests | Read | Fixed |
 | RR-05 | P3 | No screen used the repository, change, test, inspection and release routes | Search in `frontend/src` | Fixed. Three tabs |
-| RR-06 | P3 | See "Open" | Read in `backup.py` | Open on purpose. The copy holds Git settings, and a backup from a stranger could use them to start a program |
+| RR-06b | P3 | Untrusted Git configuration in restored repository copies | Read in `backup.py` | Open on purpose. Restore does not import Git configuration; retain this distinct safety finding separately from RR-06a backup completeness |
 
 Found by the full test run on the same day:
 
