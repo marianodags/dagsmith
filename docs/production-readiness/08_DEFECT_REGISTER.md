@@ -30,6 +30,7 @@ A finding that is fixed only in part counts as open. SEC-04 and DR-09 are the sa
 | SEC-16 | Info | Packages | Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9, with no fixed release when it was checked | The affected part is not used; recheck advisory status before release |
 | DR-02 | P3 | Tests | A test that restores Git history fails when the temporary folder has a very long path. Seen once, passes with a short one | Use a short folder for tests until reproduced and resolved |
 | DR-03 | P3 | Tests | Two packages warn that a way of use is old | Tests still count. A later version may break them; owner approval is still required |
+| RR-06b | P3 | Backup restore | Untrusted Git configuration in restored repository copies | Restore does not import Git configuration; retain this safety finding as open |
 | SEC-20 | Info | Boards, providers | A board layout can be made from a circuit you have not approved, and a provider address may be inside your network | Both are written down where they happen. A layout is only a file, and you type the address yourself |
 | PERF-01 to 03 | P4 | Speed | Slow tool page, long results list, start in 8 s | Left on purpose, see [06](06_PERFORMANCE_AUDIT.md) |
 | DR-04 | P3 | Build | One script file is large | It comes from your own computer |
