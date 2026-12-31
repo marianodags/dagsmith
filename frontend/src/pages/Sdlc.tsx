@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { call, useLoad, type Project } from '../api'
 import { Badge, Empty, Field, Loading, Panel, Problem, Tabs, useAction, when, words, type Tone } from '../ui'
+import { CodeChanges, Releases, TestRuns } from './Repositories'
 
 export type StageGate = {
   id: string; gate_code: string; outcome: string; criteria: { code: string; met: boolean; blocking: boolean; detail: string }[]
@@ -10,6 +11,7 @@ export type StageVisit = {
   id: string; project_id: string; stage_code: string; name: string; workstream: string; visit_no: number
   status: string; entered_at: string | null; exited_at: string | null; entered_via_transition_id: string | null
   latest_gate: StageGate | null; gate_stale: boolean
+  evidence: string // digest of what the gate rests on. An approval sends back the one that was on the screen
 }
 export type Criterion = {
   id: string; requirement_version_id: string; requirement_version: number; text: string; verification_method: string
@@ -39,7 +41,7 @@ export type Story = {
 }
 export type Risk = {
   id: string; project_id: string; key: string; title: string; description: string; likelihood: string
-  impact: string; mitigation: string; owner_role: string; status: string; created_at: string; updated_at: string
+  impact: string; mitigation: string; owner_role: string; status: string; reason: string; created_at: string; updated_at: string
 }
 export type Adr = {
   id: string; project_id: string; key: string; version: number; title: string; context: string; decision: string
@@ -77,7 +79,7 @@ function Metrics({ summary }: { summary: Record<string, number> }) {
     ['Stages passed', summary.stages_passed ?? 0, `of ${summary.stages_total ?? 0}`],
     ['Requirements approved', summary.requirements_approved ?? 0, `of ${summary.requirements_total ?? 0}`],
     ['Must-haves without criteria', summary.must_without_criteria ?? 0, 'need acceptance criteria'],
-    ['Verified requirements', summary.verified_requirements ?? 0, 'test runs are not linked yet'],
+    ['Verified requirements', summary.verified_requirements ?? 0, 'by a linked test'],
     ['Stale gates', summary.stale_gates ?? 0, 'need re-evaluation'],
   ]
   return (
@@ -156,7 +158,7 @@ function StageRow({ visit, all, changed }: { visit: StageVisit; all: StageVisit[
       {isOpen(visit.status) && (
         <form className="mt-3 space-y-2 rounded border border-line/70 p-3" onSubmit={(e) => {
           e.preventDefault()
-          void post(`/stage-visits/${visit.id}/evaluate-gate`, { approve, qa_reviewed: qa, reason })
+          void post(`/stage-visits/${visit.id}/evaluate-gate`, { approve, qa_reviewed: qa, reason, evidence: visit.evidence })
         }}>
           <p className="text-sm font-medium">Evaluate gate</p>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={qa} onChange={(e) => setQa(e.target.checked)} />QA review confirmed by me</label>
@@ -524,12 +526,12 @@ function StoryRow({ story, reload }: { story: Story; reload: () => Promise<void>
 
 function RiskRow({ risk, reload }: { risk: Risk; reload: () => Promise<void> }) {
   const [editing, setEditing] = useState(false)
+  const [status, setStatus] = useState(risk.status), [impact, setImpact] = useState(risk.impact)
+  const settled = (status !== risk.status || impact !== risk.impact) && (impact === 'high' ? status === 'accepted' || status === 'closed' : risk.impact === 'high')
   const action = useAction()
   const save = action.submit(async (f) => {
-    await call(`/risks/${risk.id}`, 'PATCH', {
-      title: f.title, description: f.description, likelihood: f.likelihood, impact: f.impact,
-      mitigation: f.mitigation, owner_role: f.owner_role, status: f.status,
-    })
+    // Only what changed: the server asks for a reason whenever a settled high risk is sent again.
+    await call(`/risks/${risk.id}`, 'PATCH', Object.fromEntries(Object.entries(f).filter(([k, v]) => k === 'reason' || v !== risk[k as keyof Risk])))
     await reload()
     setEditing(false)
   })
@@ -544,18 +546,20 @@ function RiskRow({ risk, reload }: { risk: Risk; reload: () => Promise<void> }) 
       <p className="text-sm"><span className="text-dim">Mitigation:</span> {risk.mitigation || 'None recorded.'}</p>
       <p className="text-sm"><span className="text-dim">Owner:</span> {risk.owner_role || 'None recorded.'}</p>
       {risk.impact === 'high' && (!risk.mitigation || !risk.owner_role) && risk.status !== 'closed' && <p className="mt-1 text-sm text-warn">A high risk needs an owner and a mitigation before the inception gate can pass.</p>}
-      <button type="button" className="btn mt-2" onClick={() => setEditing(!editing)}>{editing ? 'Close risk form' : 'Update risk'}</button>
+      {risk.reason && <p className="break-words text-sm"><span className="text-dim">Reason:</span> {risk.reason}</p>}
+      <button type="button" className="btn mt-2" onClick={() => { setStatus(risk.status); setImpact(risk.impact); setEditing(!editing) }}>{editing ? 'Close risk form' : 'Update risk'}</button>
       {editing && (
         <form onSubmit={save} className="mt-2 space-y-2 rounded border border-line/70 p-3">
           <Field label="Title"><input name="title" required maxLength={200} defaultValue={risk.title} /></Field>
           <Field label="Description"><textarea name="description" rows={2} maxLength={8000} defaultValue={risk.description} /></Field>
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="Likelihood"><select name="likelihood" defaultValue={risk.likelihood}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></Field>
-            <Field label="Impact"><select name="impact" defaultValue={risk.impact}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></Field>
+            <Field label="Impact"><select name="impact" value={impact} onChange={(e) => setImpact(e.target.value)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></Field>
           </div>
           <Field label="Mitigation"><textarea name="mitigation" rows={2} maxLength={8000} defaultValue={risk.mitigation} /></Field>
           <Field label="Owner role"><input name="owner_role" maxLength={80} defaultValue={risk.owner_role} /></Field>
-          <Field label="Status"><select name="status" defaultValue={risk.status}><option value="open">Open</option><option value="mitigated">Mitigated</option><option value="accepted">Accepted</option><option value="closed">Closed</option></select></Field>
+          <Field label="Status"><select name="status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Open</option><option value="mitigated">Mitigated</option><option value="accepted">Accepted</option><option value="closed">Closed</option></select></Field>
+          {settled && <Field label="Why is this high risk accepted, closed or lowered?"><textarea name="reason" rows={2} required maxLength={8000} /></Field>}
           <Problem>{action.error}</Problem>
           <button type="submit" className="btn-main" disabled={action.busy}>Save risk</button>
         </form>
@@ -680,6 +684,9 @@ export function SdlcWorkspace({ project }: { project: Project }) {
       { id: 'stories', label: 'Stories and risks', content: <StoriesAndRisks project={project} /> },
       { id: 'architecture', label: 'Architecture', content: <Architecture project={project} /> },
       { id: 'milestones', label: 'Milestones', content: <Milestones project={project} /> },
+      { id: 'changes', label: 'Code changes', content: <CodeChanges project={project} /> },
+      { id: 'runs', label: 'Test runs', content: <TestRuns project={project} /> },
+      { id: 'releases', label: 'Inspections and releases', content: <Releases project={project} /> },
     ]} />
   )
 }

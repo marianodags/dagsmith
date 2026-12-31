@@ -77,16 +77,19 @@ def each(suite):
         else:
             yield test
 
-starts, found = set(), unittest.TestSuite()
+starts, found, lost = set(), unittest.TestSuite(), {}
 for top, _, names in os.walk("/in"):
     if any(re.fullmatch(r"test.*\.py", n) for n in names):
         while top != "/in" and os.path.isfile(top + "/__init__.py"):
             top = os.path.dirname(top)
         starts.add(top)
 for top in sorted(starts):
-    found.addTest(unittest.TestLoader().discover(top, "test*.py", top))
+    try:
+        found.addTest(unittest.TestLoader().discover(top, "test*.py", top))
+    except Exception as e:  # such as two folders with a test file of the same name. The other folders still count
+        lost["discover " + top] = ["error", 0.0, repr(e)[-1500:]]
 planned = [test.id() for test in each(found)]
-seen = {name: ["not_run", 0.0, ""] for name in planned}
+seen = lost | {name: ["not_run", 0.0, ""] for name in planned}
 result = Result()
 result.buffer = True
 try:

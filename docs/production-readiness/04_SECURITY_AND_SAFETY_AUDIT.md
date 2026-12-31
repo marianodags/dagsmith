@@ -1,5 +1,7 @@
 # Security and safety audit
 
+**Later on the same day most of these findings were fixed.** This page keeps what was seen at the time. The state of each finding is in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md), the fixes are in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
+
 Date: 2026-12-31. Scope: `backend/dagsmith`, `frontend/src`, `.github/workflows/ci.yml` and the Git history, as they are in the working tree, with the uncommitted lifecycle work. Audit only: no product code was changed.
 
 **The code changed while this audit ran.** The first pass read the tree of about 00:40 to 00:50, and line numbers are from then unless a line says "now". Then stage gates and the repository part (`repositories.py`) were added. `sec_api.py`, `sec_sdlc.py` and the new `sec_repo.py` ran again on the tree of 01:08 to 01:15. The other scripts were not repeated.

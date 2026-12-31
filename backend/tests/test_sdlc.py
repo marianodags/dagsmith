@@ -459,3 +459,14 @@ def test_migration_0011_upgrades_existing_data_without_loss(tmp_path, stamp):
             "requirement_versions", "acceptance_criteria", "user_stories", "user_story_versions", "risks",
             "architecture_decisions", "milestones", "trace_links"} <= names
     engine.dispose()
+
+
+def test_a_key_is_not_kept_in_lifecycle_texts(client):
+    pid = make(client)["id"]
+    r = client.post(f"/api/projects/{pid}/requirements", json={"title": "Call the API", "description": "with sk-abcdefgh12345"})
+    assert r.status_code == 422 and "looks like a key" in r.text
+    assert client.get(f"/api/projects/{pid}/requirements").json() == []
+    r = client.post(f"/api/projects/{pid}/risks", json={"title": "Leak", "owner_role": "sk-abcdefgh12345"})
+    assert r.status_code == 422 and "looks like a key" in r.text
+    r = client.post(f"/api/projects/{pid}/trace-links", json={"from_type": "a", "from_id": "b", "to_type": "c", "to_id": "d", "link_type": "e", "test_name": "sk-abcdefgh12345"})
+    assert r.status_code == 422 and "looks like a key" in r.text

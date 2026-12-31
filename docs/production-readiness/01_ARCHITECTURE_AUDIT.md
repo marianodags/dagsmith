@@ -1,5 +1,7 @@
 # Architecture audit
 
+**Later on the same day most of these findings were fixed.** This page keeps what was seen at the time. The state of each finding is in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md), the fixes are in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
+
 Checked 2026-12-31 on the working tree over `62e3e5e`, with the uncommitted software lifecycle, CI and command palette.
 
 **The tree changed during this check.** Other workers fixed `sdlc.py`, `db.py`, `providers.py`, `verdicts.py` and `main.py`. Line numbers of those files are from 00:55. Defects 1 to 4 below were real at the first run and are gone at the second.

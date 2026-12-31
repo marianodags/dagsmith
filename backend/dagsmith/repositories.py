@@ -24,13 +24,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field, FiniteFloat, StringConstraints, TypeAdapter, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, FiniteFloat, StringConstraints, TypeAdapter, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import config, projects, sandbox, sdlc
 from .db import ChangeProposal, Inspection, Project, Release, Repository, Requirement, TestRun, new_id, now, session
-from .safety import OUTPUT_LIMIT, NotAuthorized, SafetyClass, ToolResult, audit, is_link, redact, run_tool
+from .safety import OUTPUT_LIMIT, NotAuthorized, SafetyClass, ToolResult, audit, is_link, redact, run_tool, without_key
 
 router = APIRouter()
 DB = Annotated[Session, Depends(session)]
@@ -391,7 +391,7 @@ class TestRunOut(TestRunLine):
 
 class InspectionIn(CommitIn):
     requirement_id: str
-    inspector: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    inspector: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80), AfterValidator(without_key)]
     passed: bool
     note: sdlc.SomeText
 
@@ -771,7 +771,7 @@ def _judge(made: dict, rows: list[dict] | None, names: set[str], unseen: int) ->
     if left:
         return "inconclusive", f"{len(left)} of {len(rows)} tests did not run"
     if unseen:
-        return "blocked", f"{unseen} tests or test classes are written for pytest, which the box does not have. The others are listed below"
+        return "blocked", f"{unseen} tests, test classes or *_test.py files need pytest, which the box does not have. The others are listed below"
     passed = sum(r["state"] == "passed" for r in rows)
     if not passed:
         return "skipped", "Every test was skipped or expected to fail"
@@ -797,7 +797,8 @@ def _test(db: Session, repo: Repository, commit: str, change_id: str | None) -> 
                 made |= sandbox.run_tree(folder, marker)
                 rows = _report(made["output"], marker)
                 names = {part.removesuffix(".py") for n in files for part in n.split("/")}
-                unseen = sum(len(PYTEST_ONLY.findall(files[n].read_text("utf-8", "replace"))) for n in python)
+                # pytest also collects *_test.py, which the runner does not look at. A failure in there must not hide behind a pass.
+                unseen = sum(len(PYTEST_ONLY.findall(files[n].read_text("utf-8", "replace"))) for n in python) + sum(1 for n in files if n.endswith("_test.py") and n not in python)
                 state, detail = _judge(made, rows, names, unseen)
                 tests = rows or []
                 if made["status"] != "refused":

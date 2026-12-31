@@ -28,7 +28,7 @@ Addresses live after the `#`, so a page can be linked and the back button works.
 |---|---|---|
 | `#/` | Command center | `CommandCenter.tsx` |
 | `#/projects` | Projects | `Projects.tsx` |
-| `#/projects/<id>/<tab>` | One project: overview, plan, research, design, build, simulation, testing, audit, documents, files, history | `ProjectWorkspace.tsx`, `Plan.tsx` |
+| `#/projects/<id>/<tab>` | One project: overview, plan, research, design, build, simulation, testing, audit, documents, files, history. A software project shows the software lifecycle in place of the engineering parts, a hybrid one shows both | `ProjectWorkspace.tsx`, `Plan.tsx`, `Sdlc.tsx`, `Repositories.tsx` |
 | `#/assistant` (old: `#/talk`) | Assistant | `Talk.tsx` |
 | `#/components` | Real parts with proven numbers | `Components.tsx` |
 | `#/agents` | Agents and workflow | `AgentCenter.tsx` |
@@ -92,6 +92,7 @@ The schematic is drawn from the joints in the netlist, so it is not the original
 | Every page | `/work`, `/hardware/approvals`, `/models`, `/providers` |
 | Command center | `/overview`, `/events`, `/projects` |
 | Projects, project | `/projects`, `/projects/{id}`, its `/plan`, `/cancel`, `/tasks`, `/artifacts`, `/files`, `/file`, `/tasks/{id}/retry`, `/tasks/{id}/redo`, `/artifacts/{id}/decision`, `/events`, `/agents` |
+| Software lifecycle | Under `/projects/{id}`: `/sdlc`, `/requirements`, `/repositories`, `/changes`, `/test-runs`, `/inspections`, `/releases` |
 | Assistant | `/assistant`, `/assistant/conversations`, `/assistant/messages/{id}/confirm`, `/voice/status`, `/voice/transcribe`, `/voice/speak` |
 | Knowledge | `/knowledge/documents`, `/knowledge/search`, `/knowledge/ask` |
 | Safety center | `/hardware/ports`, `/projects/{id}/hardware/approvals`, `/hardware/approvals/{id}/...`, `/artifacts/{id}/bench-results`, `/events` |

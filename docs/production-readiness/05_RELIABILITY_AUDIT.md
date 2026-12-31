@@ -1,5 +1,7 @@
 # Reliability audit
 
+**Later on the same day most of these findings were fixed.** This page keeps what was seen at the time. The state of each finding is in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md), the fixes are in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
+
 Date: 2026-12-31. Audit only: no product code was changed for it. Failures were injected into throwaway copies on this PC, each with its own data folder, its own port, an empty stand-in for the Windows keychain and a fake AI server on 127.0.0.1.
 
 **The code changed while this audit ran.** The first pass read the tree of 00:39 to 00:55. Others repaired the database update and the lifecycle writes in that time, and added migration 0012. The second pass used a frozen copy of the tree of 01:05. Results below are from the second pass, and "before" shows the first one where it was different. Line numbers are from 01:24.

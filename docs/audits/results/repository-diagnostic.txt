@@ -1,0 +1,36 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+___________ test_a_change_is_tested_approved_applied_and_taken_back ___________
+
+client = <starlette.testclient.TestClient object at 0x00000253DE8A4810>
+repo = WindowsPath('C:/Users/<you>/.codex/visualizations/2026/12/30/01a2c82a-0ae0-7452-845e-2b793346bf4b/audit-6a05359e/pytest/test_a_change_is_tested_approv0/my app')
+started = ('0c8887a289ec4271b9b51c7750e6ff00', {'id': '576a5d9a887e4ded8a0c75cf19d6ec29', 'project_id': '0c8887a289ec4271b9b51c7...\\12\\30\\01a2c82a-0ae0-7452-845e-2b793346bf4b\\audit-6a05359e\\pytest\\test_a_change_is_tested_approv0\\my app', ...})
+box = <test_repositories.box.<locals>.Box object at 0x00000253DF086A10>
+
+    def test_a_change_is_tested_approved_applied_and_taken_back(client, repo, started, box):
+        pid, made = started
+        before = snapshot(repo)
+        change = propose(client, made["id"]).json()
+>       assert change["base_sha"] == made["head"] and change["status"] == "proposed" and change["test_state"] == "not_executed" and change["branch"].startswith("dagsmith/")
+               ^^^^^^^^^^^^^^^^^^
+E       KeyError: 'base_sha'
+
+before     = ({'calc.py': b'def add(a, b):\n    return 0\n', 'tests/test_old.py': b'import unittest\n'}, b'DIRC\x00\x00\x00\x02\x00...\xf62IC\xe56|\x05z\xe6', b'ref: refs/heads/main\n', 'b8c5bbf8ee33506ce6f0d511741e054e202ab9d0 commit\trefs/heads/main')
+box        = <test_repositories.box.<locals>.Box object at 0x00000253DF086A10>
+change     = {'detail': 'Git could not do this. 0 [main] sh (1904) C:\\Program Files\\Git\\usr\\bin\\sh.exe: *** fatal error - NtCr...d not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.'}
+client     = <starlette.testclient.TestClient object at 0x00000253DE8A4810>
+made       = {'id': '576a5d9a887e4ded8a0c75cf19d6ec29', 'project_id': '0c8887a289ec4271b9b51c7750e6ff00', 'name': 'my app', 'path':...6\\12\\30\\01a2c82a-0ae0-7452-845e-2b793346bf4b\\audit-6a05359e\\pytest\\test_a_change_is_tested_approv0\\my app', ...}
+pid        = '0c8887a289ec4271b9b51c7750e6ff00'
+repo       = WindowsPath('C:/Users/<you>/.codex/visualizations/2026/12/30/01a2c82a-0ae0-7452-845e-2b793346bf4b/audit-6a05359e/pytest/test_a_change_is_tested_approv0/my app')
+started    = ('0c8887a289ec4271b9b51c7750e6ff00', {'id': '576a5d9a887e4ded8a0c75cf19d6ec29', 'project_id': '0c8887a289ec4271b9b51c7...\\12\\30\\01a2c82a-0ae0-7452-845e-2b793346bf4b\\audit-6a05359e\\pytest\\test_a_change_is_tested_approv0\\my app', ...})
+
+tests\test_repositories.py:196: KeyError
+============================== warnings summary ===============================
+..\.venv\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\<you>\Desktop\AI Embedded Engineering Assistant\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_repositories.py::test_a_change_is_tested_approved_applied_and_taken_back
+1 failed, 1 warning in 8.11s
