@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import httpx
 import pytest
 
@@ -235,3 +237,26 @@ def test_both_models_share_one_waiting_time(client, web, dbs, monkeypatch):
 def test_text_for_this_computer_never_goes_through_a_proxy(web, url, proxy):
     providers._request(db.AIProvider(id="p", name="P", kind=db.ProviderKind.COMPATIBLE, base_url=url), "GET", "/models", 1)
     assert web.calls[0]["proxy"] is proxy
+
+
+def test_concurrent_first_model_role_writes_are_serialized(client):
+    pid = provider(client)["id"]
+    payload = {"provider_id": pid, "model": "shared-model", "max_retries": 0}
+    with ThreadPoolExecutor(6) as pool:
+        responses = list(pool.map(lambda _: client.put("/api/models/embedded", json=payload), range(12)))
+    assert all(response.status_code == 200 for response in responses), [r.text for r in responses]
+    assert client.get("/api/models").status_code == 200
+    with db.Session(db.engine) as session:
+        rows = session.query(db.ModelConfiguration).filter_by(role="embedded").all()
+    assert len(rows) == 1 and rows[0].model == "shared-model"
+
+
+def test_concurrent_first_settings_writes_are_serialized(client):
+    payloads = [{"operator_name": f"Operator {i}"} for i in range(12)]
+    with ThreadPoolExecutor(6) as pool:
+        responses = list(pool.map(lambda body: client.put("/api/settings", json=body), payloads))
+    assert all(response.status_code == 200 for response in responses), [r.text for r in responses]
+    with db.Session(db.engine) as session:
+        rows = session.query(db.Setting).filter_by(key="operator_name").all()
+    assert len(rows) == 1
+    assert client.get("/api/settings").json()["operator_name"] in {p["operator_name"] for p in payloads}

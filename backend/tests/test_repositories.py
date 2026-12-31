@@ -9,6 +9,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -264,6 +265,43 @@ def test_a_change_is_tested_approved_applied_and_taken_back(client, repo, starte
     assert {"repository.add", "change.propose", "tests.run", "change.approve", "change.apply", "change.revert"} <= set(actions)
 
 
+def test_apply_finishes_an_exact_branch_left_by_a_crash(client, started, repo, box):
+    _, made = started
+    change = created_json(propose(client, made["id"]))
+    run = client.post(f"/api/changes/{change['id']}/test-runs").json()
+    assert run["state"] == "passed"
+    assert decide(client, change, reason="Reviewed before simulated crash").json()["status"] == "approved"
+
+    ref = f"refs/heads/{change['branch']}"
+    # Reproduce the exact point after apply fetched Dagsmith's approved commit
+    # into the owner's repository, but before it recorded the database state.
+    own_copy = config.DATA / "changes" / f"{made['id']}.git"
+    git(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", str(own_copy), ref)
+    git(repo, "update-ref", ref, change["commit_sha"], "0" * 40)
+
+    result = step(client, change, "apply")
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "applied"
+    assert git(repo, "rev-parse", ref) == change["commit_sha"]
+
+
+def test_apply_leaves_a_foreign_branch_untouched(client, started, repo, box):
+    _, made = started
+    change = created_json(propose(client, made["id"]))
+    run = client.post(f"/api/changes/{change['id']}/test-runs").json()
+    assert run["state"] == "passed"
+    assert decide(client, change, reason="Reviewed").json()["status"] == "approved"
+
+    ref = f"refs/heads/{change['branch']}"
+    git(repo, "update-ref", ref, made["head"], "0" * 40)
+
+    result = step(client, change, "apply")
+    assert result.status_code == 409
+    assert "different commit" in result.text or "another commit" in result.text
+    assert git(repo, "rev-parse", ref) == made["head"]
+    assert client.get(f"/api/changes/{change['id']}").json()["status"] == "approved"
+
+
 def test_untested_reject_and_withdraw(client, started):
     _, made = started
     one, two, three = (propose(client, made["id"], title=t).json() for t in "abc")
@@ -458,6 +496,7 @@ def test_from_requirement_to_release(client, repo, tested, box):
     assert release(client, pid, change, version="1.0").status_code == 422 and release(client, pid, change, version="../1.0.0").status_code == 422
     building = move(client, qa, "forward", "BUILD_RELEASE").json()
     assert gate(client, building)["latest_gate"]["outcome"] == "failed"
+    assert release(client, pid, change, version="1.0.0-rc.1", channel="stable", confirm_stable=True).status_code == 422
     done = release(client, pid, change, channel="stable", confirm_stable=True).json()
     assert done["intact"] and done["manifest"]["test_run"] == run["id"] and done["manifest"]["requirements"][0]["tests"] == [NAME]
     folder = Path(done["folder"])
@@ -475,6 +514,27 @@ def test_from_requirement_to_release(client, repo, tested, box):
     (listed,) = client.get(f"/api/projects/{pid}/releases").json()
     assert not listed["intact"] and "was changed" in listed["problem"] and to_stage(client, pid, "BUILD_RELEASE")["gate_stale"]
     assert not [path for path in client.app.openapi()["paths"] if "deploy" in path or "push" in path]
+
+
+def test_orphaned_release_folder_is_reported_and_never_deleted(client, tested):
+    pid, made, req, change, run, qa = tested
+    assert link(client, pid, run, req).status_code == 201
+    assert gate(client, qa)["status"] == "passed"
+
+    project_folder = Path(client.get(f"/api/projects/{pid}").json()["folder"])
+    orphan = project_folder / "exports" / "releases" / "1.0.0"
+    orphan.mkdir(parents=True)
+    marker = orphan / "owner-note.txt"
+    marker.write_text("leave this folder alone", encoding="utf-8")
+
+    response = release(client, pid, change)
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert "unrecorded release folder" in detail and "Move it yourself" in detail
+    reported_path = detail.split("in the way: ", 1)[1].split(". Move it yourself", 1)[0]
+    # Windows may report an 8.3 alias; compare filesystem identity, not spelling.
+    assert Path(reported_path).samefile(orphan)
+    assert marker.read_text(encoding="utf-8") == "leave this folder alone"
 
 
 @pytest.mark.parametrize("what", ["run", "requirement", "change", "link"])
@@ -612,3 +672,46 @@ def test_live_the_real_box_runs_the_tests_of_a_commit(client, started):
     lacks = propose(client, made["id"], {"pkg/__init__.py": "", "pkg/test_p.py": "import pytest\n"}).json()
     run = client.post(f"/api/changes/{lacks['id']}/test-runs").json()
     assert run["state"] == "blocked" and "pytest" in run["detail"]
+
+
+def test_an_unused_repository_can_be_unlinked_without_touching_its_folder(client, repo):
+    project = make(client)
+    linked = add(client, project["id"], repo)
+    before = git(repo, "rev-parse", "HEAD")
+    response = client.delete(f"/api/repositories/{linked['id']}")
+    assert response.status_code == 204, response.text
+    assert repo.is_dir() and git(repo, "rev-parse", "HEAD") == before
+    assert client.get(f"/api/projects/{project['id']}/repositories").json() == []
+
+
+def test_a_repository_with_change_history_cannot_be_unlinked(client, repo):
+    project = make(client)
+    linked = add(client, project["id"], repo)
+    change = created_json(propose(client, linked["id"]))
+    response = client.delete(f"/api/repositories/{linked['id']}")
+    assert response.status_code == 409 and "history" in response.text.lower()
+    assert repo.is_dir() and git(repo, "rev-parse", "HEAD")
+    assert client.get(f"/api/changes/{change['id']}").status_code == 200
+
+
+def test_repositories_report_history_outside_the_200_newest_test_runs(client, repo, tmp_path, dbs):
+    project = make(client)
+    linked = add(client, project["id"], repo)
+    other_folder = tmp_path / "other"
+    other_folder.mkdir()
+    git(other_folder, "init", "-q", "-b", "main")
+    (other_folder / "app.py").write_text("value = 0\n", encoding="utf-8")
+    git(other_folder, "add", "-A")
+    git(other_folder, "commit", "-qm", "First")
+    other = add(client, project["id"], other_folder)
+    now = datetime.now(timezone.utc)
+    common = {"project_id": project["id"], "change_id": None, "commit_sha": "a" * 40, "tree_sha256": "", "command": [], "image": "",
+              "limits": {}, "seconds": 0.0, "exit_code": 0, "timed_out": False, "state": "passed", "detail": "", "output": "", "tests": []}
+    dbs.add_all([db.TestRun(id=f"new{i:03d}", repository_id=other["id"], started_at=now + timedelta(seconds=i), **common) for i in range(200)])
+    dbs.add(db.TestRun(id="old", repository_id=linked["id"], started_at=now - timedelta(days=1), **common))
+    dbs.commit()
+    runs = client.get(f"/api/projects/{project['id']}/test-runs").json()
+    assert len(runs) == 200 and all(run["repository_id"] == other["id"] for run in runs)
+    listed = {item["id"]: item for item in client.get(f"/api/projects/{project['id']}/repositories").json()}
+    assert listed[linked["id"]]["has_history"] is True
+    assert client.delete(f"/api/repositories/{linked['id']}").status_code == 409

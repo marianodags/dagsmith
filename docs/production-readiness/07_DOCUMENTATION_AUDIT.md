@@ -1,6 +1,6 @@
 # Documentation audit
 
-Checked 2026-12-31 against the working tree, which other workers were changing at the same time. No existing document was changed. Each correction below names file, line, old text and new text.
+Original audit checked 2026-12-31 against a working tree that was changing. The findings below are the original snapshot; line numbers and claims must be rechecked against the current tree before calling the audit complete. Documentation remediation has since started; see the progress section at the end.
 
 ## Result
 
@@ -215,3 +215,25 @@ One thing to watch: Pillow 13.0.0, pinned in `requirements.txt`, has a moderate 
 - Every sentence of the 15 research documents. Only samples of their outside claims and their statements about this code were checked.
 - TINA-TI, Proteus, CRUMB and the other closed products.
 - The numbers inside the electronics and Microfactory documents. They were not calculated again.
+
+
+## Remediation progress — 2026-12-31
+
+This is a partial documentation pass, not closure of every finding above.
+
+Updated in the current remediation branch:
+- Reworked README installation, first-use, optional-tool, backup/restore, update, removal and environment-variable guidance.
+- Added SECURITY.md with private vulnerability reporting and local-deployment/data-handling boundaries.
+- Added docs/USER_GUIDE.md for project creation, lifecycle records, repository proposals, test evidence, approvals and hardware safety.
+- Added docs/TROUBLESHOOTING.md for common startup, provider, Docker, tool, backup and test failures.
+- Updated docs/CI.md to describe the additional readiness-branch pull-request trigger.
+
+Still to verify or correct:
+- Re-run the internal-link and external-link audits against the current tree; do not rely on the old counts above.
+- Reconcile ARCHITECTURE, DATABASE_DESIGN, FRONTEND, IMPLEMENTATION_ROADMAP, LIMITATIONS_REGISTER, TEST_STRATEGY, TOOL_INTEGRATIONS and ENGINEERING_WORKFLOWS against current code.
+- Recheck all research-folder dates, implementation links and license statements.
+- Review workstation and electronics/Microfactory documents for stale snapshots and test counts.
+- The owner still needs to choose a project license. No license file was added.
+- A clean-PC installation has not been performed. The README is now more complete, but its instructions still need a real clean-machine verification.
+
+Do not change the historical counts or mark this audit complete until the checks have been rerun and evidence is recorded.

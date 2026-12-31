@@ -264,6 +264,7 @@ class RepositoryLine(BaseModel):
     path: str
     created_by: str
     created_at: str
+    has_history: bool = False
 
 
 class RepositoryOut(RepositoryLine):
@@ -422,6 +423,8 @@ class ReleaseIn(BaseModel):
             raise ValueError("give either change_id or commit")
         if self.channel == "stable" and not self.confirm_stable:
             raise ValueError("a stable release needs confirm_stable")
+        if self.channel == "stable" and "-" in self.version.split("+", 1)[0]:
+            raise ValueError("a stable release cannot use a prerelease version")
         return self
 
 
@@ -498,13 +501,23 @@ def add_repository(project_id: str, body: RepositoryIn, db: DB) -> RepositoryOut
     db.add(row)
     audit(db, "repository.add", SafetyClass.READ_ONLY, "ok", f"{folder} at {facts['head']}", project_id)
     db.commit()
-    return _out(row, RepositoryOut, problem="", **facts)
+    return _out(row, RepositoryOut, problem="", has_history=False, **facts)
+
+
+def _history_ids(db: Session, repository_ids: list[str]) -> set[str]:
+    if not repository_ids:
+        return set()
+    changes = db.scalars(select(ChangeProposal.repository_id).where(ChangeProposal.repository_id.in_(repository_ids)).distinct())
+    runs = db.scalars(select(TestRun.repository_id).where(TestRun.repository_id.in_(repository_ids)).distinct())
+    return set(changes) | set(runs)
 
 
 @router.get("/projects/{project_id}/repositories")
 def list_repositories(project_id: str, db: DB) -> list[RepositoryLine]:
     sdlc.project_or_404(db, project_id)
-    return [_out(r, RepositoryLine) for r in db.scalars(select(Repository).where(Repository.project_id == project_id).order_by(Repository.created_at, Repository.id))]
+    rows = list(db.scalars(select(Repository).where(Repository.project_id == project_id).order_by(Repository.created_at, Repository.id)))
+    with_history = _history_ids(db, [r.id for r in rows])
+    return [_out(r, RepositoryLine, has_history=r.id in with_history) for r in rows]
 
 
 @router.get("/repositories/{repository_id}")
@@ -514,7 +527,20 @@ def get_repository(repository_id: str, db: DB) -> RepositoryOut:
         facts = _look(_here(row))
     except HTTPException as e:
         facts = {"problem": str(e.detail)}
-    return RepositoryOut(**_out(row, RepositoryLine).model_dump(), **facts)
+    return RepositoryOut(**_out(row, RepositoryLine, has_history=bool(_history_ids(db, [row.id]))).model_dump(), **facts)
+
+
+@router.delete("/repositories/{repository_id}", status_code=204)
+def remove_repository(repository_id: str, db: DB) -> Response:
+    """Remove only Dagsmith's link. The folder on disk is never touched."""
+    row = _row(db, Repository, repository_id, "Repository")
+    if _history_ids(db, [row.id]):
+        raise HTTPException(409, "This repository has change proposals or test runs. Keep it linked so their history remains available")
+    db.delete(row)
+    audit(db, "repository.remove", SafetyClass.FILE_MODIFICATION, "ok",
+          f"Removed Dagsmith's link to {row.path}. The folder was not changed", row.project_id)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/repositories/{repository_id}/diff")
@@ -683,7 +709,7 @@ def withdraw(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
 
 @router.post("/changes/{change_id}/apply")
 def apply(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
-    """One new branch in your repository. Nothing is checked out or merged."""
+    """One new branch in your repository. Safe to retry if the exact approved branch was already created."""
     row = _step(db, change_id, body.commit, "approved")
     place, repo = _own_commit(db, row), db.get(Repository, row.repository_id)
     commit, base, ref = row.commit_sha, row.base_sha, f"refs/heads/{row.branch}"
@@ -691,20 +717,30 @@ def apply(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
     git = _here(repo) / ".git"
     if not _try(git, "cat-file", "-e", base + "^{commit}").ok:
         raise HTTPException(409, "The commit this change started from is no longer in your repository")
-    if _try(git, "show-ref", "--verify", "--quiet", ref).ok or _try(git, "symbolic-ref", "--quiet", "HEAD").output.strip() == ref:
-        raise HTTPException(409, f"Your repository already has a branch {row.branch}")
-    _git(git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", str(place), ref, write=True, timeout=600)
-    row = _step(db, change_id, body.commit, "approved")
-    _git(git, "update-ref", ref, commit, "0" * 40, write=True)  # the zeros: only if the branch does not exist
-    try:
-        row.status, row.applied_at = "applied", now()
-        audit(db, "change.apply", SafetyClass.FILE_MODIFICATION, "ok", f"New branch {row.branch} at {commit} in {repo.path}. Nothing was checked out or merged", row.project_id)
-        db.commit()
-    except Exception:
-        _try(git, "update-ref", "-d", ref, commit, write=True)
-        raise
-    return _change_out(db, row)
 
+    # A crash may happen after update-ref but before the database commit. Finish only
+    # when the existing branch points at this exact approved commit; never move a branch.
+    existing = _try(git, "rev-parse", "--verify", "--quiet", ref)
+    if existing.ok and existing.output.strip() != commit:
+        raise HTTPException(409, f"Your repository already has a branch {row.branch} at another commit. It was left alone")
+    if not existing.ok:
+        if _try(git, "symbolic-ref", "--quiet", "HEAD").output.strip() == ref:
+            raise HTTPException(409, f"Your repository already has a branch {row.branch}")
+        _git(git, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", str(place), ref, write=True, timeout=600)
+        row = _step(db, change_id, body.commit, "approved")
+        made = _try(git, "update-ref", ref, commit, "0" * 40, write=True)
+        if not made.ok:
+            # Another request may have created it between the check and update-ref.
+            existing = _try(git, "rev-parse", "--verify", "--quiet", ref)
+            if not existing.ok or existing.output.strip() != commit:
+                raise HTTPException(409, f"The branch {row.branch} appeared with a different commit, so it was left alone")
+
+    row = _step(db, change_id, body.commit, "approved")
+    row.status, row.applied_at = "applied", now()
+    audit(db, "change.apply", SafetyClass.FILE_MODIFICATION, "ok", f"New branch {row.branch} at {commit} in {repo.path}. Nothing was checked out or merged", row.project_id)
+    # Do not delete the exact branch if this commit fails: a retry can safely finish the record.
+    db.commit()
+    return _change_out(db, row)
 
 @router.post("/changes/{change_id}/revert")
 def revert(change_id: str, body: CommitIn, db: DB) -> ChangeOut:
@@ -947,8 +983,10 @@ def make_release(project_id: str, body: ReleaseIn, db: DB) -> ReleaseOut:
         if not gate or gate.inputs["commit"] != change.commit_sha:
             raise HTTPException(409, "The QA gate has not passed for this commit, or something changed since")
         folder = _release_folder(project, body.version)
-        if db.scalar(select(Release.id).where(Release.project_id == project_id, Release.version == body.version)) or folder.exists():
-            raise HTTPException(409, f"Version {body.version} already exists. A release is never replaced")
+        if db.scalar(select(Release.id).where(Release.project_id == project_id, Release.version == body.version)):
+            raise HTTPException(409, f"Version {body.version} already has a release record. A release is never replaced")
+        if folder.exists():
+            raise HTTPException(409, f"An unrecorded release folder is in the way: {folder}. Move it yourself; Dagsmith will not delete or replace it")
         return project, change, gate, folder
 
     project, change, gate, folder = ready()

@@ -41,11 +41,12 @@ PROCESS_LIMIT = 256  # a firmware build starts many small programs side by side
 SAFE_ENV = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE",
             "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "LANG"}
 # Keys whose own shape gives them away. "sk-" needs a non-letter before it, or risk-assessment and task-management would lose their end.
-_KEY = r"(?:\b(?:AIza[\w-]{20,}|(?:gsk|hf|gh[pousr]|github_pat)_\w{8,}|(?:xai|freellmapi)-[\w-]{8,}|AKIA[A-Z0-9]{12,})|(?<![a-z])sk-[\w-]{8,})"
+_KEY = r"(?:\b(?:AIza[\w-]{20,}|(?:gsk|hf|gh[pousr]|github_pat|npm)_\w{8,}|(?:xai|freellmapi|glpat|xox[baprs])-[\w-]{8,}|AKIA[A-Z0-9]{12,})|(?<![a-z])sk-[\w-]{8,}|\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|https?://[^/\s:@]+:[^/\s@]+@[^\s]+)"
 _SECRET = re.compile(rf"(?i)({_KEY}"
                      r"|(?:api[ _-]?key|token|password|secret)\s+is\s+[\"']?(?=[^\s\"']*\d)[^\s\"']{6,}|bearer\s+[\w.~+/=-]{8,}|(?:api[ _-]?key|token|password|secret)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{4,})")
 
 _SECRET_NAME = re.compile("KEY|TOKEN|SECRET|PASSWORD", re.I)
+_INVISIBLE = re.compile("[\\u061c\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060\\u2066-\\u2069\\U000e0000-\\U000e007f]")  # zero-width, bidi and Unicode tag controls; keep ZWJ/ZWNJ
 # What touches a board: the ESP flash tools, a serial terminal, inline code that opens a port, an upload target, or a port name.
 _BOARD = re.compile(r"""(?isx) (?:-\w*?m)? (?:.*[\\/])? (?:esptool|espefuse|esp_rfc2217_server|pyserial-\w+) (?:\.(?:exe|py|cmd|bat|__main__))?
                         | (?:-\w*?m)? serial (?:\.tools[.\w]*)?
@@ -85,7 +86,9 @@ def redact(text: str) -> str:
 
 
 def without_key(text: str) -> str:
-    """For text that is kept in the database, in files and in Git, where a key would stay for ever."""
+    """For text kept in the database, files and Git, where a hidden character or key would stay for ever."""
+    if _INVISIBLE.search(text):
+        raise ValueError("This text holds an invisible formatting character. Remove it so the text can be reviewed clearly")
     if re.search(rf"(?i){_KEY}", text):
         raise ValueError("This text holds what looks like a key. Take it out: keys belong in Settings, where the Windows keychain keeps them")
     return text

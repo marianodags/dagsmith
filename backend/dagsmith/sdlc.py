@@ -6,6 +6,7 @@ server checks stored records and the local user sends an explicit approval.
 """
 import hashlib
 import json
+import threading
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,6 +22,8 @@ from .safety import SafetyClass, audit, without_key
 
 router = APIRouter()
 DB = Annotated[Session, Depends(session)]
+
+_initialization_lock = threading.RLock()  # held through commit by every caller that may create first visits
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), AfterValidator(without_key)]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(without_key)]
@@ -924,9 +927,10 @@ class TransitionIn(BaseModel):
 def sdlc_overview(project_id: str, db: DB) -> SdlcOverviewOut:
     p = project_or_404(db, project_id)
     if p.lifecycle_type != "engineering":
-        added = initialize(db, p)
-        if added:
-            db.commit()
+        with _initialization_lock:
+            added = initialize(db, p)
+            if added:
+                db.commit()
     visits = list(db.scalars(select(StageVisit).where(StageVisit.project_id == p.id)
                              .order_by(StageVisit.workstream, StageVisit.visit_no, StageVisit.stage_code)))
     # show the software and shared visits in stage order
@@ -959,8 +963,9 @@ def sdlc_initialize(project_id: str, db: DB):
     p = project_to_change(db, project_id)
     if p.lifecycle_type == "engineering":
         raise HTTPException(409, "Engineering projects use the existing engineering workflow")
-    added = initialize(db, p)
-    db.commit()
+    with _initialization_lock:
+        added = initialize(db, p)
+        db.commit()
     return {"created": len(added)}
 
 

@@ -43,7 +43,7 @@ def client():
     db.Base.metadata.drop_all(db.engine)
     with db.engine.begin() as c:
         c.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
-    with TestClient(app, headers={"Authorization": "Bearer test-token"}) as c:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization": "Bearer test-token"}) as c:
         yield c
 
 
