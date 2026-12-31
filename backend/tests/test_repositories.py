@@ -663,3 +663,23 @@ def test_live_the_real_box_runs_the_tests_of_a_commit(client, started):
     lacks = propose(client, made["id"], {"pkg/__init__.py": "", "pkg/test_p.py": "import pytest\n"}).json()
     run = client.post(f"/api/changes/{lacks['id']}/test-runs").json()
     assert run["state"] == "blocked" and "pytest" in run["detail"]
+
+
+def test_an_unused_repository_can_be_unlinked_without_touching_its_folder(client, repo):
+    project = make(client)
+    linked = add(client, project["id"], repo)
+    before = git(repo, "rev-parse", "HEAD")
+    response = client.delete(f"/api/repositories/{linked['id']}")
+    assert response.status_code == 204, response.text
+    assert repo.is_dir() and git(repo, "rev-parse", "HEAD") == before
+    assert client.get(f"/api/projects/{project['id']}/repositories").json() == []
+
+
+def test_a_repository_with_change_history_cannot_be_unlinked(client, repo):
+    project = make(client)
+    linked = add(client, project["id"], repo)
+    change = created_json(propose(client, linked["id"]))
+    response = client.delete(f"/api/repositories/{linked['id']}")
+    assert response.status_code == 409 and "history" in response.text.lower()
+    assert repo.is_dir() and git(repo, "rev-parse", "HEAD")
+    assert client.get(f"/api/changes/{change['id']}").status_code == 200
