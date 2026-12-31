@@ -177,18 +177,19 @@ def _in(doc: Document, text: str, page: int | None) -> bool:
     return False
 
 
-def _public(url: str) -> str:
-    """Only a public https address. Returns the checked address, so the request goes to that exact address."""
+def _public(url: str) -> tuple[str, ...]:
+    """Only public https addresses. Returns the checked addresses, so the request goes to those exact addresses."""
     try:
         at = urlsplit(url)
         good = at.scheme == "https" and at.hostname and at.port in (None, 443) and not at.username and not at.password
-        addresses = socket.getaddrinfo(at.hostname, 443, type=socket.SOCK_STREAM) if good else []
-        good = good and bool(addresses) and all(ipaddress.ip_address(a[4][0]).is_global for a in addresses)
+        found = socket.getaddrinfo(at.hostname, 443, type=socket.SOCK_STREAM) if good else []
+        addresses = tuple(dict.fromkeys(a[4][0] for a in found))
+        good = good and bool(addresses) and all(ipaddress.ip_address(address).is_global for address in addresses)
     except (OSError, ValueError) as e:
         raise AgentError("The maker's address was not found") from e
     if not good:
         raise AgentError("The maker's site leads to an address that Dagsmith does not open")
-    return addresses[0][4][0]
+    return addresses
 
 
 def _host_name(host: str) -> str:
@@ -199,23 +200,36 @@ def _host_name(host: str) -> str:
 
 
 @contextmanager
-def _open(url: str, address: str):
-    """Open the checked address itself, with the maker's name as the host and TLS name, so DNS cannot change in between."""
+def _open(url: str, addresses: tuple[str, ...]):
+    """Open the checked addresses in order, with the maker's name as the host and TLS name, so DNS cannot change in between."""
     at = urlsplit(url)
     host = _host_name(at.hostname or "")
-    literal = f"[{address}]" if ":" in address else address
-    pinned = urlunsplit(("https", literal, at.path or "/", at.query, ""))
+    last = None
     with httpx.Client(timeout=20) as client:
-        with client.stream("GET", pinned, headers={"User-Agent": "Mozilla/5.0", "Host": host}, extensions={"sni_hostname": host}, timeout=20) as r:
-            yield r
+        for address in addresses:
+            literal = f"[{address}]" if ":" in address else address
+            pinned = urlunsplit(("https", literal, at.path or "/", at.query, ""))
+            try:
+                stream = client.stream("GET", pinned, headers={"User-Agent": "Mozilla/5.0", "Host": host}, extensions={"sni_hostname": host}, timeout=20)
+                r = stream.__enter__()
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last = e
+                continue
+            try:
+                yield r
+            finally:
+                stream.__exit__(None, None, None)
+            return
+    if last is not None:
+        raise last
 
 
 def fetch(url: str) -> bytes:
     """The document as it is now. research.fetch keeps a saved copy, which would prove nothing about today."""
     end = time.monotonic() + SECONDS
     for _ in range(6):
-        address = _public(url)
-        with _open(url, address) as r:
+        addresses = _public(url)
+        with _open(url, addresses) as r:
             if r.has_redirect_location:
                 location = r.headers.get("location")
                 if not location:

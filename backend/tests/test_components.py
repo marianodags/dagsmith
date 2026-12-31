@@ -141,6 +141,33 @@ def test_a_redirect_is_checked_again(monkeypatch):
     assert opened == ["https://maker.example/a.pdf"]
 
 
+def test_fetch_tries_the_next_checked_address_when_the_first_does_not_connect(monkeypatch):
+    monkeypatch.setattr(components.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 443)), (2, 1, 6, "", ("93.184.216.35", 443))])
+
+    class Reply:
+        has_redirect_location = False
+        __enter__, __exit__ = lambda self: self, lambda self, *a: None
+        raise_for_status = lambda self: None
+        iter_bytes = lambda self: iter([b"ok"])
+
+    tried = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+        __enter__, __exit__ = lambda self: self, lambda self, *a: False
+
+        def stream(self, method, url, **kwargs):
+            tried.append(url)
+            if len(tried) == 1:
+                raise components.httpx.ConnectError("first address did not answer")
+            return Reply()
+
+    monkeypatch.setattr(components.httpx, "Client", Client)
+    assert components.fetch("https://maker.example/a") == b"ok"
+    assert tried == ["https://93.184.216.34/a", "https://93.184.216.35/a"]
+
+
 def test_a_rebound_name_is_not_looked_up_or_opened_again(monkeypatch):
     asked = []
 
