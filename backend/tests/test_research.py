@@ -1,6 +1,4 @@
 """Research document downloads reuse the checked public-redirect fetcher."""
-from pathlib import Path
-
 import pytest
 
 from dagsmith import components, research
