@@ -422,6 +422,8 @@ class ReleaseIn(BaseModel):
             raise ValueError("give either change_id or commit")
         if self.channel == "stable" and not self.confirm_stable:
             raise ValueError("a stable release needs confirm_stable")
+        if self.channel == "stable" and "-" in self.version.split("+", 1)[0]:
+            raise ValueError("a stable release cannot use a prerelease version")
         return self
 
 
