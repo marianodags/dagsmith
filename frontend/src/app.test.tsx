@@ -22,7 +22,7 @@ afterEach(cleanup)
 
 test('token leaves the address bar and is sent with requests', async () => {
   location.hash = '#token=abc'
-  takeToken()
+  await takeToken()
   expect(location.hash).toBe('#/')
   await call('/projects')
   expect(fetchMock.mock.lastCall?.[1]?.headers).toMatchObject({ Authorization: 'Bearer abc' })
