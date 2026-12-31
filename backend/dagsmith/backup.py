@@ -179,8 +179,8 @@ def _restore_change_bundles(database: Path, bundle_folder: Path, changes_folder:
             _git(["init", "--bare", "--template=", str(git)])
             (git / "info").mkdir(exist_ok=True)
             (git / "info" / "attributes").write_text(
-                "* -export-ignore -export-subst -text !eol -ident -filter -working-tree-encoding !diff\\n",
-                encoding="utf-8", newline="\\n")
+                "* -export-ignore -export-subst -text !eol -ident -filter -working-tree-encoding !diff\n",
+                encoding="utf-8", newline="\n")
         _git(["--git-dir", str(git), "fetch", "--no-tags", "--no-recurse-submodules",
               "--no-write-fetch-head", str(bundle),
               f"refs/heads/{branch}:refs/heads/{branch}"], timeout=600)
