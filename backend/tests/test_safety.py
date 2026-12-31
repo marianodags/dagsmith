@@ -178,3 +178,13 @@ def test_only_uploads_may_be_large(client, path):
 def test_testserver_is_not_an_allowed_runtime_host(client):
     response = client.get("/api/health", headers={"host": "testserver"})
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("hidden", ["zero\u200bwidth", "word\u2060joiner", "tag\U000e0061character"])
+def test_invisible_characters_are_refused_in_saved_text(hidden):
+    with pytest.raises(ValueError, match="invisible formatting character"):
+        safety.without_key(hidden)
+
+
+def test_language_and_emoji_joiners_are_preserved():
+    assert safety.without_key("emoji 👩‍💻 and Persian می‌خواهم") == "emoji 👩‍💻 and Persian می‌خواهم"
