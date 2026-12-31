@@ -35,13 +35,17 @@ export function StatusBar({ page }: { page: string }) {
   const waiting = projects?.flatMap((p) => p.tasks).filter((t) => isActive(t.status)).length ?? 0
   const decide = (projects?.flatMap((p) => p.results).filter((r) => r.needs_decision).length ?? 0) + hardware.length
   const first = projects?.find((p) => p.results.some((r) => r.needs_decision))
+  // The same troubles that the command center lists, so the two never disagree.
+  const trouble = projects?.some((p) => p.tasks.some((t) => t.status === 'failed' || t.status === 'blocked')
+    || p.results.filter((r) => r.type === 'AuditReport').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]?.state === 'problems_found')
 
   return (<>
     <dl aria-label="System status" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1 text-xs">
       <Item label="System">{!online ? <Badge tone="bad">Not connected</Badge> : error ? <Badge tone="warn">{error}</Badge> : !projects ? <Badge tone="dim" open>Connecting</Badge>
         : waiting ? <Badge tone="accent" live>Working</Badge> : <Badge tone="good">Ready</Badge>}</Item>
       <Item label="Running tasks"><span className="font-mono">{projects ? running : '–'}</span></Item>
-      <Item label="Waiting for you">{!projects ? '–' : decide ? <a className="font-medium text-warn underline" href={first ? `#/projects/${first.id}` : '#/safety'}>{decide} {decide === 1 ? 'decision' : 'decisions'}</a> : 'Nothing'}</Item>
+      <Item label="Waiting for you">{!projects ? '–' : decide ? <a className="font-medium text-warn underline" href={first ? `#/projects/${first.id}` : '#/safety'}>{decide} {decide === 1 ? 'decision' : 'decisions'}</a>
+        : trouble ? <a className="font-medium text-warn underline" href="#/">Problems to look at</a> : 'Nothing'}</Item>
       <Item label="AI model">{!models.data ? '–' : model ? <span className="font-mono" title={provider && `${provider.name}: ${reach(provider)}`}>{model.model}</span> : <a className="text-warn underline" href="#/settings">Choose a model</a>}</Item>
       {provider && <Item label="Runs">{reach(provider)}</Item>}
     </dl>
