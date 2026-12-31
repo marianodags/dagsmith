@@ -136,7 +136,7 @@ def test_output_is_capped_without_hanging():
     assert r.ok and len(r.output) == OUTPUT_LIMIT
 
 
-@pytest.mark.parametrize("text", ["key sk-abcdefgh12345", "Authorization: Bearer abcdefgh123", 'api_key="hunter2222"', "password=hunter2222", "my API key is hunter2222", "AIzaabcdefgh1234567890abcd", "gsk_abcdefgh1234", "ghp_abcdefgh1234", "xai-abcdefgh1234"])
+@pytest.mark.parametrize("text", ["key sk-abcdefgh12345", "Authorization: Bearer abcdefgh123", 'api_key="hunter2222"', "password=hunter2222", "my API key is hunter2222", "AIzaabcdefgh1234567890abcd", "gsk_abcdefgh1234", "ghp_abcdefgh1234", "xai-abcdefgh1234", "xoxb-12345678-abcdefgh", "npm_123456789012345678901234567890123456", "glpat-12345678901234567890", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature123", "https://alice:password123@example.com/path", "-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA1234567890\\n-----END RSA PRIVATE KEY-----"])
 def test_secrets_are_redacted(text):
     assert "[redacted]" in redact(text) and "hunter" not in redact(text) and "abcdefgh" not in redact(text)
 
