@@ -12,7 +12,7 @@ const change: Change = {
   diff: '-    return 0\n+    return a + b', hidden: 0,
 }
 const run: TestRun = {
-  id: 't1', change_id: 'c1', commit_sha: sha, tree_sha256: 'd'.repeat(64), image: 'sha256:1', started_at: at, seconds: 1, exit_code: 0, timed_out: false,
+  id: 't1', project_id: 'p1', repository_id: 'r1', change_id: 'c1', commit_sha: sha, tree_sha256: 'd'.repeat(64), image: 'sha256:1', started_at: at, seconds: 1, exit_code: 0, timed_out: false,
   state: 'passed', detail: 'All 1 tests passed', counts: { passed: 1, total: 1 }, command: ['docker', 'create'], output: '', tests: [{ name: 'test_calc.T.test_add', state: 'passed', seconds: 0.1, detail: '' }],
 }
 let answers: Record<string, unknown>
@@ -32,7 +32,7 @@ beforeEach(() => {
     return url in answers ? Response.json(answers[url]) : Response.json({ detail: `Not found ${url}` }, { status: 404 })
   }))
 })
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const open = async () => { render(<CodeChanges project={project} />); fireEvent.click(await screen.findByRole('button', { name: 'Read and decide' })); await screen.findByLabelText('Diff') }
 
