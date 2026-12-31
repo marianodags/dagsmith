@@ -491,6 +491,7 @@ def test_from_requirement_to_release(client, repo, tested, box):
     assert release(client, pid, change, version="1.0").status_code == 422 and release(client, pid, change, version="../1.0.0").status_code == 422
     building = move(client, qa, "forward", "BUILD_RELEASE").json()
     assert gate(client, building)["latest_gate"]["outcome"] == "failed"
+    assert release(client, pid, change, version="1.0.0-rc.1", channel="stable", confirm_stable=True).status_code == 422
     done = release(client, pid, change, channel="stable", confirm_stable=True).json()
     assert done["intact"] and done["manifest"]["test_run"] == run["id"] and done["manifest"]["requirements"][0]["tests"] == [NAME]
     folder = Path(done["folder"])
