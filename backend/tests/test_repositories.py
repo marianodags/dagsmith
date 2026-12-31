@@ -84,6 +84,42 @@ def propose(client, rid, files=None, **more):
     return client.post(f"/api/repositories/{rid}/changes", json={"title": "Add numbers", "files": [{"path": p, "text": t} for p, t in files.items()]} | more)
 
 
+def created_json(response):
+    assert response.status_code == 201, f"{response.status_code}: {response.text}"
+    return response.json()
+
+
+def test_created_json_reports_failed_creation():
+    import httpx
+
+    response = httpx.Response(409, json={"detail": "Git could not do this"})
+    with pytest.raises(AssertionError, match="409:.*Git could not do this"):
+        created_json(response)
+    assert created_json(httpx.Response(201, json={"id": "example"})) == {"id": "example"}
+
+
+def test_repository_metadata_with_unicode_and_spaces(client, repo):
+    folder = repo.rename(repo.with_name("café 工具"))
+    (folder / "tests/test_é.py").write_text("import unittest\n", encoding="utf-8")
+    git(folder, "add", "--", "tests/test_é.py")
+    git(folder, "commit", "-qm", "Unicode filename")
+    project_id = make(client)["id"]
+    made = add(client, project_id, folder)
+    assert made["name"] == "café 工具"
+    assert "tests/test_é.py" in made["tests"]
+    assert made["commits"][0]["subject"] == "Unicode filename"
+
+
+def test_missing_git_reports_unavailable(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(repositories.shutil, "which", lambda name: None)
+    with pytest.raises(HTTPException) as error:
+        repositories._try(tmp_path, "status")
+    assert error.value.status_code == 409
+    assert error.value.detail == "Git was not found on this computer"
+
+
 def decide(client, change, **more):
     return client.post(f"/api/changes/{change['id']}/decision", json={"commit": change["commit_sha"], "approve": True} | more)
 
@@ -192,7 +228,7 @@ def test_hooks_and_attributes_of_a_repository_do_nothing(client, repo, box, tmp_
 def test_a_change_is_tested_approved_applied_and_taken_back(client, repo, started, box):
     pid, made = started
     before = snapshot(repo)
-    change = propose(client, made["id"]).json()
+    change = created_json(propose(client, made["id"]))
     assert change["base_sha"] == made["head"] and change["status"] == "proposed" and change["test_state"] == "not_executed" and change["branch"].startswith("dagsmith/")
     assert "+    return a + b" in change["diff"] and [f["action"] for f in change["files"]] == ["write", "write"]
     place = config.DATA / "changes" / f"{made['id']}.git"
@@ -290,7 +326,7 @@ def test_apply_stops_when_the_branch_exists_or_the_base_is_gone(client, repo, st
 def test_a_run_of_a_revision_is_kept_as_it_was(client, repo, started, box):
     _, made = started
     box.tests, box.code = [("tests.A.x", "passed", ""), ("tests.A.y", "failed", "secret = abcd1234 \x01<"), ("tests.A.z", "skipped", "later")], 1
-    run = client.post(f"/api/repositories/{made['id']}/test-runs", json={"revision": "main"}).json()
+    run = created_json(client.post(f"/api/repositories/{made['id']}/test-runs", json={"revision": "main"}))
     assert run["state"] == "failed" and run["commit_sha"] == made["head"] and run["change_id"] is None and run["exit_code"] == 1
     assert "abcd1234" not in json.dumps(run) and box.seen["calc.py"] == "def add(a, b):\n    return 0\n"
     assert box.calls and "readonly" in " ".join(next(a for a in box.calls if a[0] == "create"))
@@ -335,6 +371,7 @@ def test_what_the_box_cannot_run_is_said(client, repo, started, box, monkeypatch
         run = client.post(f"/api/changes/{change['id']}/test-runs").json()
         return run["state"], run["detail"]
     assert state({"test_p.py": "def test_x():\n    assert 1\n"})[0] == "blocked"  # the box passed, but pytest tests were left out
+    assert state({"calc_test.py": TEST})[0] == "blocked"  # the runner looks at test*.py only
     box.calls.clear()
     assert state({"tests/test_old.py": None})[0] == "not_executed"
     assert "npm" in state({"tests/test_old.py": None, "package.json": "{}"})[1] and not box.calls
@@ -389,7 +426,7 @@ def tested(client, repo, box):
     planning = gate(client, planning)
     assert planning["status"] == "passed"
     development = move(client, planning, "forward", "DEVELOPMENT").json()
-    change = propose(client, made["id"], requirement_ids=[req["id"]]).json()
+    change = created_json(propose(client, made["id"], requirement_ids=[req["id"]]))
     assert change["requirements"] == [{"id": req["id"], "key": "REQ-001", "version": 1}]
     assert gate(client, development)["latest_gate"]["outcome"] == "failed"
     run = client.post(f"/api/changes/{change['id']}/test-runs").json()
@@ -520,6 +557,14 @@ def test_a_release_that_cannot_be_kept_leaves_nothing(client, tested, monkeypatc
         assert client.get(f"/api/projects/{pid}/releases").json() == []
     assert moved == [True]
     assert release(client, pid, change).status_code == 201
+
+
+def test_a_key_is_not_kept_as_an_inspector(client, started):
+    pid, made = started
+    change = created_json(propose(client, made["id"]))
+    req = client.post(f"/api/projects/{pid}/requirements", json={"title": "x", "description": "y"}).json()
+    r = client.post(f"/api/projects/{pid}/inspections", json={"requirement_id": req["id"], "commit": change["commit_sha"], "inspector": "sk-abcdefgh12345", "passed": True, "note": "n"})
+    assert r.status_code == 422 and "looks like a key" in r.text
 
 
 def test_migration_0012_adds_tables_and_keeps_rows(tmp_path):

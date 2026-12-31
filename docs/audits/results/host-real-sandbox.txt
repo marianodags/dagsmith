@@ -1,0 +1,26 @@
+============================= test session starts =============================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\<you>\Desktop\AI Embedded Engineering Assistant\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\<you>\Desktop\AI Embedded Engineering Assistant\backend
+configfile: pytest.ini
+plugins: anyio-4.16.0, xdist-3.9.0
+collecting ... collected 41 items / 31 deselected / 10 selected
+
+tests/test_sandbox.py::test_live_a_normal_program_and_its_tests_pass PASSED [ 10%]
+tests/test_sandbox.py::test_live_the_code_runs_as_nobody PASSED          [ 20%]
+tests/test_sandbox.py::test_live_there_is_no_network_and_no_way_to_the_host PASSED [ 30%]
+tests/test_sandbox.py::test_live_it_cannot_write_the_root_or_its_own_folder PASSED [ 40%]
+tests/test_sandbox.py::test_live_it_cannot_see_other_host_files_or_env_secrets PASSED [ 50%]
+tests/test_sandbox.py::test_live_a_memory_bomb_is_stopped PASSED         [ 60%]
+tests/test_sandbox.py::test_live_a_fork_bomb_is_contained_and_then_gone PASSED [ 70%]
+tests/test_sandbox.py::test_live_an_endless_loop_times_out_and_the_container_is_really_gone PASSED [ 80%]
+tests/test_sandbox.py::test_live_endless_printing_is_capped PASSED       [ 90%]
+tests/test_sandbox.py::test_live_a_tree_reports_each_test_by_itself PASSED [100%]
+
+============================== warnings summary ===============================
+..\.venv\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\<you>\Desktop\AI Embedded Engineering Assistant\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================ 10 passed, 31 deselected, 1 warning in 48.44s ================

@@ -1,0 +1,46 @@
+test_design_office	exit 0	29 s	25 passed, 1 warning in 20.86s
+test_approvals	exit 0	67 s	85 passed, 1 warning in 59.09s
+test_hardware	exit 0	58 s	68 passed, 1 warning in 50.34s
+test_repositories	exit 0	191 s	28 passed, 1 deselected, 1 warning in 182.04s (0:03:02)
+test_microfactory_firmware	exit 0	294 s	57 passed, 1 warning in 287.53s (0:04:47)
+test_sandbox	exit 0	92 s	42 passed, 1 warning in 80.60s (0:01:20)
+test_core	exit 0	419 s	59 passed, 1 warning in 410.21s (0:06:50)
+test_sdlc	exit 0	85 s	37 passed, 1 warning in 77.24s (0:01:17)
+test_specialists	exit 1	33 s	1 failed, 81 passed, 1 warning in 25.52s
+test_simulation	exit 0	89 s	38 passed, 7 deselected, 1 warning in 82.45s (0:01:22)
+test_assistant	exit 0	35 s	57 passed, 1 warning in 26.25s
+test_vision	exit 0	68 s	37 passed, 1 warning in 61.57s (0:01:01)
+test_backup	exit 0	27 s	17 passed, 1 warning in 20.50s
+test_verdicts	exit 0	81 s	62 passed, 1 warning in 73.66s (0:01:13)
+test_calculators	exit 0	8 s	77 passed, 1 warning in 0.51s
+test_components	exit 0	12 s	63 passed, 1 warning in 4.99s
+test_camera	exit 0	27 s	21 passed, 1 warning in 19.29s
+test_eda	exit 0	15 s	18 passed, 1 deselected, 1 warning in 7.89s
+test_disciplines	exit 0	32 s	158 passed, 1 warning in 24.07s
+test_electronics	exit 0	18 s	125 passed, 27 deselected, 1 warning in 11.05s
+test_eda_registry	exit 0	25 s	27 passed, 1 warning in 18.22s
+test_maturity	exit 0	9 s	4 passed, 1 warning in 0.77s
+test_microfactory_board	exit 0	8 s	6 passed, 1 deselected, 1 warning in 0.93s
+test_microfactory_electronics	exit 0	11 s	11 passed, 1 deselected, 1 warning in 4.01s
+test_knowledge	exit 0	49 s	57 passed, 1 warning in 42.05s
+test_microfactory_host	exit 0	14 s	3 passed, 1 warning in 7.27s
+test_microfactory_rules	exit 0	8 s	103 passed, 1 warning in 0.94s
+test_microfactory	exit 0	54 s	65 passed, 1 warning in 46.12s
+test_microfactory_together	exit 0	16 s	2 passed, 1 warning in 8.86s
+test_own_folder	exit 0	9 s	1 passed, 1 warning in 2.16s
+test_parts	exit 0	9 s	4 passed, 1 deselected, 1 warning in 0.72s
+test_pcb	exit 0	11 s	59 passed, 5 deselected, 1 warning in 3.65s
+test_model_health	exit 0	41 s	70 passed, 1 warning in 33.56s
+test_microfactory_spice	exit 0	93 s	55 passed, 1 warning in 86.40s (0:01:26)
+test_platform	exit 0	46 s	27 passed, 1 deselected, 1 warning in 38.33s
+test_power_supply	exit 0	40 s	33 passed, 1 warning in 32.54s
+test_registry	exit 0	7 s	5 passed, 1 warning in 0.70s
+test_providers	exit 0	35 s	31 passed, 1 deselected, 1 warning in 28.81s
+test_safety	exit 0	33 s	185 passed, 1 warning in 25.82s
+test_test_environment	exit 0	8 s	2 passed, 1 warning in 0.10s
+test_projects	exit 0	49 s	22 passed, 1 warning in 43.12s
+test_troubleshooting	exit 0	9 s	33 passed, 1 warning in 2.37s
+test_start	exit 0	22 s	1 passed, 1 warning in 15.00s
+test_toolcheck	exit 0	11 s	62 passed, 12 deselected, 1 warning in 4.52s
+test_voice	exit 0	8 s	6 passed, 1 warning in 2.68s
+ALL DONE

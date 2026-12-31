@@ -4,7 +4,7 @@ A personal, local-first engineering lab: describe an invention, let specialist a
 
 Twenty specialist agents research parts, draw and check circuits, write and compile firmware, simulate, test, audit and document. You approve what matters.
 
-**Status:** all planned software phases are built and tested on one Windows computer. For small ESP32 watering projects Dagsmith goes from idea to checked parts, wiring, compiled firmware, tests and documents. Other projects get a plan, calculations and documents. See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md).
+**Status:** Engineering workflows and an SDLC foundation are implemented. For small ESP32 watering projects Dagsmith goes from idea to checked parts, wiring, compiled firmware, tests and documents. Other engineering projects get a plan, calculations and documents. SDLC deployment and operations remain planned. See the [roadmap](docs/IMPLEMENTATION_ROADMAP.md) and [architecture](docs/ARCHITECTURE.md).
 
 > **Nothing Dagsmith designed has been built or measured yet.** Every result is on paper or on a computer, also the simulations. Do the bench tests in order, have someone who knows electronics check the wiring, and read the [limitations](docs/LIMITATIONS_REGISTER.md) first.
 

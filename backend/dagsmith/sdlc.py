@@ -9,7 +9,7 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -17,15 +17,16 @@ from . import sdlc_domain as domain
 from .db import (AcceptanceCriterion, ArchitectureDecision, Artifact, ChangeProposal, Inspection, Milestone, ProductBrief, Project,
                  Release, Requirement, RequirementVersion, Risk, RiskDecision, Setting, StageGateResult, StageTransition, StageVisit,
                  TestRun, TraceLink, TraceLinkTest, UserStory, UserStoryVersion, now, session)
-from .safety import SafetyClass, audit
+from .safety import SafetyClass, audit, without_key
 
 router = APIRouter()
 DB = Annotated[Session, Depends(session)]
 
-Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-TextIn = Annotated[str, StringConstraints(strip_whitespace=True, max_length=8000)]
-SomeText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), AfterValidator(without_key)]
+Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(without_key)]
+TextIn = Annotated[str, StringConstraints(strip_whitespace=True, max_length=8000), AfterValidator(without_key)]
+SomeText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000), AfterValidator(without_key)]
+Role = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80), AfterValidator(without_key)]
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24, pattern=r"^[A-Z][A-Z0-9_-]*$")]
 
 RequirementKind = Literal["functional", "non_functional", "constraint"]
@@ -838,7 +839,7 @@ class RiskIn(BaseModel):
     likelihood: Literal["low", "medium", "high"] = "medium"
     impact: Literal["low", "medium", "high"] = "medium"
     mitigation: TextIn = ""
-    owner_role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
+    owner_role: Role = ""
 
 
 class RiskPatch(BaseModel):
@@ -847,7 +848,7 @@ class RiskPatch(BaseModel):
     likelihood: Literal["low", "medium", "high"] | None = None
     impact: Literal["low", "medium", "high"] | None = None
     mitigation: TextIn | None = None
-    owner_role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
+    owner_role: Role | None = None
     status: Literal["open", "mitigated", "accepted", "closed"] | None = None
     reason: SomeText | None = Field(None, description="Needed when a high risk is accepted, closed or lowered")
 
@@ -893,7 +894,7 @@ class TraceLinkIn(BaseModel):
     to_version: int | None = Field(None, ge=1)
     link_type: str
     evidence_artifact_id: str | None = None
-    test_name: str | None = Field(None, max_length=1000)
+    test_name: Annotated[str, StringConstraints(max_length=1000), AfterValidator(without_key)] | None = None
 
 
 class RetireIn(BaseModel):

@@ -254,7 +254,7 @@ live = pytest.mark.skipif(not _ready(), reason="Docker or the sandbox image is n
 
 def _ps_names():
     exe = sandbox.eda.find("docker").path
-    seen = sandbox._docker(exe, ["ps", "--all", "--format", "{{.Names}}"])
+    seen = sandbox._docker(exe, ["ps", "--all", "--filter", f"label={sandbox.LABEL}", "--format", "{{.Names}}"])  # another home may have its own
     return [n for n in seen.output.splitlines() if n.startswith("dagsmith-")]
 
 
@@ -350,3 +350,19 @@ def test_live_a_tree_reports_each_test_by_itself(tmp_path):
     assert out["exit_code"] == 1 and states == {"pkg.test_a.A.test_ok": "passed", "pkg.test_a.A.test_sub": "failed", "pkg.test_a.A.test_x": "expected_failure",
                                                 "pkg.test_a.B.test_b": "skipped", "pkg.test_a.C.test_c": "not_run", "setUpClass (pkg.test_a.C)": "error", "test_b.D.test_d": "error"}
     assert not _ps_names()
+
+
+@live
+def test_live_one_folder_that_cannot_be_loaded_does_not_hide_the_others(tmp_path):
+    import base64
+    import json
+    import zlib
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "test_x.py").write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\n")
+    marker = "b" * 32
+    out = sandbox.run_tree(tmp_path, marker, 20)
+    line, = re.findall(rf"^{marker} (\S+)", out["output"], re.M)
+    rows = {t["name"]: t for t in json.loads(zlib.decompress(base64.b64decode(line)))}
+    assert out["exit_code"] == 1 and rows["test_x.T.test_ok"]["state"] == "passed"
+    assert rows["discover /in/b"]["state"] == "error" and "incorrectly imported" in rows["discover /in/b"]["detail"]

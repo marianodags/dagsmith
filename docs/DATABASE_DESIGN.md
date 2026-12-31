@@ -28,14 +28,18 @@ Dagsmith runs Alembic migrations at every start. To add tables: edit `db.py`, th
 
 `audit_logs` also serves as the system event feed. Large files stay in the project folder.
 
-## Planned, each with the phase that uses it
+0011: project lifecycle classification, stage visits, transitions and gate results, product briefs, requirements and versions, acceptance criteria, stories and versions, risks, ADRs, milestones and trace links.
+
+0012: repositories, change proposals, test runs, test trace links, inspections, risk decisions and local release records.
+
+## Original plans
 
 | Phase | Tables |
 |---|---|
 | Later | `engineering_decisions`, `risk_assessments`. Simulations and tests live in their artifacts |
-| SDLC Phase S1 (proposed, not built) | Additive columns `projects.lifecycle_type` and `projects.project_type`; tables for lifecycle stages, requirements/links, risks, decisions/ADRs, reviews and design changes. Exact proposed schema and migration order are in [SHARED_CORE_ARCHITECTURE.md](research/competitive-analysis/SHARED_CORE_ARCHITECTURE.md) |
-| SDLC Phases S2–S6 (proposed, not built) | Requirements/stories, test plans/cases/runs, builds/releases, CI runs, environments/deployments, operations and trace links. No SDLC table exists yet |
+| SDLC Phase S1 (original proposal) | Lifecycle columns and core records are implemented in 0011 and 0012. See [SHARED_CORE_ARCHITECTURE.md](research/competitive-analysis/SHARED_CORE_ARCHITECTURE.md) for the original design |
+| SDLC Phases S2–S6 (original proposal) | Some requirements, test runs, releases and trace links are implemented. CI orchestration, deployment and operations remain planned |
 
-No SDLC migration exists in `migrations/versions/`; the newest migration is still `0010`. All proposed schema changes are additive and default existing projects to `lifecycle_type='engineering'`.
+The plan above predates migrations `0011` and `0012`. Existing projects default to `lifecycle_type='engineering'`. Full CI, deployment and operations integration remains planned.
 
-Differences from the prompt's list: `artifacts` holds one row per version, so it replaces `artifact_versions`. `ai_calls` plus the attempt count on each task replace `agent_runs`. Requirements live inside the plan artifact until phase 6 needs to link them to tests. `agents`, `agent_capabilities`, `tools` and `tool_permissions` live in code, because a permission that sits in an editable table is weaker than one in reviewed code. `users` and `project_members` wait until more than one person uses Dagsmith.
+Differences from the original plan: `artifacts` holds one row per version, so it replaces `artifact_versions`. `ai_calls` plus the attempt count on each task replace `agent_runs`. Engineering plan requirements remain in artifacts. Software lifecycle requirements have their own versioned records. `agents`, `agent_capabilities`, `tools` and `tool_permissions` live in code. `users` and `project_members` remain deferred.

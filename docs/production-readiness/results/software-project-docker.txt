@@ -1,0 +1,36 @@
+# Software project from idea to release, real Docker, empty Dagsmith home
+2026-12-31T00:02:41Z
+gate INCEPTION: passed
+gate PLANNING: passed
+project 70e1dcd6704747f298af3915249b70a9
+repository at b15a66d7990a97bc8e5e15f60b24f40617ca44ad | tests: ['tests/test_schedule.py']
+run of 99b1d67a7b850873ab1f248dffcfe4feedb2948b: failed, exit 1, 1.937 s, {'failed': 2, 'passed': 2, 'total': 4}
+  image sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f (python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f)
+  tree 282b4dc8d1998215d4786af87f4f15fc9d05b2015983e7536f183c13db466628
+   failed test_planner.Total.test_nothing ['AssertionError: 1 != 0']
+   failed test_planner.Total.test_two_slots ['AssertionError: 61 != 60']
+   passed test_schedule.Parse.test_a_line 
+   passed test_schedule.Parse.test_a_wrong_time 
+approval of the failed change refused: The tests of this commit have not passed: failed. Run them, or approve it untested and say why
+run of 3f70d3fc454440281455b00ef6b517a56f502938: passed, exit 0, 1.672 s, {'passed': 4, 'total': 4}
+  image sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f (python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f)
+  tree 870c66c64ad1c96df7975e3e63befe41b7a9fada073cc5782944aec73cef0920
+   passed test_planner.Total.test_nothing 
+   passed test_planner.Total.test_two_slots 
+   passed test_schedule.Parse.test_a_line 
+   passed test_schedule.Parse.test_a_wrong_time 
+apply before approval refused
+applied: new branch dagsmith/5a1a837e - HEAD and files unchanged
+gate DEVELOPMENT: passed
+gate QA: failed | No passed test or inspection for this commit: REQ-001.; Note: throwaway walk
+linked test_planner.Total.test_two_slots
+release before the QA gate refused: The QA gate has not passed for this commit, or something changed since
+gate QA: passed
+release 0.1.0 intact True | ['watering-walk-70e1dc-0.1.0/', 'watering-walk-70e1dc-0.1.0/planner.py', 'watering-walk-70e1dc-0.1.0/schedule.py', 'watering-walk-70e1dc-0.1.0/store.py', 'watering-walk-70e1dc-0.1.0/tests/', 'watering-walk-70e1dc-0.1.0/tests/test_planner.py', 'watering-walk-70e1dc-0.1.0/tests/test_schedule.py']
+gate BUILD_RELEASE: passed
+reverted: branches as before. QA gate stale: True
+DONE {'stages_total': 10, 'stages_passed': 5, 'stages_active': 0, 'stages_planned': 5, 'requirements_total': 1, 'requirements_approved': 1, 'requirements_proposed': 0, 'must_without_criteria': 0, 'verified_requirements': 0, 'stale_gates': 3}
+
+real	0m18.652s
+user	0m0.015s
+sys	0m0.124s

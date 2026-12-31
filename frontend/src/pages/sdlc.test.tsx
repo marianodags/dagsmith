@@ -11,7 +11,7 @@ const project: Project = {
 const stage = (over: Partial<SdlcOverview['stages'][number]> = {}) => ({
   id: 'v-inception', project_id: 'p1', stage_code: 'INCEPTION', name: 'Inception and requirements',
   workstream: 'software', visit_no: 1, status: 'planned', entered_at: null, exited_at: null,
-  entered_via_transition_id: null, latest_gate: null, gate_stale: false, ...over,
+  entered_via_transition_id: null, latest_gate: null, gate_stale: false, evidence: 'seen-1', ...over,
 })
 
 const requirement = {
@@ -76,7 +76,7 @@ test('gate evaluation requires explicit checkboxes and sends the human decision'
   await vi.waitFor(() => {
     const post = calls.find((c) => c.url === '/api/stage-visits/v-inception/evaluate-gate')
     expect(post?.init?.method).toBe('POST')
-    expect(JSON.parse(post!.init!.body as string)).toEqual({ approve: true, qa_reviewed: true, reason: 'baseline accepted' })
+    expect(JSON.parse(post!.init!.body as string)).toEqual({ approve: true, qa_reviewed: true, reason: 'baseline accepted', evidence: 'seen-1' })
   })
 })
 
@@ -141,4 +141,24 @@ test('a stale gate can be reopened but not passed on, and an open later stage ca
   fireEvent.click(screen.getByRole('button', { name: 'Return' }))
   await vi.waitFor(() => expect(JSON.parse(calls.find((c) => c.url === '/api/stage-visits/v2/transition')!.init!.body as string)).toMatchObject({ kind: 'return', target_stage: 'INCEPTION' }))
   answers['/api/projects/p1/sdlc'] = overview
+})
+
+test('closing a high risk asks why, and other edits send only what changed', async () => {
+  answers['/api/projects/p1/risks'] = [{ id: 'k1', project_id: 'p1', key: 'RISK-001', title: 'Fire', description: '', likelihood: 'low', impact: 'high',
+    mitigation: 'Fuse', owner_role: 'Electronics', status: 'open', reason: '', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }]
+  render(<SdlcWorkspace project={project} />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Stories and risks' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Update risk' }))
+  const card = screen.getByText('RISK-001').closest('li')!
+  const sent = () => calls.filter((c) => c.url === '/api/risks/k1' && c.init?.method === 'PATCH').map((c) => JSON.parse(c.init!.body as string))
+  expect(within(card).queryByLabelText(/Why/)).toBeNull()
+  fireEvent.change(within(card).getByLabelText('Mitigation'), { target: { value: 'Fuse and case' } })
+  fireEvent.click(within(card).getByRole('button', { name: 'Save risk' }))
+  await vi.waitFor(() => expect(sent()).toEqual([{ mitigation: 'Fuse and case' }]))
+  fireEvent.click(await within(card).findByRole('button', { name: 'Update risk' }))
+  fireEvent.change(within(card).getByLabelText('Status'), { target: { value: 'closed' } })
+  fireEvent.change(within(card).getByLabelText(/Why/), { target: { value: 'The heater was removed' } })
+  fireEvent.click(within(card).getByRole('button', { name: 'Save risk' }))
+  await vi.waitFor(() => expect(sent()[1]).toEqual({ status: 'closed', reason: 'The heater was removed' }))
+  answers['/api/projects/p1/risks'] = []
 })

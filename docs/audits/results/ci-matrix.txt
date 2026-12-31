@@ -1,0 +1,8 @@
+YAML parsed: .github\workflows\ci.yml
+Test files: 45
+core 4
+firmware 5
+rest 36
+Missing: []
+Extra: []
+Overlap: []

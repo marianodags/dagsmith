@@ -1,0 +1,71 @@
+FEF.......                                                               [100%]
+=================================== ERRORS ====================================
+_____________ ERROR at setup of test_from_requirement_to_release ______________
+
+client = <starlette.testclient.TestClient object at 0x00000207FF73C710>
+repo = WindowsPath('C:/Users/<you>/.codex/visualizations/2026/12/30/01a2c82a-0ae0-7452-845e-2b793346bf4b/audit-0b5c1907/pytest/test_from_requirement_to_relea0/my app')
+box = <test_repositories.box.<locals>.Box object at 0x0000020795764590>
+
+    @pytest.fixture
+    def tested(client, repo, box):
+        """A project in QA, with an applied change that passed its tests."""
+        pid, first, req = baseline(client)
+        made = add(client, pid, repo)
+        planning = move(client, first, "forward", "PLANNING").json()
+        assert gate(client, planning)["latest_gate"]["outcome"] == "failed"
+        adr = client.post(f"/api/projects/{pid}/adrs", json={"title": "Plain Python", "context": "c", "decision": "d", "consequences": "e"}).json()
+        client.post(f"/api/adrs/{adr['id']}/decide", json={"accept": True})
+        assert gate(client, planning, approve=False)["latest_gate"]["outcome"] == "pending"
+        planning = gate(client, planning)
+        assert planning["status"] == "passed"
+        development = move(client, planning, "forward", "DEVELOPMENT").json()
+        change = propose(client, made["id"], requirement_ids=[req["id"]]).json()
+>       assert change["requirements"] == [{"id": req["id"], "key": "REQ-001", "version": 1}]
+               ^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'requirements'
+
+tests\test_repositories.py:393: KeyError
+================================== FAILURES ===================================
+___________ test_a_change_is_tested_approved_applied_and_taken_back ___________
+
+client = <starlette.testclient.TestClient object at 0x0000020795230850>
+repo = WindowsPath('C:/Users/<you>/.codex/visualizations/2026/12/30/01a2c82a-0ae0-7452-845e-2b793346bf4b/audit-0b5c1907/pytest/test_a_change_is_tested_approv0/my app')
+started = ('449f86e5490a4baab1dd779d699c0a05', {'id': '0cef42f53b9948e2a7b318e7f6c6ae3b', 'project_id': '449f86e5490a4baab1dd779...\\12\\30\\01a2c82a-0ae0-7452-845e-2b793346bf4b\\audit-0b5c1907\\pytest\\test_a_change_is_tested_approv0\\my app', ...})
+box = <test_repositories.box.<locals>.Box object at 0x0000020795AF7750>
+
+    def test_a_change_is_tested_approved_applied_and_taken_back(client, repo, started, box):
+        pid, made = started
+        before = snapshot(repo)
+        change = propose(client, made["id"]).json()
+>       assert change["base_sha"] == made["head"] and change["status"] == "proposed" and change["test_state"] == "not_executed" and change["branch"].startswith("dagsmith/")
+               ^^^^^^^^^^^^^^^^^^
+E       KeyError: 'base_sha'
+
+tests\test_repositories.py:196: KeyError
+_________________ test_a_run_of_a_revision_is_kept_as_it_was __________________
+
+client = <starlette.testclient.TestClient object at 0x0000020795107350>
+repo = WindowsPath('C:/Users/<you>/.codex/visualizations/2026/12/30/01a2c82a-0ae0-7452-845e-2b793346bf4b/audit-0b5c1907/pytest/test_a_run_of_a_revision_is_ke0/my app')
+started = ('2d65ecf85d0345c3b19f59b605615917', {'id': '57e74620a752409b880e278e74548667', 'project_id': '2d65ecf85d0345c3b19f59b...\\12\\30\\01a2c82a-0ae0-7452-845e-2b793346bf4b\\audit-0b5c1907\\pytest\\test_a_run_of_a_revision_is_ke0\\my app', ...})
+box = <test_repositories.box.<locals>.Box object at 0x0000020795664E50>
+
+    def test_a_run_of_a_revision_is_kept_as_it_was(client, repo, started, box):
+        _, made = started
+        box.tests, box.code = [("tests.A.x", "passed", ""), ("tests.A.y", "failed", "secret = abcd1234 \x01<"), ("tests.A.z", "skipped", "later")], 1
+        run = client.post(f"/api/repositories/{made['id']}/test-runs", json={"revision": "main"}).json()
+>       assert run["state"] == "failed" and run["commit_sha"] == made["head"] and run["change_id"] is None and run["exit_code"] == 1
+               ^^^^^^^^^^^^
+E       KeyError: 'state'
+
+tests\test_repositories.py:294: KeyError
+============================== warnings summary ===============================
+..\.venv\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\<you>\Desktop\AI Embedded Engineering Assistant\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_repositories.py::test_a_change_is_tested_approved_applied_and_taken_back
+FAILED tests/test_repositories.py::test_a_run_of_a_revision_is_kept_as_it_was
+ERROR tests/test_repositories.py::test_from_requirement_to_release - KeyError...
+2 failed, 7 passed, 1 warning, 1 error in 24.69s

@@ -75,11 +75,13 @@ The screens are described in [Frontend](FRONTEND.md).
 | D10 | One read-only route, `/work`, for everything that is going on | The screens would otherwise ask twice per project every few seconds | Built |
 | D11 | Your own KokoroTTS for reading aloud, with no other voice | You chose it | Built |
 
-## SDLC extension (proposed, not built)
+## SDLC extension
+
+The checkout includes an SDLC foundation and repository workflows through migrations 0011 and 0012. The original design table below describes the earlier proposal. Current code includes project classification, stage visits and gates, requirements, stories, risks, ADRs, milestones, trace links, repository change proposals, test runs, inspections and local release records. The frontend includes SDLC screens. Full CI orchestration, deployment and operations remain outside the implemented scope. See `sdlc.py`, `repositories.py`, `sdlc_domain.py` and `frontend/src/pages/Sdlc.tsx` for current behavior.
 
 The existing Engineering Project Lifecycle and Dagsmith Core stay as they are. A coordinated Software Development Lifecycle (SDLC) and a Hybrid lifecycle are designed as additions around Core, not a replacement for it. Full design and phased plan are in [docs/research/competitive-analysis/](research/competitive-analysis/); start with `SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md` and `SHARED_CORE_ARCHITECTURE.md`.
 
-| Area | Today | Proposed |
+| Area | At design time | Original proposal |
 |---|---|---|
 | Project model | `projects` has status, disciplines and description; no lifecycle or software type | Add `lifecycle_type` (`engineering` default, `software`, `hybrid`) and `project_type` (13 SDLC types plus engineering) by additive migration |
 | Lifecycle stages | Engineering flow is task/artifact driven; no enforced stage records | Separate lifecycle stage records for the 10 engineering stages and 10 SDLC stages; keep `Project.status` backward compatible |
@@ -90,4 +92,4 @@ The existing Engineering Project Lifecycle and Dagsmith Core stay as they are. A
 | Tools | `capabilities.py`, `eda_registry.py`, `toolcheck.py`, single `safety.run_tool` | Unified adapter manifest and permission levels 1–11 mapped onto existing `SafetyClass` and approvals; MCP and desktop automation deferred |
 | Voice | KokoroTTS `am_liam`, optional local faster-whisper STT; assistant cannot approve | Same Core and same authorization rules; voice can query and propose, never approve physical, production, destructive or other high-impact actions |
 
-Design decisions D12–D25 in [ARCHITECTURE_DECISION_RECORDS.md](research/competitive-analysis/ARCHITECTURE_DECISION_RECORDS.md) extend D1–D11 without changing them. No SDLC schema, API, agent role or UI exists in this checkout yet; implementation phases are listed in the [SDLC roadmap](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md).
+Design decisions D12–D25 in [ARCHITECTURE_DECISION_RECORDS.md](research/competitive-analysis/ARCHITECTURE_DECISION_RECORDS.md) extend D1–D11. The [SDLC roadmap](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md) records the proposed phases. Use the implementation and migrations to determine which parts have shipped.

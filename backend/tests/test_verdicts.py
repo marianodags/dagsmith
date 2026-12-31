@@ -338,6 +338,14 @@ def test_a_word_that_turns_a_sentence_round_is_always_seen(word):
             assert odd(changed) - odd(text), changed
 
 
+def test_the_short_watering_sentence_is_read_and_nothing_is_added_to_it():
+    def odd(text):
+        return verdicts._read(verdicts.Asked(text, None, [t for t in verdicts.WATER if re.search(t.words, text, re.I)], text))[1]
+    assert odd("Water when dry") == []
+    for text in ("Never water when dry", "Water when not dry", "Water unless dry", "Water only when dry", "Water when dry at night", "Water when dry, 5 litres", "Stop water when dry"):
+        assert odd(text), text
+
+
 def test_a_real_test_that_you_report_opens_only_its_own_requirement(lab):
     lab.firmware()
     for t in lab.ctx.artifacts["TestReport"]["bench_tests"]:

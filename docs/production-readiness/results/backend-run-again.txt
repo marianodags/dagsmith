@@ -1,0 +1,15 @@
+core_1of5	exit 0	89 s	want 12	12 passed, 1 warning in 82.41s (0:01:22)
+core_2of5	exit 0	92 s	want 12	12 passed, 1 warning in 85.24s (0:01:25)
+core_3of5	exit 0	94 s	want 12	12 passed, 1 warning in 86.67s (0:01:26)
+microfactory_firmware_1of3	exit 0	59 s	want 19	19 passed, 1 warning in 52.47s
+core_5of5	exit 0	62 s	want 11	11 passed, 1 warning in 56.06s
+core_4of5	exit 0	74 s	want 12	12 passed, 1 warning in 67.57s (0:01:07)
+microfactory_firmware_2of3	exit 0	58 s	want 19	19 passed, 1 warning in 51.34s
+verdicts	exit 0	86 s	want 63	63 passed, 1 warning in 77.88s (0:01:17)
+hardware	exit 0	77 s	want 68	68 passed, 1 warning in 69.96s (0:01:09)
+microfactory_firmware_3of3	exit 0	154 s	want 19	19 passed, 1 warning in 147.21s (0:02:27)
+design_office	exit 0	24 s	want 25	25 passed, 1 warning in 16.41s
+simulation	exit 0	97 s	want 38	38 passed, 7 deselected, 1 warning in 83.65s (0:01:23)
+vision	exit 0	62 s	want 37	37 passed, 1 warning in 55.92s
+specialists	exit 0	24 s	want 82	82 passed, 1 warning in 18.06s
+ALL DONE

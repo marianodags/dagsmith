@@ -2,6 +2,12 @@
 
 ## 0.5.0, not released yet
 
+- Software lifecycle: a project can be software or hybrid. It has requirements with versions, stories, risks, decisions, milestones, and gates that you approve for exactly the proof you saw.
+- Repositories: Dagsmith works on its own copy of your Git repository. A change is a commit that you read, test in the locked Docker container, approve and apply as a new branch. Your own files and branch stay as they are.
+- Test runs, inspections and local releases with checksums, each with its own page in the project. A release needs an applied change and a passed QA gate. Nothing is deployed.
+- Fixed: a failing `*_test.py` file was left out and the run still said "passed". Such a run is now "blocked".
+- Fixed: the screen could not approve a gate or close a high risk.
+- Fixed: the audit did not read the short requirement "Water when dry".
 - Electronics lab: simulate a netlist with KiCad's ngspice, compare runs, change part values, tolerances and Monte Carlo, and save files for other programs. Known circuits show the simulated value beside the formula.
 - A registry of 18 electronics tools with an honest state from 1 to 8, and a page that suggests a tool. Two work here, the other 16 are not installed.
 - The pump switch is simulated for real: about 5.5 V at switch-off with the diode, about 496 V without it. KiCad checks the schematic.
