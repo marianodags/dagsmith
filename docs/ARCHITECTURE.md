@@ -76,6 +76,16 @@ The screens are described in [Frontend](FRONTEND.md).
 | D10 | One read-only route, `/work`, for everything that is going on | The screens would otherwise ask twice per project every few seconds | Built |
 | D11 | Your own KokoroTTS for reading aloud, with no other voice | You chose it | Built |
 
+## Project evidence and Studio
+
+The FastAPI application exposes Studio previews and saves passing reference designs as versioned `studio_designs` snapshots. A saved snapshot supplies the handoff ZIP and simplified DC simulation plan. Simulation results use the existing electronics run records and retain the source design reference.
+
+Research notes use project-linked records introduced in migration `0015`. The copilot can include relevant notes in its project context. Portfolio and study views summarize stored evidence. They do not establish new test results. The project workspace searches the artifact versions it has loaded.
+
+The shared `/work` response contains active projects, latest-round tasks and artifact summaries. The backend batches its reads across projects. The frontend polls this response while visible and refreshes model settings when they change or the connection returns.
+
+See [Embedded Studio](electronics/EMBEDDED_STUDIO.md), [Database design](DATABASE_DESIGN.md) and [Frontend](FRONTEND.md) for details.
+
 ## SDLC extension
 
 The checkout includes an SDLC foundation and repository workflows through migrations 0011 and 0012. The original design table below describes the earlier proposal. Current code includes project classification, stage visits and gates, requirements, stories, risks, ADRs, milestones, trace links, repository change proposals, test runs, inspections and local release records. The frontend includes SDLC screens. Full CI orchestration, deployment and operations remain outside the implemented scope. See `sdlc.py`, `repositories.py`, `sdlc_domain.py` and `frontend/src/pages/Sdlc.tsx` for current behavior.

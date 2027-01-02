@@ -19,9 +19,11 @@ function One({ id }: { id: string }) {
   const { data: run, error, reload } = useLoad<Run>(`/electronics/runs/${encodeURIComponent(id)}`)
   const examples = useLoad<Example[]>('/electronics/examples')
   if (!run) return error ? <Problem retry={reload}>{error}</Problem> : <Loading what="Loading the run" lines={6} />
+  const design = run.assumptions?.map((a) => /^Source: Studio design ([a-zA-Z0-9_-]+), version /.exec(a)?.[1]).find(Boolean)
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3"><a className="btn-quiet" href="#/electronics/results">Back to all runs</a><h2>{run.name}</h2></div>
+      {design && <a className="link" href={`#/electronics/studio/${encodeURIComponent(design)}`}>Open source Studio design</a>}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <Panel title="What went in"><Inputs run={run} /></Panel>
         <Panel title="What came out"><RunView run={run} formula={examples.data?.find((e) => e.id === run.example)?.formula} action={<a className="btn" href={`#/electronics/compare/${encodeURIComponent(run.id)}`}>Compare</a>} /></Panel>

@@ -2,6 +2,8 @@
 
 Dagsmith drives Git, PlatformIO, Zig, KiCad, ngspice, CalculiX and, with your approval, esptool. This list was checked on 2026-12-29.
 
+The table is a historical machine snapshot. Check the Tools page for current availability. Embedded Studio uses the existing ngspice integration for a simplified DC estimate. Its source handoff does not compile firmware. Saved PCB handoffs can include an OpenSCAD enclosure source and available KiCad exports. See [Embedded Studio](electronics/EMBEDDED_STUDIO.md) and [PCB workflow](electronics/PCB_WORKFLOW.md).
+
 | Tool | On this computer | Use |
 |---|---|---|
 | Git | 2.56.1 | In use |

@@ -172,7 +172,7 @@ export type Task = {
 }
 /** A result without its content, from `/work`. The content is in `/projects/<id>/artifacts`. */
 export type Result = { id: string; task_id: string; type: Artifact['type']; version: number; author: string; state: string; created_at: string; needs_decision: boolean }
-export type ProjectWork = { id: string; name: string; status: Status; updated_at: string; tasks: Task[]; results: Result[] }
+export type ProjectWork = { id: string; name: string; status: Status; lifecycle_type?: Project['lifecycle_type']; project_type?: Project['project_type']; disciplines?: string[]; updated_at: string; tasks: Task[]; results: Result[] }
 export type ProjectFile = { path: string; bytes: number }
 export type Agent = { id: string; name: string; discipline: string; role: string; ready: boolean; phase: number
   inputs: string[]; uses: string[]; output: string; gate: boolean; tools: string[]; asks_ai: boolean; level: number | null }

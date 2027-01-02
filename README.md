@@ -18,7 +18,9 @@ Dagsmith is designed for a single operator on a Windows computer. It does not de
 - **Electronics and boards:** circuit simulation and board-layout workflows, subject to local tools being installed.
 - **Microfactory:** a virtual sorting-machine workflow with simulated sensors, motors, firmware and vision.
 - **Knowledge and research:** add documents, search them and use cited passages in project work.
-- **Academic papers (working tree, uncommitted):** capstone, thesis and research-paper workspace with ordered chapters, project evidence, library-quote references, citation-controlled drafting and local Markdown/HTML/DOCX/PDF exports. Migration `0013_academic_papers.py` is present but not applied to the real `data/dagsmith.db`, which remains at `0012`.
+- **Academic papers:** capstone, thesis and research-paper workspace with ordered chapters, project evidence, library-quote references, citation-controlled drafting and local Markdown/HTML/DOCX/PDF exports.
+- **Embedded Studio:** versioned button/LED reference designs for curated ESP32 and Arduino Nano profiles, digital checks, source handoff and an optional DC simulation.
+- **Project evidence:** research notes, artifact search, a portfolio and a study guide assembled from stored project records.
 - **AI providers:** configure supported API providers or local model gateways. Provider keys are stored in the Windows credential vault, not in the project database.
 - **Safety and audit:** explicit approval for supported physical operations, with a record of decisions and actions.
 
@@ -155,6 +157,8 @@ Keep DAGSMITH_HOME outside the source checkout if you want to update or remove t
 Deleting the source checkout alone does not delete data stored in a separate DAGSMITH_HOME.
 
 ## Documentation
+
+Start with the [user guide](docs/USER_GUIDE.md), [architecture](docs/ARCHITECTURE.md) and [system upgrade roadmap](docs/roadmap/system-upgrade-roadmap.md). The roadmap maps milestones A–J to implemented scope and remaining acceptance work. The [test strategy](docs/TEST_STRATEGY.md) records the latest focused validation.
 
 See docs/USER_GUIDE.md, docs/TROUBLESHOOTING.md, SECURITY.md, docs/ARCHITECTURE.md, docs/FRONTEND.md, docs/ENGINEERING_WORKFLOWS.md, docs/TOOL_INTEGRATIONS.md, docs/DATABASE_DESIGN.md, docs/IMPLEMENTATION_ROADMAP.md, docs/TEST_STRATEGY.md, docs/CI.md, docs/LIMITATIONS_REGISTER.md and docs/CHANGELOG.md.
 

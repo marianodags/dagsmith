@@ -159,3 +159,38 @@ test('the status bar follows a model that was changed on the same page', async (
   act(() => { dispatchEvent(new Event(MODELS_CHANGED)) })
   expect(await bar.findByText('llama')).toBeTruthy()
 })
+
+test('project actions show lifecycle and open the assistant with project context', async () => {
+  answers['/api/work'] = [{ id: 'p1', name: 'Pump', status: 'PLANNING', lifecycle_type: 'hybrid', project_type: 'web_app',
+    disciplines: ['Electronics'], updated_at: at, tasks: [task('a', 'pending')], results: [] }]
+  answers['/api/projects'] = [project('p1', 'Pump')]
+  render(<App />)
+  expect((await panel('Recent projects')).getByText(/Hybrid, Web app.*Electronics/)).toBeTruthy()
+  const link = (await panel('Project actions')).getByRole('link', { name: 'Ask about this project' })
+  expect(link.getAttribute('href')).toBe('#/assistant/p1')
+  location.hash = '#/assistant/p1'
+  dispatchEvent(new HashChangeEvent('hashchange'))
+  await vi.waitFor(() => expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('p1'))
+})
+
+test('system status uses recorded provider and tool observations', async () => {
+  answers['/api/models'] = [{ role: 'default', provider_id: 'o', model: 'local' }]
+  answers['/api/providers/health'] = [{ id: 'o', reachable: null, key_refused: false }]
+  answers['/api/capabilities'] = [{ id: 'docker', status: 'missing' }]
+  render(<App />)
+  const system = await panel('System')
+  expect(await system.findByText('Not checked yet')).toBeTruthy()
+  expect(system.getByText('missing')).toBeTruthy()
+  expect(system.getByText(/Docker discovery does not verify/)).toBeTruthy()
+})
+
+test('unplanned projects link to setup and unavailable assistant projects are reported', async () => {
+  answers['/api/work'] = [{ id: 'p1', name: 'Pump', status: 'IDEA', updated_at: at, tasks: [], results: [] }]
+  answers['/api/projects'] = [project('p1', 'Pump')]
+  render(<App />)
+  expect((await panel('Project actions')).getByRole('link', { name: 'Continue setup for Pump' }).getAttribute('href')).toBe('#/projects/p1')
+  location.hash = '#/assistant/missing'
+  dispatchEvent(new HashChangeEvent('hashchange'))
+  expect(await screen.findByText(/This project is unavailable/)).toBeTruthy()
+  expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('')
+})

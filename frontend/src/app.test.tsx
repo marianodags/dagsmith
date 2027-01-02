@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { call, takeToken, useLoad } from './api'
 import { App } from './App'
+import { MODELS_CHANGED } from './components/StatusBar'
 
 const project = { id: 'p1', name: 'Arm', description: 'Follow my hand', status: 'IDEA', disciplines: [], folder: 'C:/x', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }
 const answers: Record<string, unknown> = {
@@ -10,6 +11,7 @@ const answers: Record<string, unknown> = {
   '/api/projects': [project], '/api/projects/p1': project, '/api/projects/p1/tasks': [], '/api/projects/p1/artifacts': [],
   '/api/agents': [{ id: 'planner', name: 'Engineering Planner', discipline: 'Core', role: 'Plans', ready: true, phase: 2 }, { id: 'embedded_engineer', name: 'Embedded Engineer', discipline: 'Embedded', role: 'Firmware', ready: false, phase: 3 }], '/api/events?limit=8': [], '/api/events?project_id=p1': [], '/api/settings': { operator_name: '' },
   '/api/providers': [{ id: 'o', name: 'Ollama', kind: 'ollama', base_url: 'http://127.0.0.1:11434/v1', key_source: 'none' }],
+  '/api/providers/health': [],
   '/api/backups': { folder: 'C:/b', files: [] }, '/api/models': [], '/api/providers/o/models': ['qwen'],
   '/api/capabilities': [{ id: 'kicad', name: 'KiCad CLI', area: 'Electronics', purpose: 'PCB', status: 'missing', version: '', path: '', help: 'winget install KiCad.KiCad' }],
 }
@@ -17,8 +19,23 @@ const answer = async (url: string, init?: RequestInit) =>
   init?.method === 'POST' && url === '/api/projects' ? Response.json(project, { status: 201 }) : Response.json(answers[url] ?? { detail: 'Not found' }, { status: url in answers ? 200 : 404 })
 const fetchMock = vi.fn(answer)
 
-beforeEach(() => { vi.stubGlobal('fetch', fetchMock); fetchMock.mockClear(); localStorage.clear(); location.hash = '' })
+beforeEach(() => { fetchMock.mockReset(); fetchMock.mockImplementation(answer); vi.stubGlobal('fetch', fetchMock); localStorage.clear(); location.hash = '' })
 afterEach(cleanup)
+
+test('navigation keeps model status cached until settings change', async () => {
+  location.hash = '#/projects'
+  render(<App />)
+  await screen.findAllByText('Choose a model')
+  const count = (path: string) => fetchMock.mock.calls.filter(([url]) => url === path).length
+  expect(count('/api/models')).toBe(1)
+  expect(count('/api/providers')).toBe(1)
+  act(() => { location.hash = '#/knowledge'; dispatchEvent(new HashChangeEvent('hashchange')) })
+  expect(count('/api/models')).toBe(1)
+  expect(count('/api/providers')).toBe(1)
+  act(() => { dispatchEvent(new Event(MODELS_CHANGED)) })
+  await vi.waitFor(() => expect(count('/api/models')).toBe(2))
+  expect(count('/api/providers')).toBe(2)
+})
 
 test('token leaves the address bar and is sent with requests', async () => {
   location.hash = '#token=abc'

@@ -32,7 +32,13 @@ Dagsmith runs Alembic migrations at every start. To add tables: edit `db.py`, th
 
 0012: repositories, change proposals, test runs, test trace links, inspections, risk decisions and local release records.
 
-0013: `academic_papers`, `academic_chapters` and `academic_references` for papers linked to projects, ordered chapter text and references linked to knowledge documents or project artifacts. Library references keep a verified quote and page. Migration `0013_academic_papers.py` is present in the working tree; the real local database remains at `0012` until owner approval.
+0013: `academic_papers`, `academic_chapters` and `academic_references` for papers linked to projects, ordered chapter text and references linked to knowledge documents or project artifacts. Library references keep a checked quote and page.
+
+0014: `studio_designs` stores project-linked embedded reference snapshots with unique project version numbers. See [Embedded studio](electronics/EMBEDDED_STUDIO.md).
+
+0015: `research_notes` stores project-linked claims, source details, excerpts and user-assessed confidence. A local text match establishes only that the excerpt occurs in the stored passage.
+
+The migration files describe the available schema history. Check the target database separately to determine which revisions have been applied.
 
 ## Original plans
 

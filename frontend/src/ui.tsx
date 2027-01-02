@@ -45,7 +45,7 @@ export function Page({ title, about, action, art, children }: { title: string; a
     <div className="animate-rise space-y-5">
       <div className={`relative flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap ${art ? 'min-h-28 overflow-hidden rounded-xl border border-accent/25 bg-linear-to-r from-panel to-accent/10 px-5 py-4' : ''}`}>
         {art && <PageArt art={art} aside={!!action} />}
-        <div className={`relative min-w-0 ${art ? 'max-w-2xl' : ''}`}><h1 className="break-words">{title}</h1>{about && <p className="text-dim">{about}</p>}</div>
+        <div className={`relative min-w-0 ${art ? 'max-w-2xl' : ''}`}><h1 className="break-words">{title}</h1>{about && <div className="text-dim">{about}</div>}</div>
         {action && <div className="relative flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </div>
       {children}
@@ -72,10 +72,12 @@ export function Tabs({ label, tabs, value, onChange }: {
   const base = useId()
   const now = tabs.find((t) => t.id === value) ?? tabs[0]
   const move = (e: KeyboardEvent) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
-    if (!step) return
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key] ?? 0
+    if (!step && e.key !== 'Home' && e.key !== 'End') return
     e.preventDefault()
-    const next = tabs[(tabs.indexOf(now) + step + tabs.length) % tabs.length]
+    const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs[tabs.length - 1]
+      : tabs[(tabs.indexOf(now) + step + tabs.length) % tabs.length]
+    if (!next) return
     onChange(next.id)
     document.getElementById(`${base}-${next.id}`)?.focus()
   }
@@ -83,7 +85,7 @@ export function Tabs({ label, tabs, value, onChange }: {
   if (!now) return null
   return (
     <div>
-      <div role="tablist" aria-label={label} onKeyDown={move} className="relative flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
+      <div role="tablist" aria-label={label} aria-orientation="horizontal" onKeyDown={move} className="relative flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
         {tabs.map((t) => (
           <button key={t.id} id={`${base}-${t.id}`} type="button" role="tab" aria-selected={t === now} aria-controls={`${base}-panel`} tabIndex={t === now ? 0 : -1} onClick={() => onChange(t.id)}
             className="-mb-px inline-flex shrink-0 items-center gap-2 border-b-2 border-transparent px-3 py-2 text-dim transition-colors hover:text-text focus-visible:-outline-offset-2 aria-selected:border-accent aria-selected:font-semibold aria-selected:text-text">
@@ -105,7 +107,7 @@ export function Confirm({ title, children, yes, danger = false, onYes, onNo }: {
     return () => d?.close?.() // gives the keyboard focus back to where it was
   }, [])
   return (
-    <dialog ref={box} aria-label={title} onCancel={onNo} className="m-auto w-full max-w-md rounded-lg border border-line bg-panel p-5 text-text backdrop:bg-ink/80">
+    <dialog ref={box} aria-label={title} onCancel={onNo} className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-lg border border-line bg-panel p-5 text-text backdrop:bg-ink/80">
       <h2 className="text-base">{title}</h2>
       <div className="mt-2 text-dim">{children}</div>
       <div className="mt-5 flex justify-end gap-2">

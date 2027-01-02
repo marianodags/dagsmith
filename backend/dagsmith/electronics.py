@@ -108,6 +108,10 @@ def parse(body: NetlistIn) -> dict:
 
 @router.post("/runs", status_code=201)
 def run(body: RunIn, db: DB) -> Run:
+    return execute_run(body, db)
+
+
+def execute_run(body: RunIn, db: Session, source_assumptions: tuple[str, ...] = ()) -> Run:
     _known_project(db, body.project_id)
     example = next((e for e in EXAMPLES if e["id"] == body.example), None)
     if body.example and not example:
@@ -126,7 +130,7 @@ def run(body: RunIn, db: DB) -> Run:
         raise HTTPException(409, str(e)) from e
     if example and example["netlist"] != body.netlist.replace("\r\n", "\n"):
         example, made["warnings"] = None, [*made["warnings"], "The netlist is not the one of the example any more, so the formula of the example may not fit"]
-    made["assumptions"] += [*(example["assumptions"] if example and made["status"] == "ran" else []), *(extra if made["status"] == "ran" else [])]
+    made["assumptions"] += [*source_assumptions, *(example["assumptions"] if example and made["status"] == "ran" else []), *(extra if made["status"] == "ran" else [])]
     if len(made["netlist"]) > spice.MAX_BYTES:
         made["netlist"] = made["netlist"][:spice.MAX_BYTES]
         made["warnings"].append("Only the start of this netlist is kept. The hash is of all of it")

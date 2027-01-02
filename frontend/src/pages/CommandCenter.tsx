@@ -1,9 +1,10 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { useLoad, useOnChange, type Agent, type Capability, type LogEvent, type Overview, type ProjectWork, type Settings, type Task } from '../api'
+import { useLoad, useOnChange, type Agent, type Capability, type LogEvent, type ModelConfig, type Overview, type ProjectWork, type ProviderHealth, type Settings, type Task } from '../api'
 import { NewProjectForm } from '../components/NewProjectForm'
 import { agentName, Progress, stage } from '../components/Progress'
 import { PROOF } from '../components/Proof'
 import { WorkflowGraph } from '../components/WorkflowGraph'
+import { kindOfProject } from '../lifecycle'
 import { ago, Badge, Empty, Facts, Loading, Panel, Problem, StatusText, TASK, typeName, when, words, type Tone } from '../ui'
 import { isActive, useWork } from '../work'
 import { activity } from './AgentCenter'
@@ -86,7 +87,7 @@ function ActiveProject({ project: p, agents }: { project: ProjectWork; agents?: 
 }
 
 const CHECKS = [['SimulationReport', 'Simulation'], ['TestReport', 'Logic tests on this computer'], ['AuditReport', 'Audit on paper']]
-const COUNTED = ['running', 'pending', 'failed', 'blocked'] as const
+const COUNTED = ['running', 'pending', 'succeeded', 'failed', 'blocked'] as const
 
 const Rows = ({ children }: { children: ReactNode }) => <ul className="divide-y divide-line/60">{children}</ul>
 
@@ -97,10 +98,17 @@ export function CommandCenter() {
   const events = useLoad<LogEvent[]>('/events?limit=8')
   const settings = useLoad<Settings>('/settings')
   const tools = useLoad<Capability[]>('/capabilities')
+  const models = useLoad<ModelConfig[]>('/models')
+  const providers = useLoad<ProviderHealth[]>('/providers/health')
   // Usage and events change with the work, so they follow its rhythm instead of polling on their own.
   const stamp = projects?.map((p) => `${p.id} ${p.updated_at} ${p.results.length} ${p.tasks.map((t) => t.status)}`).join() ?? ''
-  useOnChange(stamp, () => { void overview.reload(); void events.reload() })
+  useOnChange(stamp, () => { void overview.reload(); void events.reload(); void models.reload(); void providers.reload() })
   const o = overview.data
+  const defaultModel = models.data?.find((m) => m.role === 'default')
+  const provider = providers.data?.find((p) => p.id === defaultModel?.provider_id)
+  const providerStatus = !provider ? 'Not known' : provider.key_refused ? 'Key refused'
+    : provider.reachable === false ? 'Last request failed' : provider.reachable === true ? 'Last request reached provider' : 'Not checked yet'
+  const docker = tools.data?.find((t) => t.id === 'docker')
   const problem = error ?? overview.error ?? events.error ?? agents.error
 
   const results = projects?.flatMap((p) => p.results.map((r) => ({ p, r }))).sort((a, b) => Date.parse(b.r.created_at) - Date.parse(a.r.created_at)) ?? []
@@ -124,6 +132,7 @@ export function CommandCenter() {
     ...(o && !o.default_model ? [{ key: 'model', tone: 'warn' as const, what: 'No AI model is chosen', note: 'Agents that need a model cannot work', link: '#/settings', action: 'Choose a model' }] : []),
   ]
   const active = projects?.find((p) => p.tasks.some((t) => isActive(t.status))) ?? projects?.find((p) => p.tasks.length)
+  const unplanned = projects?.find((p) => !p.tasks.length)
   const working = projects?.flatMap((p) => p.tasks.filter((t) => t.status === 'running').map((t) => ({ p, t }))) ?? []
   const count = (status: Task['status']) => projects?.flatMap((p) => p.tasks).filter((t) => t.status === status).length ?? 0
   const ready = agents.data?.filter((a) => a.ready)
@@ -148,13 +157,14 @@ export function CommandCenter() {
             <summary className="btn-main list-none text-base group-open:mb-4 [&::-webkit-details-marker]:hidden">Start an invention</summary>
             <NewProjectForm />
           </details>
+          <a className="link w-fit" href="#/assistant">Open engineering assistant</a>
         </div>
         <div className="relative h-72 lg:h-auto">
           {ready && projects && <Suspense fallback={null}><CoreHologram links={links}
             nodes={ready.map((a) => ({ id: a.id, name: a.name, inner: a.discipline === 'Dagsmith Core', state: activity(a.id, projects).state }))} /></Suspense>}
         </div>
       </section>
-      <Problem retry={() => { void reload(); void overview.reload(); void events.reload(); void agents.reload(); void tools.reload() }}>{problem}</Problem>
+      <Problem retry={() => { void reload(); void overview.reload(); void events.reload(); void agents.reload(); void tools.reload(); void models.reload(); void providers.reload() }}>{problem}</Problem>
       {(waiting.length > 0 || (projects && o && !problem)) && <Attention items={waiting} />}
       {!projects && !error && <Panel title="Active project"><Loading what="Loading projects" /></Panel>}
       {active && <ActiveProject project={active} agents={agents.data} />}
@@ -185,7 +195,9 @@ export function CommandCenter() {
               <Rows>
                 {projects.slice(0, 6).map((p) => (
                   <li key={p.id} className="grid gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(0,1fr)_9rem]">
-                    <div className="min-w-0"><a className="block truncate font-medium hover:text-accent" href={`#/projects/${p.id}`}>{p.name}</a><p className="truncate text-xs text-dim" title={stage(p)}>{stage(p)}</p></div>
+                    <div className="min-w-0"><a className="block truncate font-medium hover:text-accent" href={`#/projects/${p.id}`}>{p.name}</a>
+                      {p.lifecycle_type && <p className="text-xs text-dim">{kindOfProject(p)}{p.disciplines?.length ? ` · ${p.disciplines.join(', ')}` : ''}</p>}
+                      <p className="truncate text-xs text-dim" title={stage(p)}>{stage(p)}</p></div>
                     <StatusText status={p.status} />
                     {p.tasks.length > 0 && <Progress tasks={p.tasks} label={p.name} />}
                   </li>
@@ -197,6 +209,8 @@ export function CommandCenter() {
             {o ? (
               <Facts rows={[
                 ['AI model', o.default_model ?? <a key="m" className="text-warn underline" href="#/settings">Choose a model</a>],
+                ['Provider', <a key="p" className="link" href="#/settings">{providers.error || models.error ? 'Status unavailable' : providerStatus}</a>],
+                ['Docker executable', docker ? words(docker.status) : 'Not known'],
                 ['Tools found', tools.data ? `${tools.data.filter((t) => t.status === 'available').length} of ${tools.data.length}` : tools.error ? 'Not known' : 'Looking…'],
                 ['AI requests', o.ai_usage.calls.toLocaleString()],
                 ['Tokens in / out', `${o.ai_usage.tokens_in.toLocaleString()} / ${o.ai_usage.tokens_out.toLocaleString()}`],
@@ -207,10 +221,19 @@ export function CommandCenter() {
               ]} />
             ) : !overview.error && <Loading what="Loading system facts" />}
             {o?.default_model && <p className="mt-2 text-xs text-dim">The model is chosen. Dagsmith does not know if it answers until you test it in <a className="link" href="#/settings">Settings</a>.</p>}
+            <p className="mt-2 text-xs text-dim">Provider status reflects recorded requests. Docker discovery does not verify a running container.</p>
             <p className="mt-2 text-xs text-dim">Dagsmith does not measure processor, memory, graphics card or temperature.</p>
           </Panel>
         </div>
         <div className="min-w-0 space-y-4">
+          {(active || unplanned) && <Panel title="Project actions">
+            {unplanned && <p><a className="link" href={`#/projects/${unplanned.id}`}>Continue setup for {unplanned.name}</a> <span className="text-dim">· No plan yet</span></p>}
+            {active && <><p className="text-dim">{active.name}</p>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+              <a className="link" href={`#/projects/${active.id}/plan`}>Review project plan</a>
+              <a className="link" href={`#/assistant/${active.id}`}>Ask about this project</a>
+            </div></>}
+          </Panel>}
           {projects && (
             <Panel title="Latest checks">
               <Rows>

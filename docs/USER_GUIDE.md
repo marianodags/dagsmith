@@ -55,3 +55,15 @@ Make backups before major changes and before updating Dagsmith. Backups include 
 ## 7. Physical engineering safety
 
 Generated calculations, simulations, circuit layouts and firmware are not proof that a physical system is safe. Inspect designs, verify component datasheets, perform independent review and controlled bench testing. Physical actions remain subject to explicit approval.
+
+## 8. Use Embedded Studio
+
+Open **Electronics → Embedded studio** and select a project. Choose the board and pins, then review the digital checks. Save a passing design to create a project version. Download its ZIP for the source, wiring table, bill of materials and design record.
+
+For a saved version, choose **Prepare DC simulation** to inspect the model and assumptions. **Run DC simulation** records the result in the project. The model covers an ideal LED in the on state. It omits the button and physical effects. The Studio does not compile or upload the generated firmware. See [Embedded Studio](electronics/EMBEDDED_STUDIO.md).
+
+## 9. Find and reuse project evidence
+
+Use **Search project artifacts** in the project workspace to find saved versions by content, type or version. In Knowledge, save project research notes with the source and your confidence. A local passage match confirms the excerpt exists in the saved text. It does not verify the claim.
+
+Open Academic and select a portfolio project to view its stored evidence and study guide. The guide reports existing records and gaps. It does not run new tests. For a saved PCB, the workspace **Case** view can export an enclosure handoff using the dimensions you enter. Check physical fit independently.

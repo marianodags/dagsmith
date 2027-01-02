@@ -17,13 +17,13 @@ const Item = ({ label, children }: { label: string; children: ReactNode }) => (
 /** Settings sends this window event after it changed a provider or a model. */
 export const MODELS_CHANGED = 'dagsmith-models-changed'
 
-export function StatusBar({ page }: { page: string }) {
+export function StatusBar() {
   const { projects, hardware, online, error } = useWork()
   const models = useLoad<ModelConfig[]>('/models')
   const providers = useLoad<Provider[]>('/providers')
   const still = useStill()
   const look = () => { void models.reload(); void providers.reload() }
-  useOnChange(`${page} ${online}`, look)
+  useOnChange(String(online), look)
   useEffect(() => {
     addEventListener(MODELS_CHANGED, look)
     return () => removeEventListener(MODELS_CHANGED, look)

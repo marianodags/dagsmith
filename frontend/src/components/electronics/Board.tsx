@@ -3,6 +3,7 @@ import { call, TOKEN, useLoad } from '../../api'
 import { Badge, Empty, Field, List, Loading, Panel, Problem, useAction, useNotify, when, type Tone } from '../../ui'
 import { useWork } from '../../work'
 import { FoldedList, Table } from '../Table'
+import { EnclosureHandoff } from './Enclosure'
 
 type Status = 'rule_checked' | 'has_errors' | 'not_routed'
 type Finding = { severity: string; type: string; text: string; where: string[] }
@@ -84,16 +85,18 @@ function One({ id }: { id: string }) {
         <Table caption="Nets" head={['Net', 'Track', 'Why this width', 'Joins', 'Routed']} rows={board.nets.map((n) => [n.name, <span className="whitespace-nowrap">{n.width_mm} mm</span>, <>{n.why}{!!n.thin?.length && <span className="block text-dim">Thin track, little current: {n.thin.join(', ')}</span>}</>, n.joins.join(', '), n.routed ? 'Yes' : <span className="text-warn">No</span>])} />
         <List title="Check these before you buy anything" tone="text-warn" items={board.notes} />
         <List title="Not covered" tone="text-warn" items={made.not_covered} />
+        <details><summary>Prepare enclosure handoff</summary><div className="mt-3"><EnclosureHandoff boardId={made.id} /></div></details>
       </div>
     </Panel>
   )
 }
 
 /** A circuit board for the newest circuit of a project, with KiCad's own check. */
-export function Board() {
+export function Board({ projectId }: { projectId?: string }) {
   const { projects } = useWork()
   const list = useLoad<BoardLine[]>('/electronics/boards')
   const [chosen, choose] = useState<string>()
+  const boards = list.data?.filter((b) => !projectId || b.project_id === projectId)
   const { busy, error, submit } = useAction(), say = useNotify()
   const make = submit(async (f) => {
     const made = await call<Made>(`/electronics/boards/${encodeURIComponent(f.project)}`, 'POST')
@@ -101,13 +104,15 @@ export function Board() {
     say(`${made.project}: the board is made. ${STATUS[made.status][0]}`, STATUS[made.status][1])
     await list.reload()
   })
-  const shown = chosen ?? list.data?.[0]?.id
+  const shown = chosen ?? boards?.[0]?.id
   return (
     <div className="space-y-5">
       <Panel title="Make a board">
         <p className="mb-3 text-dim">Dagsmith places and routes the newest circuit of a project, or one of its own designs. KiCad checks the result. This takes one to two minutes.</p>
         <form onSubmit={make} className="flex flex-wrap items-end gap-3">
-          <Field label="Circuit"><select name="project">{projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="power-supply">Programmable power supply (reference)</option><option value="microfactory">Microfactory (reference)</option></select></Field>
+          <Field label="Circuit"><select name="project">{projectId
+            ? <option value={projectId}>{projects?.find((p) => p.id === projectId)?.name ?? projectId}</option>
+            : <>{projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="power-supply">Programmable power supply (reference)</option><option value="microfactory">Microfactory (reference)</option></>}</select></Field>
           <button className="btn-main" disabled={busy || !projects}>{busy ? 'Making the board…' : 'Make the board'}</button>
         </form>
         <div className="mt-3 empty:hidden"><Problem>{error}</Problem></div>
@@ -115,8 +120,8 @@ export function Board() {
       {busy && <Loading what="Making the board" />}
       <Problem retry={list.reload}>{list.error}</Problem>
       {shown && <One key={shown} id={shown} />}
-      {list.data && (!list.data.length ? <Empty>No board is made yet.</Empty> : (
-        <Panel title="All boards"><Table caption="" head={['Made', 'Project', 'State', 'Nets routed', 'Circuit']} rows={list.data.map((b) => [
+      {boards && (!boards.length ? <Empty>No board is made yet.</Empty> : (
+        <Panel title={projectId ? 'Project boards' : 'All boards'}><Table caption="" head={['Made', 'Project', 'State', 'Nets routed', 'Circuit']} rows={boards.map((b) => [
           <button type="button" className="link text-left" aria-current={b.id === shown || undefined} onClick={() => choose(b.id)}>{when(b.created_at)}</button>, b.project, <State status={b.status} />, `${b.routed} of ${b.nets}`, `${b.circuit_version === null ? 'Reference design' : `Version ${b.circuit_version}`}${b.approved ? '' : ', not approved'}`])} /></Panel>
       ))}
     </div>

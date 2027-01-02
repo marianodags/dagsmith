@@ -5,11 +5,9 @@ import { StatusBar } from './components/StatusBar'
 import { NAV, NAV_GROUPS } from './navigation'
 import { Academic } from './pages/Academic'
 import { AgentCenter } from './pages/AgentCenter'
-import { CodeLab } from './pages/CodeLab'
 import { CommandCenter } from './pages/CommandCenter'
 import { Components } from './pages/Components'
 import { Knowledge } from './pages/Knowledge'
-import { Microfactory } from './pages/Microfactory'
 import { Projects } from './pages/Projects'
 import { ProjectWorkspace } from './pages/ProjectWorkspace'
 import { SafetyCenter } from './pages/SafetyCenter'
@@ -22,6 +20,9 @@ import { useWork, WorkProvider } from './work'
 
 const Electronics = lazy(() => import('./pages/Electronics').then((m) => ({ default: m.Electronics }))
   .catch(() => ({ default: () => <p className="text-warn">This page did not load. Reload it to try again.</p> }))) // only who opens it loads it
+const pageLoadFailed = () => ({ default: () => <p className="text-warn">This page did not load. Reload it to try again.</p> })
+const CodeLab = lazy(() => import('./pages/CodeLab').then((m) => ({ default: m.CodeLab })).catch(pageLoadFailed))
+const Microfactory = lazy(() => import('./pages/Microfactory').then((m) => ({ default: m.Microfactory })).catch(pageLoadFailed))
 
 const NARROW = 'dagsmith-narrow'
 
@@ -42,12 +43,12 @@ const Content = memo(({ route: [page, id, part] }: { route: string[] }) => {
   switch (page) {
     case 'projects': return id ? <ProjectWorkspace key={id} id={id} tab={part} /> : <Projects />
     case 'talk': // the old address
-    case 'assistant': return <Talk />
+    case 'assistant': return <Talk projectId={id} />
     case 'agents': return <AgentCenter />
     case 'workspace': return <Workspace project={id} result={part} />
     case 'electronics': return <Suspense fallback={<Loading what="Loading Electronics" lines={6} />}><Electronics tab={id} item={part} /></Suspense>
-    case 'code': return <CodeLab id={id} />
-    case 'microfactory': return <Microfactory tab={id} item={part} />
+    case 'code': return <Suspense fallback={<Loading what="Loading Code Lab" />}><CodeLab id={id} /></Suspense>
+    case 'microfactory': return <Suspense fallback={<Loading what="Loading Microfactory" />}><Microfactory tab={id} item={part} /></Suspense>
     case 'components': return <Components tab={id} item={part} />
     case 'testing': return <Testing />
     case 'knowledge': return <Knowledge />
@@ -123,7 +124,7 @@ function Shell() {
       </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex min-h-12 shrink-0 items-center gap-3 border-b border-line bg-side/85 px-4 py-2 lg:px-6">
-          <StatusBar page={page} />
+          <StatusBar />
           <button type="button" className="btn shrink-0 gap-2 border-line bg-panel/80 px-2.5 text-xs text-dim hover:text-text" aria-label="Open command palette" aria-keyshortcuts="Control+K Meta+K" title="Jump to a page, project or task (Ctrl+K)" onClick={() => setPalette(true)}>
             <Icon name="search" className="size-3.5" />
             <span className="max-md:sr-only">Jump to…</span>

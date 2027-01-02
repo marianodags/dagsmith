@@ -7,6 +7,26 @@ const source = { statement: 'It uses 500 mA.', chunk_id: 1, document_id: 'd1', t
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+test('prepares a local quote as a project research note', async () => {
+  const sent: [string, RequestInit][] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    sent.push([url, init])
+    if (url.endsWith('/ask')) return Response.json({ found: true, answer: '', dropped: 0, model: 'test', sources: [source] })
+    if (init.method === 'POST') return Response.json({ id: 'n1' }, { status: 201 })
+    return Response.json(url === '/api/projects' ? [{ id: 'p1', name: 'Waterer' }] : [])
+  }))
+  render(<Knowledge />)
+  fireEvent.change(screen.getByLabelText(/^Question/), { target: { value: 'Current?' } })
+  fireEvent.click(screen.getByText('Ask'))
+  fireEvent.click(await screen.findByText('Prepare research note'))
+  fireEvent.change(screen.getByLabelText('Research project'), { target: { value: 'p1' } })
+  expect((screen.getByLabelText('Source title') as HTMLInputElement).value).toBe('pump.pdf')
+  fireEvent.click(screen.getByText('Save research note'))
+  await waitFor(() => expect(sent.some(([url, init]) => url === '/api/projects/p1/research-notes' && init.method === 'POST')).toBe(true))
+  const body = JSON.parse(sent.find(([url, init]) => url === '/api/projects/p1/research-notes' && init.method === 'POST')![1].body as string)
+  expect(body).toMatchObject({ chunk_id: 1, excerpt: 'uses 500 mA', claim: 'It uses 500 mA.', confidence: 'low' })
+})
+
 test('lists, asks, uploads and deletes only after a yes', async () => {
   const sent: [string, RequestInit][] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {

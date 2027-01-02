@@ -46,8 +46,15 @@ function Orb({ mood }: { mood: 'ready' | 'listening' | 'thinking' | 'speaking' }
 /** Starting questions. They only fill the message box. Those without a project end where its name goes. */
 const starters = (project?: string) => [
   project ? `How is ${project} doing?` : 'How are all projects doing?',
+  'Explore an engineering idea: ',
   'What waits for my decision?',
   `Explain the latest result of ${project ?? ''}`,
+  ...(project ? [
+    `What requirements are missing for ${project}?`,
+    `What evidence supports the design of ${project}?`,
+    `What should we test next for ${project}?`,
+    `Draft a documentation outline for ${project}.`,
+  ] : []),
   'Create a project called ',
   `Plan the project ${project ?? ''}`,
 ]
@@ -82,13 +89,22 @@ function Entry({ m, busy, canRead, onConfirm, onRead, onAgain }: {
   )
 }
 
-export function Talk() {
+export function Talk({ projectId }: { projectId?: string }) {
+  const appliedProject = useRef<string>(undefined)
   const chats = useLoad<Conversation[]>('/assistant/conversations')
   const projects = useLoad<Project[]>('/projects')
   const voice = useLoad<VoiceStatus>('/voice/status')
   const work = useWork()
   const { chat, messages, text, spoken, busy, ...rest } = useSyncExternalStore(watch, () => kept)
   const project = projects.data && !projects.data.some((p) => p.id === rest.project) ? '' : rest.project // it can be gone by now
+  useEffect(() => {
+    if (!projectId) { appliedProject.current = undefined; return }
+    if (!busy && appliedProject.current !== projectId && projects.data) {
+      appliedProject.current = projectId
+      const selected = projects.data.some((p) => p.id === projectId) ? projectId : ''
+      keep({ project: selected, ...(rest.project !== selected ? { chat: undefined, messages: [] } : {}) })
+    }
+  }, [projectId, projects.data, busy, rest.project])
   const [stopped, setStopped] = useState('') // the answer to a stop without an open chat
   const [aloud, setAloud] = useState(false)
   const [side, setSide] = useState({ chats: isWide(), facts: isWide() })
@@ -209,7 +225,8 @@ export function Talk() {
               </select></label>
             <button type="button" className="btn" disabled={stopping.busy} title={name ? `Stops the running work on ${name}` : 'Stops all running work'} onClick={stop}><Icon name="stop" />Stop work</button>
           </div>}>
-          <div ref={log} role="log" aria-label="Messages" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
+            {projectId && projects.data && !projects.data.some((p) => p.id === projectId) && <p role="status" className="text-warn">This project is unavailable. Choose a project to continue.</p>}
+            <div ref={log} role="log" aria-label="Messages" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
             {messages.length === 0 && (
               <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 py-2 text-center">
                 <Orb mood={mic.state === 'recording' ? 'listening' : busy || mic.state === 'writing' ? 'thinking' : speech.state !== 'idle' ? 'speaking' : 'ready'} />

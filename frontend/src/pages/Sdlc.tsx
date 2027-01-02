@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { call, useLoad, type Project } from '../api'
+import { call, downloadFile, useLoad, type Project } from '../api'
 import { Badge, Empty, Field, Loading, Panel, Problem, Tabs, useAction, when, words, type Tone } from '../ui'
 import { CodeChanges, Releases, TestRuns } from './Repositories'
 
@@ -11,6 +11,7 @@ export type StageVisit = {
   id: string; project_id: string; stage_code: string; name: string; workstream: string; visit_no: number
   status: string; entered_at: string | null; exited_at: string | null; entered_via_transition_id: string | null
   latest_gate: StageGate | null; gate_stale: boolean
+  gate_support?: 'gate_supported' | 'record_only'
   evidence: string // digest of what the gate rests on. An approval sends back the one that was on the screen
 }
 export type Criterion = {
@@ -74,6 +75,45 @@ const tone = (status: string): Tone => {
 }
 const lineList = (value: string) => value.split('\n').map((x) => x.trim()).filter(Boolean)
 
+type StagePolicy = { stage: string; support: string; entry: string; records: string[]; validation: string; approval: string; exit: string }
+type LifecyclePlan = { workstreams: Record<string, StagePolicy[]>; proposed: { stage: string; current_stage: string | null }[]; note: string }
+type StageHistory = { gates: StageGate[]; transitions: { id: string; kind: string; reason: string; created_by: string; created_at: string; from_visit_id: string | null; to_visit_id: string | null }[] }
+
+function LifecyclePlanDetails({ projectId }: { projectId: string }) {
+  const { data, error, reload } = useLoad<LifecyclePlan>(`/projects/${projectId}/sdlc/plan`)
+  if (error) return <Problem retry={reload}>{error}</Problem>
+  if (!data) return <Loading what="Loading lifecycle plan" />
+  return <div className="space-y-4">
+    {Object.entries(data.workstreams).map(([stream, stages]) => <div key={stream} className="space-y-2">
+      <h3 className="font-medium">{words(stream)} workstream</h3>
+      {stages.map((s) => <details key={s.stage} className="rounded border border-line p-3 text-sm">
+        <summary className="cursor-pointer">{s.stage} · {s.support === 'gate_supported' ? 'Gate supported' : 'Record only'}</summary>
+        <dl className="mt-2 space-y-1 text-dim">{[['Entry', s.entry], ['Required records', s.records.join(', ') || 'Not defined'],
+          ['Validation', s.validation], ['Approval', s.approval], ['Exit', s.exit]].map(([label, value]) => <div key={label}><dt className="inline font-medium">{label} </dt><dd className="inline">{value}</dd></div>)}</dl>
+      </details>)}
+    </div>)}
+    <div><h3 className="font-medium">Proposed expansion</h3><p className="text-sm text-dim">{data.note}</p>
+      <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">{data.proposed.map((s) => <li key={s.stage}>{s.stage} · {s.current_stage ? `Related to ${s.current_stage}` : 'Planned'}</li>)}</ul>
+    </div>
+  </div>
+}
+
+function HistoryDetails({ visitId }: { visitId: string }) {
+  const { data, error, reload } = useLoad<StageHistory>(`/stage-visits/${visitId}/history`)
+  if (error) return <Problem retry={reload}>{error}</Problem>
+  if (!data) return <Loading what="Loading stage history" />
+  return <div className="mt-2 space-y-2 text-sm">
+    {!data.gates.length && !data.transitions.length && <p className="text-dim">No gate evaluations or transitions recorded.</p>}
+    {data.gates.map((g) => <details key={g.id} className="rounded border border-line p-2">
+      <summary className="cursor-pointer">{g.gate_code} · {words(g.outcome)} · {g.created_by} · {when(g.created_at)}</summary>
+      {g.reason && <p>{g.reason}</p>}
+      <ul className="mt-1 list-disc pl-4">{g.criteria.map((c) => <li key={c.code}>{c.met ? 'Met' : 'Not met'} · {c.detail}</li>)}</ul>
+      <p className="text-xs text-dim">Evaluator {g.evaluator_version}</p>
+    </details>)}
+    {data.transitions.map((t) => <p key={t.id}>{words(t.kind)} · {t.created_by} · {when(t.created_at)} · {t.reason}</p>)}
+  </div>
+}
+
 function Metrics({ summary }: { summary: Record<string, number> }) {
   const rows: [string, number, string][] = [
     ['Stages passed', summary.stages_passed ?? 0, `of ${summary.stages_total ?? 0}`],
@@ -123,6 +163,7 @@ function GateDetails({ visit }: { visit: StageVisit }) {
 
 function StageRow({ visit, all, changed }: { visit: StageVisit; all: StageVisit[]; changed: () => Promise<void> }) {
   const action = useAction()
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [qa, setQa] = useState(false)
   const [approve, setApprove] = useState(false)
   const [reason, setReason] = useState('')
@@ -145,17 +186,23 @@ function StageRow({ visit, all, changed }: { visit: StageVisit; all: StageVisit[
         <div className="min-w-0">
           <p className="font-medium">{visit.name} <span className="font-mono text-xs text-dim">{visit.stage_code}</span></p>
           <p className="text-xs text-dim">Workstream: {words(visit.workstream)}. Visit {visit.visit_no}.{visit.entered_at ? ` Entered ${when(visit.entered_at)}.` : ''}</p>
+          {visit.gate_support === 'record_only' && <p className="text-xs text-warn">Record only · Gate evaluator unavailable</p>}
         </div>
         <Badge tone={tone(visit.status)} open={isOpen(visit.status) || visit.status === 'planned'}>{words(visit.status)}</Badge>
       </div>
       <GateDetails visit={visit} />
+      {visit.status !== 'planned' && <div className="mt-2">
+        <button type="button" className="btn-quiet" aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>Gate and transition history</button>
+        {historyOpen && <HistoryDetails visitId={visit.id} />}
+      </div>}
       {canStart && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" className="btn" disabled={action.busy} onClick={() => post(`/stage-visits/${visit.id}/start`)}>Start stage</button>
           <span className="text-xs text-dim">The next stage opens when this one has passed.</span>
         </div>
       )}
-      {isOpen(visit.status) && (
+      {isOpen(visit.status) && visit.gate_support === 'record_only' && <p className="mt-2 text-sm text-dim">This stage cannot pass until a gate evaluator is implemented.</p>}
+      {isOpen(visit.status) && visit.gate_support !== 'record_only' && (
         <form className="mt-3 space-y-2 rounded border border-line/70 p-3" onSubmit={(e) => {
           e.preventDefault()
           void post(`/stage-visits/${visit.id}/evaluate-gate`, { approve, qa_reviewed: qa, reason, evidence: visit.evidence })
@@ -198,6 +245,8 @@ function StageRow({ visit, all, changed }: { visit: StageVisit; all: StageVisit[
 
 function LifecycleTab({ project }: { project: Project }) {
   const { data, error, reload } = useLoad<SdlcOverview>(`/projects/${project.id}/sdlc`)
+  const exportAction = useAction()
+  const [planOpen, setPlanOpen] = useState(false)
   if (!data && !error) return <Loading what="Loading the software lifecycle" />
   return (
     <div className="space-y-5">
@@ -205,6 +254,15 @@ function LifecycleTab({ project }: { project: Project }) {
       {data && (
         <>
           <Metrics summary={data.summary} />
+          <Panel title="Lifecycle plan">
+            <button type="button" className="btn" aria-expanded={planOpen} onClick={() => setPlanOpen(!planOpen)}>{planOpen ? 'Close plan' : 'Inspect gates and proposed stages'}</button>
+            {planOpen && <div className="mt-3"><LifecyclePlanDetails projectId={project.id} /></div>}
+          </Panel>
+          <Panel title="Software handoff">
+            <p className="mb-3 text-sm text-dim">Download the recorded requirements, decisions, proposals, test runs and releases as Markdown. Exporting does not run tests or check release files.</p>
+            <button type="button" className="btn" disabled={exportAction.busy} onClick={() => void exportAction.run(() => downloadFile(`/projects/${project.id}/sdlc/handoff`, 'software-handoff.md'))}>Download handoff</button>
+            <Problem>{exportAction.error}</Problem>
+          </Panel>
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
             <Panel title="Stages">
               {data.stages.length === 0 ? <Empty>No software lifecycle stages exist for this project.</Empty> : (

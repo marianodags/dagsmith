@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import academic, assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, projects, providers, registry, reference, repositories, sdlc, sdlc_domain, toolcheck, voice
+from . import academic, assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, portfolio, projects, providers, registry, reference, repositories, research_notes, sdlc, sdlc_domain, studio, toolcheck, voice
 from .db import (AICall, AIProvider, Artifact, AuditLog, Decision, EngineeringTask, ModelConfiguration, Project, ProjectStatus, ProviderKind,
                  Setting, TaskDependency, migrate, session)
 from .safety import SafetyClass, audit, without_key
@@ -352,6 +352,10 @@ def task_list(db: Session, project_id: str) -> list[TaskOut]:
     needs: dict[str, list[str]] = {}
     for d in db.scalars(select(TaskDependency).where(TaskDependency.task_id.in_(keys))):
         needs.setdefault(d.task_id, []).append(keys[d.needs_id])
+    return task_outputs(rows, needs)
+
+
+def task_outputs(rows: list[EngineeringTask], needs: dict[str, list[str]]) -> list[TaskOut]:
     times = ("started_at", "finished_at")
     return [TaskOut(needs=needs.get(t.id, []), **{f: (v := getattr(t, f)) and iso(v) for f in times},
                     **{f: getattr(t, f) for f in TaskOut.model_fields if f not in ("needs", *times)}) for t in rows]
@@ -378,6 +382,9 @@ class WorkOut(BaseModel):
     id: str
     name: str
     status: ProjectStatus
+    lifecycle_type: str
+    project_type: str | None
+    disciplines: list[str]
     updated_at: str
     tasks: list[TaskOut]
     results: list[ResultOut]
@@ -386,16 +393,35 @@ class WorkOut(BaseModel):
 @api.get("/work")
 def work(db: DB) -> list[WorkOut]:
     """The latest plan of every active project: its tasks and results. One request instead of two per project."""
-    out = []
-    for p in db.scalars(select(Project).where(Project.status != ProjectStatus.ARCHIVED).order_by(Project.updated_at.desc())):
-        rows = task_list(db, p.id)
-        gates = {t.id for t in rows if core.AGENTS[t.agent].gate}
-        made = db.execute(select(Artifact.id, Artifact.task_id, Artifact.type, Artifact.version, Artifact.author, Artifact.state, Artifact.created_at, Decision.artifact_id)
-                          .outerjoin(Decision, Decision.artifact_id == Artifact.id).where(Artifact.task_id.in_([t.id for t in rows])).order_by(Artifact.created_at.desc()))
-        out.append(WorkOut(id=p.id, name=p.name, status=p.status, updated_at=iso(p.updated_at), tasks=rows, results=[
-            ResultOut(id=i, task_id=t, type=kind, version=v, author=a, state=s, created_at=iso(at), needs_decision=t in gates and decided is None)
-            for i, t, kind, v, a, s, at, decided in made]))
-    return out
+    projects = list(db.scalars(select(Project).where(Project.status != ProjectStatus.ARCHIVED).order_by(Project.updated_at.desc())))
+    if not projects:
+        return []
+    last = (select(EngineeringTask.project_id, func.max(EngineeringTask.round).label("round"))
+            .join(Project, Project.id == EngineeringTask.project_id).where(Project.status != ProjectStatus.ARCHIVED)
+            .group_by(EngineeringTask.project_id).subquery())
+    latest = (select(EngineeringTask).join(last, (EngineeringTask.project_id == last.c.project_id) & (EngineeringTask.round == last.c.round))
+              .order_by(EngineeringTask.position))
+    rows = list(db.scalars(latest))
+    task_ids = latest.with_only_columns(EngineeringTask.id).order_by(None)
+    keys = {t.id: t.key for t in rows}
+    needs: dict[str, list[str]] = {}
+    for d in db.scalars(select(TaskDependency).where(TaskDependency.task_id.in_(task_ids))):
+        if d.needs_id in keys:
+            needs.setdefault(d.task_id, []).append(keys[d.needs_id])
+    by_project: dict[str, list[EngineeringTask]] = {}
+    for t in rows:
+        by_project.setdefault(t.project_id, []).append(t)
+    gates = {t.id for t in rows if core.AGENTS[t.agent].gate}
+    owner = {t.id: t.project_id for t in rows}
+    results: dict[str, list[ResultOut]] = {}
+    made = db.execute(select(Artifact.id, Artifact.task_id, Artifact.type, Artifact.version, Artifact.author, Artifact.state, Artifact.created_at, Decision.artifact_id)
+                      .outerjoin(Decision, Decision.artifact_id == Artifact.id).where(Artifact.task_id.in_(task_ids)).order_by(Artifact.created_at.desc()))
+    for i, t, kind, v, a, s, at, decided in made:
+        results.setdefault(owner[t], []).append(ResultOut(id=i, task_id=t, type=kind, version=v, author=a, state=s,
+                                                          created_at=iso(at), needs_decision=t in gates and decided is None))
+    return [WorkOut(id=p.id, name=p.name, status=p.status, lifecycle_type=p.lifecycle_type or "engineering",
+                    project_type=p.project_type, disciplines=p.disciplines, updated_at=iso(p.updated_at),
+                    tasks=task_outputs(by_project.get(p.id, []), needs), results=results.get(p.id, [])) for p in projects]
 
 
 class FileOut(BaseModel):
@@ -709,7 +735,7 @@ def make_backup(db: DB) -> BackupOut:
     return backup_out(made)
 
 
-for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components, sdlc, repositories, academic):
+for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components, sdlc, repositories, academic, studio, research_notes, portfolio):
     api.include_router(part.router)
 app.include_router(api)
 

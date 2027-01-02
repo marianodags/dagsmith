@@ -40,6 +40,16 @@ Open Electronics, then Board, and choose a project. A board can be made before y
 
 A passed rule check means that the drawing breaks no rule. It does not mean that the circuit works.
 
+## Enclosure handoff
+
+Open the project workspace’s Case view or expand **Prepare enclosure handoff** on a saved board. Enter board thickness, maximum height above the board, standoff height, clearances, wall and floor thickness in millimetres. The board outline dimensions come from the saved PCB. Optional mounting coordinates use the board’s top-left corner as the origin. Enter one x,y pair per line and supply post and bore diameters.
+
+Preview shows the tray plan and an isometric outline. The ZIP contains OpenSCAD source, a dimension and provenance record, a README and the saved KiCad files. For a rule-checked board, available Gerber, position, layer and parts exports are included. The handoff is generated on demand and is not saved as a new project record.
+
+The tray has no lid, connector cutouts or cable clearances. Verify mounting positions against the actual board and check materials, tolerances, thermal behavior and physical fit independently. A tray without mounts needs a separate support design. A KiCad rule check does not validate the enclosure.
+
+OpenSCAD source can be inspected in OpenSCAD. Its [official documentation](https://files.openscad.org/documentation/) describes rendering and STL export. Dagsmith has not rendered or validated the generated source with OpenSCAD here. [FreeCAD](https://www.freecad.org/features/) remains an external parametric CAD option. No FreeCAD enclosure export is integrated.
+
 ## Other board tools
 
 Proteus and Altium Designer are listed in the registry. Dagsmith cannot start them, and it assumes no license for them. KiCad can open Altium and Eagle files. Altium has an importer for KiCad files.

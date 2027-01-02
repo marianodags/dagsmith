@@ -55,6 +55,14 @@ const talkButton = async () => {
 }
 const box = () => screen.getByLabelText('Your message') as HTMLTextAreaElement
 
+test('project engineering starters fill the draft without sending', async () => {
+  render(<Talk projectId="p1" />)
+  const button = await screen.findByRole('button', { name: 'What requirements are missing for Waterer?' })
+  fireEvent.click(button)
+  expect(box().value).toBe('What requirements are missing for Waterer?')
+  expect(posts('/api/assistant')).toEqual([])
+})
+
 test('the WAV has the right header and clips loud samples', () => {
   const v = new DataView(toWav(new Float32Array([0, 1, -1, 5])))
   const text = (at: number) => String.fromCharCode(...[0, 1, 2, 3].map((i) => v.getUint8(at + i)))

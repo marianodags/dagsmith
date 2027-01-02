@@ -243,7 +243,7 @@ def match_expression(query: str) -> str:
     return " OR ".join(f'"{w}"' + ("*" if len(w) > 2 else "") for w in words[:40])
 
 
-def search(db: Session, query: str, project_id: str | None = None, limit: int = 8) -> list[Hit]:
+def search(db: Session, query: str, project_id: str | None = None, limit: int = 8, *, shared_only: bool = False) -> list[Hit]:
     """Best passages first. With a project: its own documents and the shared ones. Without: the whole library."""
     if not (expression := match_expression(query)):
         return []
@@ -252,7 +252,8 @@ def search(db: Session, query: str, project_id: str | None = None, limit: int = 
                snippet(knowledge_fts, 0, '', '', '', 40) AS quote, -bm25(knowledge_fts) AS score
         FROM knowledge_fts JOIN knowledge_chunks c ON c.id = knowledge_fts.rowid JOIN knowledge_documents d ON d.id = c.document_id
         WHERE knowledge_fts MATCH :q AND (:project IS NULL OR d.project_id IS NULL OR d.project_id = :project)
-        ORDER BY score DESC, c.id LIMIT :n"""), {"q": expression, "project": project_id, "n": max(1, min(limit, 50))})
+          AND (:shared_only = 0 OR d.project_id IS NULL)
+        ORDER BY score DESC, c.id LIMIT :n"""), {"q": expression, "project": project_id, "n": max(1, min(limit, 50)), "shared_only": int(shared_only)})
     return [Hit(**r) for r in rows.mappings()]
 
 

@@ -10,8 +10,9 @@ import threading
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from . import sdlc_domain as domain
@@ -90,6 +91,7 @@ class StageOut(BaseModel):
     entered_via_transition_id: str | None
     latest_gate: GateOut | None = None
     gate_stale: bool = False
+    gate_support: Literal["gate_supported", "record_only"]
     evidence: str  # digest of what the gate rests on now. An approval sends it back
 
 
@@ -711,6 +713,7 @@ def _stage_visit_out(db: Session, visit: StageVisit) -> StageOut:
                     exited_at=iso(visit.exited_at) if visit.exited_at else None,
                     entered_via_transition_id=visit.entered_via_transition_id,
                     latest_gate=gate_out(gate) if gate else None, gate_stale=bool(gate and gate.outcome == "passed" and gate.inputs != inputs),
+                    gate_support="gate_supported" if visit.workstream == "software" and visit.stage_code in {"INCEPTION", *CHECKS} else "record_only",
                     evidence=_digest(inputs))
 
 
@@ -956,6 +959,49 @@ def sdlc_overview(project_id: str, db: DB) -> SdlcOverviewOut:
     return SdlcOverviewOut(lifecycle_type=p.lifecycle_type, project_type=p.project_type, stages=stages,
                            requirements=req_outs, brief=brief_out(brief) if brief else None,
                            summary=summary, open_gaps=gaps)
+
+
+@router.get("/projects/{project_id}/sdlc/handoff")
+def software_handoff(project_id: str, db: DB) -> Response:
+    from .software_report import render
+
+    project = project_or_404(db, project_id)
+    if project.lifecycle_type == "engineering":
+        raise HTTPException(409, "This handoff is for software and hybrid projects")
+    reqs = db.scalars(select(Requirement).where(Requirement.project_id == project.id).order_by(Requirement.key)).all()
+    brief = latest_brief(db, project.id)
+    content = render(db, project, [requirement_out(db, r) for r in reqs], brief)
+    return Response(content, media_type="text/markdown", headers={"Content-Disposition": 'attachment; filename="software-handoff.md"'})
+
+
+@router.get("/projects/{project_id}/sdlc/plan")
+def lifecycle_plan(project_id: str, db: DB):
+    from . import lifecycle_plan as plan
+
+    project = project_or_404(db, project_id)
+    supported = {"INCEPTION", *CHECKS}
+    streams = {}
+    if project.lifecycle_type in ("software", "hybrid"):
+        streams["software"] = plan.describe(domain.STAGE_CODES, supported, "software")
+    if project.lifecycle_type == "hybrid":
+        streams["shared"] = plan.describe(domain.HYBRID_SHARED_STAGES, supported, "shared")
+    return {"workstreams": streams, "proposed": [{"stage": name, "current_stage": current} for name, current in plan.EXPANSION],
+            "note": "Proposed stages are planning references. They do not create visits or enable gates."}
+
+
+@router.get("/stage-visits/{visit_id}/history")
+def stage_history(visit_id: str, db: DB):
+    visit = db.get(StageVisit, visit_id)
+    if not visit:
+        raise HTTPException(404, "Stage visit not found")
+    gates = db.scalars(select(StageGateResult).where(StageGateResult.visit_id == visit.id)
+                       .order_by(StageGateResult.created_at, StageGateResult.id)).all()
+    transitions = db.scalars(select(StageTransition).where(StageTransition.project_id == visit.project_id,
+                             or_(StageTransition.from_visit_id == visit.id, StageTransition.to_visit_id == visit.id))
+                             .order_by(StageTransition.created_at, StageTransition.id)).all()
+    return {"gates": [gate_out(g) for g in gates], "transitions": [
+        {"id": t.id, "from_visit_id": t.from_visit_id, "to_visit_id": t.to_visit_id, "kind": t.kind,
+         "reason": t.reason, "created_by": t.created_by, "created_at": iso(t.created_at)} for t in transitions]}
 
 
 @router.post("/projects/{project_id}/sdlc/initialize", status_code=201)

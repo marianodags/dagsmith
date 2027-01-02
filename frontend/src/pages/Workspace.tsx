@@ -1,7 +1,8 @@
-import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { call, useLoad, useOnChange, type Agent, type Artifact, type Circuit, type LogEvent, type Result, type Task } from '../api'
 import type { Picking } from '../components/CircuitDiagram'
 import { FileViewer } from '../components/FileViewer'
+import { ArtifactNavigator } from '../components/ArtifactNavigator'
 import { AgentIcon, familyColor } from '../components/Family'
 import { Icon } from '../components/Icon'
 import { Proof } from '../components/Proof'
@@ -14,6 +15,9 @@ import { TaskDetails, TaskRow, tabOf } from './Plan'
 import { SECTIONS, Versions } from './ProjectWorkspace'
 import { About, ArtifactPanel, Source } from './Results'
 import { outcomes, Outcomes } from './Testing'
+import { BuildView, CaseView, ChatView, CodeView, SimulateView } from './VisualViews'
+
+const ProjectBoard = lazy(() => import('../components/electronics/Board').then((m) => ({ default: m.Board })))
 
 const link = (project: string, id: string) => `#/workspace/${encodeURIComponent(project)}/${encodeURIComponent(id)}`
 
@@ -251,6 +255,12 @@ function ProjectDesk({ project, id }: { project: string; id?: string }) {
 
   const tabs = [
     { id: 'document', label: a ? typeName(a.type) : 'Document', content: reading() },
+    { id: 'chat', label: 'Chat', content: <ChatView project={project} /> },
+    { id: 'build', label: 'Build', content: !data ? (error ? <Problem retry={reload}>{error}</Problem> : <Loading what="Loading designs" />) : <BuildView project={project} artifacts={latest} /> },
+    { id: 'simulate', label: 'Simulate', content: !data ? (error ? <Problem retry={reload}>{error}</Problem> : <Loading what="Loading simulations" />) : <SimulateView project={project} artifacts={latest} /> },
+    { id: 'code', label: 'Code', content: <CodeView project={project} /> },
+    { id: 'pcb', label: 'PCB', content: <Suspense fallback={<Loading what="Loading PCB workspace" />}><ProjectBoard projectId={project} /></Suspense> },
+    { id: 'case', label: 'Case', content: <CaseView project={project} artifacts={latest} /> },
     { id: 'workflow', label: 'Workflow', content: !work.projects ? (work.error ? <Problem retry={work.reload}>{work.error}</Problem> : <Loading what="Loading tasks" />)
       : tasks.length ? <WorkflowGraph tasks={tasks} agents={agents} selected={taskId} onSelect={(t) => choose(t.id)} />
         : <Empty action={<a className="btn" href={`#/projects/${encodeURIComponent(project)}`}>Open the project</a>}>{home ? 'No plan yet. Plan this project to see its tasks here.' : 'This project is not among the active projects, so it has no live tasks.'}</Empty> },
@@ -261,7 +271,10 @@ function ProjectDesk({ project, id }: { project: string; id?: string }) {
   const wide = (side: Side) => (desk[side].open ? `${desk[side].size}px` : '2.5rem')
 
   return (
-    <Page title="Engineering workspace" about={home?.name} action={<a className="btn" href={`#/projects/${encodeURIComponent(project)}`}>Open the project</a>}>
+    <Page title="Engineering workspace" about={<nav aria-label="Project context" className="flex flex-wrap items-center gap-2 text-sm">
+      <a className="link" href="#/projects">All projects</a><span aria-hidden>/</span>
+      <a className="link" href={`#/projects/${encodeURIComponent(project)}`}>{home?.name ?? 'Project'}</a><span aria-hidden>/</span><span>Workspace</span>
+    </nav>} action={<a className="btn" href={`#/projects/${encodeURIComponent(project)}`}>Open the project</a>}>
       {work.projects && !home && <p role="note" className="text-dim">This project is not among the active projects, so Dagsmith cannot say here if a result is from its latest plan.</p>}
       {data && <Problem retry={reload}>{error}</Problem>}
       {/* The width of this box decides, not the window: below 68rem the areas stand below each other and the page scrolls. */}
@@ -274,8 +287,10 @@ function ProjectDesk({ project, id }: { project: string; id?: string }) {
                 <option value="">All projects</option>{!home && <option value={project}>This project</option>}{work.projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </Field>
-            {!work.projects && !data ? !work.error && !error && <Loading what="Loading the results" />
-              : <Contents project={project} results={home?.results ?? all} tasks={tasks} shown={a} chosen={taskId} choose={choose} onResult={() => { setTab('document'); setTask(undefined) }} />}
+            <ArtifactNavigator project={project} artifacts={data} error={error} retry={reload} onOpen={() => { setTab('document'); setTask(undefined) }}>
+              {!work.projects && !data ? !work.error && !error && <Loading what="Loading the results" />
+                : <Contents project={project} results={home?.results ?? all} tasks={tasks} shown={a} chosen={taskId} choose={choose} onResult={() => { setTab('document'); setTask(undefined) }} />}
+            </ArtifactNavigator>
           </Area>
           <div key={id} role="region" aria-label="Document" className="min-w-0 p-0.5 @min-[68rem]:overflow-y-auto"><Tabs label="Views" tabs={tabs} value={tab} onChange={setTab} /></div>
           {right && (

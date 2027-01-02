@@ -453,7 +453,7 @@ def test_migration_0011_upgrades_existing_data_without_loss(tmp_path, stamp):
         assert tuple(row) == ("engineering", None)
         assert conn.execute(text("SELECT kind FROM task_dependencies WHERE task_id = 't2'")).scalar() == "technical"
         assert conn.execute(text("SELECT count(*) FROM requirements")).scalar() == 0
-        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0013"
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0015"
     names = set(inspect(engine).get_table_names())
     assert {"stage_visits", "stage_transitions", "stage_gate_results", "product_briefs", "requirements",
             "requirement_versions", "acceptance_criteria", "user_stories", "user_story_versions", "risks",

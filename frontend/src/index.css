@@ -34,8 +34,8 @@
 
 /* Each page has its own accent. App.tsx names the page on <html>, and every link, tab and glow follows. */
 :root {
-  --hue-command: #20c8e8; --hue-projects: #8b7cff; --hue-workspace: #20c8e8; --hue-electronics: #c3e94f; --hue-testing: #86a8ff;
-  --hue-microfactory: #ff9e64; --hue-components: #6fe0b0; --hue-agents: #b79bff; --hue-knowledge: #7fe3ff; --hue-assistant: #8b7cff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc; --hue-academic: #e8c47f;
+  --hue-command: #20c8e8; --hue-projects: #9aaeff; --hue-workspace: #20c8e8; --hue-electronics: #60d2e6; --hue-testing: #86a8ff;
+  --hue-microfactory: #83b8e8; --hue-components: #71d4d0; --hue-agents: #a7aafa; --hue-knowledge: #7fe3ff; --hue-assistant: #9faaff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc; --hue-academic: #9bbce8;
 }
 :root[data-page='projects'] { --color-accent: var(--hue-projects); }
 :root[data-page='electronics'] { --color-accent: var(--hue-electronics); }
@@ -73,10 +73,9 @@
 
 @layer components {
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-md border border-line bg-raised px-3 py-1.5 font-medium transition-colors hover:border-accent; }
-  .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-1.5 font-semibold text-ink transition hover:brightness-110; box-shadow: 0 0 1.5rem -0.4rem var(--color-accent); }
+  .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-1.5 font-semibold text-ink transition hover:brightness-110; }
   .btn-quiet { @apply inline-flex items-center justify-center gap-2 rounded-md px-2 py-1.5 text-dim transition-colors hover:bg-raised hover:text-text; }
-  .panel { @apply relative rounded-lg border border-line p-4 transition-colors hover:border-accent/40; background: linear-gradient(160deg, color-mix(in srgb, var(--color-raised) 80%, transparent), color-mix(in srgb, var(--color-panel) 92%, transparent) 40%); }
-  .panel::before { content: ''; @apply pointer-events-none absolute -top-px left-4 h-px w-32 bg-linear-to-r from-accent to-transparent; }
+  .panel { @apply relative rounded-lg border border-line bg-panel/95 p-4; }
   .card { @apply rounded-lg border border-line bg-ink/50 p-3.5 transition; }
   a.card { @apply hover:-translate-y-0.5 hover:border-accent/60 hover:bg-raised/60; }
   .link { @apply text-accent hover:underline; }

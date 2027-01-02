@@ -50,6 +50,30 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
 beforeEach(() => { calls.length = 0; fetchMock.mockClear(); vi.stubGlobal('fetch', fetchMock) })
 afterEach(cleanup)
 
+test('shows lifecycle support and stored visit history on request', async () => {
+  const original = answers['/api/projects/p1/sdlc'] as SdlcOverview
+  answers['/api/projects/p1/sdlc'] = { ...original, stages: [stage({ status: 'active' })] }
+  answers['/api/projects/p1/sdlc/plan'] = {
+    workstreams: { software: [{ stage: 'DEPLOYMENT', support: 'record_only', entry: 'After release', records: [], validation: 'No evaluator', approval: 'Unavailable', exit: 'Unavailable' }] },
+    proposed: [{ stage: 'SIMULATION', current_stage: null }], note: 'Planning references only.',
+  }
+  answers['/api/stage-visits/v-inception/history'] = { gates: [{ gate_code: 'INCEPTION_GATE', outcome: 'failed', created_by: 'local user', created_at: '2026-01-01T00:00:00Z', criteria: [], evaluator_version: 'v1' }], transitions: [] }
+  render(<SdlcWorkspace project={project} />)
+  fireEvent.click(await screen.findByText('Inspect gates and proposed stages'))
+  expect(await screen.findByText('DEPLOYMENT · Record only')).toBeTruthy()
+  expect(screen.getByText('SIMULATION · Planned')).toBeTruthy()
+  fireEvent.click(screen.getByText('Gate and transition history'))
+  expect(await screen.findByText(/INCEPTION_GATE · failed/)).toBeTruthy()
+  answers['/api/projects/p1/sdlc'] = original
+})
+
+test('handoff download requests the selected project and shows export errors', async () => {
+  render(<SdlcWorkspace project={project} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Download handoff' }))
+  expect(await screen.findByText('Not found')).toBeTruthy()
+  expect(calls.some((c) => c.url === '/api/projects/p1/sdlc/handoff')).toBe(true)
+})
+
 test('software lifecycle overview shows gaps and starts the first stage', async () => {
   render(<SdlcWorkspace project={project} />)
   expect(await screen.findByText('Product brief has not been written.')).toBeTruthy()

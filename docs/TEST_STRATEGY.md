@@ -14,3 +14,11 @@
 - Core tests use a scripted model, so they check our logic, not how good a real model's plan is.
 - Fixed engineering cases have known answers: damaged circuits, such as a pump wired straight to a GPIO pin, must each be rejected.
 - `python -m dagsmith.research` in `backend` shows which datasheet lines can still be found.
+
+## Phase 14 validation
+
+On Windows, the focused non-live backend run passed 365 tests with 3 deselected. It covered Studio, engineering rules, calculators, enclosure, microfactory board and rules, portfolio, research notes, software reports, and shared work. The new `test_studio_journey.py` creates a project, checks and saves an ESP32 indicator design, reads its handoff ZIP, and records a simulated tool failure. It uses a simulated failure and does not prove physical behavior.
+
+Four additional checks passed for local ngspice, migration from two historical stamps, and the backup API. The frontend suite passed 250 tests across 38 files. The production build includes TypeScript checking. jsdom reported missing canvas and navigation support, so browser rendering and responsive behavior remain unverified.
+
+The host firmware logic test was stopped after 90 seconds without a result. ESP32 target compilation and the full plant-monitoring journey remain unverified in this run. No physical hardware or live AI provider was used. Security-focused and approval-boundary validation remain unverified.

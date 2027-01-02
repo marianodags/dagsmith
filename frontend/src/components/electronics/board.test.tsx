@@ -58,3 +58,12 @@ test('the reference power supply can be made, and says that nobody approved it',
   await screen.findByText(/own reference design\. Nobody has approved/)
   expect(vi.mocked(fetch).mock.calls.some(([u, i]) => u === '/api/electronics/boards/power-supply' && i?.method === 'POST')).toBe(true)
 })
+
+test('project workspace shows only its own boards and fixes the project for new boards', async () => {
+  boards = [{ ...line, project_id: 'p2', project: 'Other project' }, line]
+  render(<Board projectId="p1" />)
+  await screen.findByText('Project boards')
+  expect(screen.queryByText('Other project')).toBeNull()
+  expect((screen.getByLabelText('Circuit') as HTMLSelectElement).value).toBe('p1')
+  expect(screen.queryByRole('option', { name: /reference/ })).toBeNull()
+})

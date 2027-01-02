@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy import select
@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from . import circuit as rules
 from . import config, eda, reference
+from . import enclosure
 from .base import AgentError, Context
 from .db import Artifact, Decision, Project, new_id, now, session
 from .safety import SafetyClass, ToolResult, audit, redact
@@ -763,3 +764,47 @@ def preview(board_id: str) -> FileResponse:
     if "preview.png" not in [f["name"] for f in _record(board_id)["files"]]:
         raise HTTPException(404, "This board has no picture")
     return FileResponse(_records() / board_id / "preview.png", media_type="image/png")
+
+
+def enclosure_plan(board_id: str, spec: enclosure.EnclosureIn) -> dict:
+    board = _record(board_id)
+    try:
+        return enclosure.plan(board, spec)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.post("/{board_id}/enclosure")
+def preview_enclosure(board_id: str, spec: enclosure.EnclosureIn):
+    return enclosure_plan(board_id, spec)
+
+
+@router.post("/{board_id}/enclosure/pack")
+def enclosure_pack(board_id: str, spec: enclosure.EnclosureIn):
+    plan = enclosure_plan(board_id, spec)
+    files = {f["name"]: f for f in plan["board_files"]}
+    if "board.kicad_pcb" not in files:
+        raise HTTPException(409, "The saved board has no KiCad board file.")
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+        names = ["board.kicad_pcb", "board.kicad_pro", "circuit.kicad_sch", "drc.json"]
+        if plan["board_status"] == "rule_checked":
+            names += ["gerbers.zip", "positions.csv", "layers.pdf", "bom.csv"]
+        included = []
+        for name in names:
+            if name not in files:
+                continue
+            path = _records() / board_id / name
+            if not path.is_file() or hashlib.sha256(raw := path.read_bytes()).hexdigest() != files[name]["sha256"]:
+                raise HTTPException(409, "A saved board file is missing or has changed.")
+            archive.writestr(name, raw)
+            included.append(name)
+        archive.writestr("enclosure.scad", plan["source"])
+        archive.writestr("enclosure.json", json.dumps({k: v for k, v in plan.items() if k != "source"} |
+                                                     {"included_board_files": included}, indent=2))
+        archive.writestr("README.md", "# Enclosure handoff\n\nReview the saved PCB and dimensions before fabrication. "
+                         "Open enclosure.scad in OpenSCAD to inspect the open tray. "
+                         "Check mounting coordinates, connector access, materials and fit independently. "
+                         "The included board files retain their original check status.\n")
+    return Response(data.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="enclosure-handoff.zip"'})

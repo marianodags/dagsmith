@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Portfolio } from '../components/Portfolio'
 import { call, downloadFile, useLoad, type Project } from '../api'
 import { Badge, Confirm, Empty, Field, Loading, Page, Panel, Problem, Tabs, useAction, useNotify, when, words, type Tone } from '../ui'
 
@@ -91,6 +92,7 @@ function PaperList({ papers, projects }: { papers: ReturnType<typeof useLoad<Pap
   return (
     <Page art="academic" title="Academic" about="Capstone, thesis and research papers built from your Dagsmith projects, artifacts and document library. You review every draft and every citation.">
       <Problem retry={() => { void papers.reload(); void projects.reload() }}>{papers.error ?? projects.error}</Problem>
+      <Portfolio projects={projects.data} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
         <Panel title="Your papers" action={papers.data && <span className="text-dim">{papers.data.length} {papers.data.length === 1 ? 'paper' : 'papers'}</span>}>
           {!papers.data && !papers.error && <Loading what="Loading papers" />}

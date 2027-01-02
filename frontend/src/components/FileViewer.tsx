@@ -77,13 +77,14 @@ function OneFile({ projectId, path }: { projectId: string; path: string }) {
 }
 
 /** The text files that are in the project folder now. `path` opens one of them. */
-export function FileViewer({ projectId, path }: { projectId: string; path?: string }) {
+export function FileViewer({ projectId, path, filter }: { projectId: string; path?: string; filter?: (path: string) => boolean }) {
   const files = useLoad<ProjectFile[]>(`/projects/${projectId}/files`)
   const [chosen, choose] = useState(path)
   const [look, again] = useState(0)
   useEffect(() => choose(path), [path])
   const folders = new Map<string, ProjectFile[]>()
-  for (const f of files.data ?? []) {
+  const visible = (files.data ?? []).filter((f) => !filter || filter(f.path))
+  for (const f of visible) {
     const folder = f.path.split('/').slice(0, -1).join('/')
     folders.set(folder, [...(folders.get(folder) ?? []), f])
   }
@@ -95,7 +96,7 @@ export function FileViewer({ projectId, path }: { projectId: string; path?: stri
       </div>
       <Problem retry={files.reload}>{files.error}</Problem>
       {!files.data && !files.error && <Loading what="Loading the file list" />}
-      {files.data?.length === 0 && <Empty>No text files yet. Specialists write them here when they finish a task.</Empty>}
+      {files.data && !visible.length && <Empty>{filter ? 'No matching text files in this project.' : 'No text files yet. Specialists write them here when they finish a task.'}</Empty>}
       <div className="grid items-start gap-4 @2xl:grid-cols-[14rem_minmax(0,1fr)]">
         {folders.size > 0 && (
           <nav aria-label="Project files" className="max-h-[75vh] space-y-3 overflow-y-auto @max-2xl:max-h-60">

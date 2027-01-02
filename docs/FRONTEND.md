@@ -46,6 +46,8 @@ The outer areas of the workspace close and resize, by pointer or arrow keys. The
 
 Ctrl+K (or the Jump to button in the header) opens the command palette. It jumps to pages, projects and active, failed or blocked tasks only. It lists no approvals, deletes, settings changes, releases or other high-impact actions; those stay in their own screens and gates. Arrow keys move the chosen option, Enter opens it, Escape closes without choosing, and closing returns focus to the button that opened the palette.
 
+The project workspace shows a project breadcrumb and searches the loaded project's artifact titles, versions and saved content, including older versions. Escape clears the search. Tabs support arrow keys, Home and End. Search results open the existing artifact view and its review controls.
+
 ## Design tokens
 
 All colors, fonts and shared classes are in `src/index.css`. Components use the names, never a hex value.
@@ -132,6 +134,22 @@ npm test
 ```powershell
 npm run typecheck
 ```
+
+## Command center
+
+The command center uses shared work data for task counts, project categories, progress and attention links. Project actions open the plan or the assistant with the selected project. Opening a different project from the command center starts a fresh conversation view and retains the message draft.
+
+Provider status comes from recorded requests. Docker status describes executable discovery and does not establish that a container can run. Settings contains the separate tool and provider checks.
+
+## Engineering assistant
+
+The assistant offers project-specific draft questions for requirements, design evidence, testing and documentation. Selecting a question fills the message box. Sending remains a separate action. Idea exploration produces a suggested plan for review.
+
+## Visual project workspace
+
+Open a project’s workspace to switch between Chat, Build, Simulate, Code, PCB, Case and Files. Chat opens the assistant with the project selected. Build shows recorded interfaces and circuit connections, with an optional 3D circuit view. Simulate displays the latest recorded simulation and its limitations. Code and Case filter the existing project text-file browser. PCB reuses the existing board workflow for the selected project.
+
+Case shows matching documentation, mechanical calculations and a parametric enclosure handoff for saved PCBs. The handoff displays a plan and isometric outline. Physical fit checks remain unavailable. The connection diagram represents recorded connections, not a manufacturing layout.
 
 ## Add a page
 
