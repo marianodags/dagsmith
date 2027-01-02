@@ -27,7 +27,7 @@ For software and hybrid projects:
 1. Review the product brief and write down the problem, scope, non-goals, outcomes and assumptions.
 2. Record requirements and acceptance criteria. Keep requirements specific enough to verify.
 3. Record risks with an owner and mitigation, plus architecture decisions and milestones where relevant.
-4. Use the lifecycle tab to review stage records and evidence. Only the inception stage currently has a complete gate; the remaining stage records do not mean those stages are production-ready.
+4. Use the lifecycle tab to review stage records and evidence. Gates exist for INCEPTION, PLANNING, DEVELOPMENT, QA and BUILD_RELEASE. CI/CD, deployment, operations, maintenance and feedback are records only and cannot pass a gate yet. A passed gate records your review evidence; it is not a production certification.
 5. Keep trace links between requirements, decisions, changes and test evidence.
 
 ## 4. Link a local repository and propose a change

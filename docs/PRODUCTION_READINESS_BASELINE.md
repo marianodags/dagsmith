@@ -1,5 +1,7 @@
 # Production readiness baseline
 
+> Historical baseline from 2026-12-31 (commit `4cf8639`). Superseded by [production-readiness/13_FINAL_READINESS_REPORT.md](production-readiness/13_FINAL_READINESS_REPORT.md).
+
 ## Executive summary
 
 Verdict — **NOT ASSESSED** for production release. Selected isolated functional checks passed after one environment-related backup test failure was rerun with a shorter path. This is a partial baseline. Full CI, physical validation, real providers and the requested security assessment remain unverified.

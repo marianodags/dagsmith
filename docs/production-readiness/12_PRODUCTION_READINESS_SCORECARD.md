@@ -1,5 +1,7 @@
 # Scorecard
 
+> Historical scoring snapshot from 2026-12-31. Test counts and some documentation/gate notes below are older than the current branch. Current status and counts: [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md).
+
 State on 2026-12-31. 0 nothing, 1 prototype, 2 there but not reliable, 3 works with known limits, 4 tested and stable, 5 ready for production with proof that can be repeated. What was not tested never gets a 5. No part got a 5.
 
 | # | Part | Score | Why | What is missing for more |

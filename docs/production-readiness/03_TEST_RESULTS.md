@@ -1,6 +1,8 @@
 # Test results
 
-Run on 2026-12-31 on the tree with all fixes of [10](10_REMEDIATION_RESULTS.md), which is not committed. Windows 11, Python 3.11.9, Node 26, Docker Desktop. What each file checks is in [02_TEST_INVENTORY.md](02_TEST_INVENTORY.md).
+> Historical snapshot from 2026-12-31, before PR #3 and later fixes. Current run and status: [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md).
+
+Run on 2026-12-31 on the tree with all fixes of [10](10_REMEDIATION_RESULTS.md). Windows 11, Python 3.11.9, Node 26, Docker Desktop. What each file checks is in [02_TEST_INVENTORY.md](02_TEST_INVENTORY.md).
 
 ## Sum
 

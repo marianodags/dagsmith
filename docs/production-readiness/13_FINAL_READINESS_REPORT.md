@@ -1,69 +1,76 @@
 # Final readiness report
 
-2026-12-31, commit `4cf8639` plus work that is not committed.
+2 January 2027. Branch `software-lifecycle-readiness`, HEAD `717b3c1`, plus the working-tree personal-use cleanup described in [14_OPEN_FIXES.md](14_OPEN_FIXES.md). Nothing in this cleanup is committed yet.
 
-## Verdict: INTERNAL TESTING READY
+## Verdict: READY FOR SINGLE-OPERATOR LOCAL PERSONAL USE ON THIS PC
 
-Good enough for the owner to use and test on this PC. **Not ready for other people, and not for production.** A release stays blocked.
+Dagsmith is usable for the owner's own project creation on this Windows PC with a local model. The automated checks pass, the local Ollama provider answered a real model request, and a project was created in an isolated temporary home.
 
-It is not LIMITED BETA READY, for these reasons:
+This is **not** a production, multi-user or public-release verdict. The limits below still block that wider use.
 
-1. Nobody has installed it on a clean PC.
-2. The owner's real database is half updated. The repaired update worked on copies, and the real start has not happened.
-3. No whole project was run with a real AI model on this code.
-4. CI was never seen to pass on GitHub.
-5. There is no license, so others may not use the code.
-6. Several documents still describe an older state.
+## Checks run on 2 January 2027
 
-## Scores
-
-Two parts at 2 (installation, documentation), eleven at 3, four at 4, none at 5. See the [scorecard](12_PRODUCTION_READINESS_SCORECARD.md).
-
-## Tests
-
-| | Number |
+| Check | Result |
 |---|---|
-| Planned | 2,299 |
-| Passed | 2,297 |
-| Failed | 0. In the first run it was 1, now fixed |
-| Skipped | 1, the Ollama server was off |
-| Not run | 1, it calls a model |
+| `pip check` | `No broken requirements found.` |
+| `python -m compileall -q dagsmith tests` | Passed |
+| Temporary-home migration (`DAGSMITH_HOME=%TEMP%\dagsmith-migration-check`) | `migrations applied`; real database not used |
+| Backend automatic suite (`pytest -q -m "not live"`) | **2,059 passed, 11 skipped, 58 deselected**, 1 deprecation warning, 31 min 53 s |
+| Docker sandbox and repository tests (`tests/test_sandbox.py tests/test_repositories.py`, Docker 29.8.2, pinned image ready) | **81 passed, 0 skipped**, 5 min 10 s |
+| Frontend dependency audit (`npm audit --omit=dev --audit-level=high`) | `found 0 vulnerabilities` |
+| Frontend type check (`npm run typecheck`) | Passed |
+| Frontend tests (`npm test`) | **32 files passed, 227 tests passed**, 25 s |
+| Frontend production build (`npm run build`) | Passed with the existing large-chunk warning (`index-*.js` 526 kB, `stage-*.js` 616 kB) |
+| Real local model request | `POST /api/models/default/test` returned HTTP 200, model `qwen2.5-coder:7b`, text `READY`, 2 output tokens |
+| Project creation in temporary home | `POST /api/projects` returned HTTP 201 and created its folder inside the temporary home |
 
-A software project went from idea to release with real Git and Docker. Restart, backup and restore kept all compared records. [Results](03_TEST_RESULTS.md), [end to end](11_END_TO_END_VALIDATION.md).
+The 11 backend skips in the earlier full-suite run were Docker sandbox tests while Docker was not detected. Docker Desktop 29.8.2 is now running and the pinned `python:3.13-slim@sha256:8ecf205d...` image is present. Rerunning the Docker sandbox and repository test files passed all 81 tests with no skips, including the real Docker test. A skipped test is not a pass; the 58 deselected tests are marked `live` and need real local tools or services.
 
-## Defects
+`check.cmd` was running its old three-step form during the full backend/frontend run above. The new script now includes every check listed in the table and in CI: dependency consistency, compile check, temporary migration smoke, non-live tests with `-rs`, frontend audit, typecheck, tests and build. The added steps were run separately and passed; the backend tests, frontend tests and build were not changed.
 
-63 findings in all audits: 46 fixed, 16 open, 1 was no defect. **No P0, no open P1, no open P2.** Three P1 were fixed: an update that stopped every start, a screen that could not approve a gate, and a failing test that could hide behind a pass. [Register](08_DEFECT_REGISTER.md), [fixes](10_REMEDIATION_RESULTS.md).
+## Real-data state
 
-**Security.** Open are small things: a redirect to an address inside your network, the token in the browser history, packages without hashes. No way was found to reach Dagsmith without the token. No outside expert has looked. [04](04_SECURITY_AND_SAFETY_AUDIT.md)
+Read-only inspection of `data/dagsmith.db` showed schema version `0012`, 49 tables, 2 existing engineering projects, and configured providers including local Ollama (`127.0.0.1:11434/v1`) and FreeLLMAPI (`127.0.0.1:31415/v1`). Default role is `gpt-oss-120b` through FreeLLMAPI; planner and independent auditor use `glm-5.3-flash`.
 
-**Safety.** No way was found to load firmware, open a port or run generated code on the PC without a click of the owner. Nothing was tried with real hardware, and nothing is physically verified.
+The real database, `projects/` and `backups/` were not modified. The real application was not started again on the real data during this check. Back up first, then start once and open both existing projects before relying on them.
 
-**Speed.** Enough for one person. The start takes about 6 to 8 s. [06](06_PERFORMANCE_AUDIT.md)
+## Cleanup completed
 
-## Known limits
+- Updated README, user guide, limitations, CI guide, roadmap, test strategy, changelog and readiness documents to match the implemented gates and local checks.
+- Recorded that gates exist only for `INCEPTION`, `PLANNING`, `DEVELOPMENT`, `QA` and `BUILD_RELEASE`. CI/CD, deployment, operations, maintenance and feedback stages are records only and cannot pass a gate.
+- Expanded `check.cmd` to run the same automatic check steps as CI after dependencies are installed.
+- Removed the unreferenced duplicate `backend_copy/` tree, the stale orphaned `dependencies.txt` freeze and the leftover `validation-notes.md`.
+- Reconciled the defect register and historical audit pages so stale counts, old commits and fixed items are not shown as current.
+- Documented the Pillow advisory as an accepted single-operator local risk: `pillow==13.0.0` is affected by `GHSA-rr9w-vmjp-9cg9` / `CVE-2026-137940` through `PIL.ImageMath`, which Dagsmith does not call. No patched release was available on 2 January 2027.
 
-- One person, one Windows PC, only reachable from that PC.
-- Tested code could fake a pass. Read the diff before you approve it.
-- Only Python tests with `unittest` run for software projects.
-- The full list: [LIMITATIONS_REGISTER.md](../LIMITATIONS_REGISTER.md).
+## Defects and accepted risks
 
-## Only simulated or pretended
+No P0, open P1 or open P2 finding is known. Open items and accepted risks are listed in [14_OPEN_FIXES.md](14_OPEN_FIXES.md) and [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md):
 
-- The Microfactory: twin, circuits, firmware logic and board exist as files. There is no machine.
-- AI models in all tests.
-- Loading firmware, serial ports and the camera in all tests.
-- 16 of the 18 tools on the electronics page are named there and not installed.
+- `SEC-12`: Python dependencies are pinned only at the top level and are not hash-locked. Low risk for a single-operator local install; required before shared or public release.
+- `SEC-16`: Pillow advisory accepted for local personal use; recheck before wider release.
+- `SEC-11`: start-link token may remain in browser history; accepted for single-user localhost.
+- `SEC-20`: local board layout from an unapproved circuit and local-network provider addresses are documented user actions.
+- `DR-02`, `DR-03`, `RR-06b`, `DR-04`: small test or restore limitations; `DR-04` is deferred.
+- `PERF-01` to `PERF-03`: deferred; acceptable for one person.
 
-## Not finished
+## Known limits for personal use
 
-- Gates for CI, deployment, operations, maintenance and feedback. They cannot pass.
-- No page to retire a test link, to download `junit.xml` or to remove a repository.
-- Microfactory tasks T6, T8, T9, T10 and T12.
-- The corrections of [07](07_DOCUMENTATION_AUDIT.md).
+- One person, one Windows PC, API reachable only through localhost with the per-install token.
+- Only the first five lifecycle stages have gates. Software releases are local folders with manifests and checksums; Dagsmith does not push, publish, deploy or run CI.
+- Docker Desktop 29.8.2 and the pinned sandbox image are available for code-lab and repository sandbox tests. Repository sandbox tests run only Python `unittest` files.
+- Automated tests use scripted models. The real model check above proves provider connectivity and a real response; it does not prove a whole project's generated engineering content is correct.
+- No physical hardware, board, camera or real-machine validation has been done. Generated designs, simulations and firmware are computer evidence only.
+- Tested code can fake its own test result. Review the diff and evidence before approving a change or gate.
+- No clean-PC installation has been performed and GitHub CI has not been observed passing.
+- No license is selected, so others may not reuse or redistribute the code.
+- The branch is not merged into `origin/main`. Its content includes the earlier PR #2 security fixes in newer form. Do not force-push or rewrite history without an owner decision.
 
-## Next milestone: LIMITED BETA READY
+## Next steps for the owner
 
-The first six lines of the [plan](09_REMEDIATION_PLAN.md) and one project with a real model. The first step is the owner's: a backup, then one start on the real data.
+1. Make a backup, start Dagsmith on the real data once, and open both existing projects.
+2. Use the local Ollama provider or configure the desired provider in Settings; verify the default model on the Settings page.
+3. Choose a license and decide how to integrate branch `software-lifecycle-readiness` with `main` before sharing.
+4. Before any public or multi-user release, address the open security items (hashed dependencies, external review), clean-PC install and GitHub CI proof.
 
-An older check by another tool stands in [docs/audits](../audits/PRODUCTION_READINESS_AUDIT.md). It says BLOCKED for a production release, and that still holds.
+Historical details: [baseline](../PRODUCTION_READINESS_BASELINE.md), [scorecard](12_PRODUCTION_READINESS_SCORECARD.md), [remediation plan](09_REMEDIATION_PLAN.md), and [older production audit](../audits/PRODUCTION_READINESS_AUDIT.md).

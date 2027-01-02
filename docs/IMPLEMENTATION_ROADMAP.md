@@ -69,21 +69,21 @@ Only soil moisture, a small I2C screen and a 5 V pump on an ESP32 are supported.
 2. `faster-whisper` and a speech model, for talking to Dagsmith.
 3. A paid model key, if the free gateway's limits are too slow.
 
-## SDLC and Hybrid extension roadmap (proposed, not built)
+## SDLC and Hybrid extension roadmap (partly built)
 
-The phases above cover the existing Engineering Project Lifecycle. The requested SDLC and Hybrid work is designed but **not implemented**. The detailed phased plan is in [docs/research/competitive-analysis/IMPLEMENTATION_ROADMAP.md](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md); the design is in [SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md](research/competitive-analysis/SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md) and [SHARED_CORE_ARCHITECTURE.md](research/competitive-analysis/SHARED_CORE_ARCHITECTURE.md).
+The phases above cover the existing Engineering Project Lifecycle. Part of the SDLC and Hybrid work is implemented in migrations 0011 and 0012: project lifecycle classification and software project types, versioned requirements/stories/acceptance criteria, risks, decisions, milestones and trace links, lifecycle stage visits with gates for INCEPTION, PLANNING, DEVELOPMENT, QA and BUILD_RELEASE, local Git repository change proposals, Docker-sandbox test runs, inspections, local releases and frontend lifecycle screens. CI/CD orchestration, deployment, operations, maintenance and feedback gates, full hybrid cross-domain rollup and generic multi-language test plans remain unimplemented. The detailed phased design is in [docs/research/competitive-analysis/IMPLEMENTATION_ROADMAP.md](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md); the original design is in [SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md](research/competitive-analysis/SOFTWARE_DEVELOPMENT_LIFECYCLE_DESIGN.md) and [SHARED_CORE_ARCHITECTURE.md](research/competitive-analysis/SHARED_CORE_ARCHITECTURE.md).
 
 | Phase | State | Scope |
 |---|---|---|
 | S0 Audit and design | **Completed (documentation only)** | Repository audit, competitive/open-source research, feature matrix, engineering gap analysis, SDLC/shared-core/agent/tool/security/UX/ADR/testing/roadmap documents under `docs/research/competitive-analysis/` |
-| S1 Shared lifecycle foundation | **Proposed** | Additive migration for `lifecycle_type`/`project_type`, stage records, requirements/risks/decisions/reviews/change records, permission levels 1–11 mapped to `SafetyClass`; existing projects default to `engineering` |
-| S2 SDLC foundation | **Proposed** | Stages 1–2 (requirements, planning, architecture), structured PRD/stories/acceptance criteria, milestones, SDLC project types, initial SDLC roles and project overview UI |
-| S3 Development workflow | **Proposed** | Repository-aware coding roles, branches/diffs/conflicts, change records, review, local commit/PR preparation, rollback as new commit, sandboxed execution |
-| S4 QA and testing | **Proposed** | Generic test plans/cases/runs with six honest result states, requirement traceability, local tool adapters, security/dependency checks |
-| S5 CI and release | **Proposed** | CI adapter first (GitHub Actions preferred, GitLab CI; Jenkins/Woodpecker evaluated), builds, versioning, channels (`development`, `alpha`, `beta`, `rc`, `stable`), checksums, changelog |
-| S6 Deployment and operations | **Proposed** | Environments, deployment plans/history, health checks, staging policy, explicit approval-gated production deployment, rollback plans, basic monitoring/incidents; no automatic production or destructive action |
-| S7 Hybrid lifecycle | **Proposed** | Link engineering and software workstreams, cross-domain dependencies and stale flags, separate stage statuses, combined rollup |
-| S8 Dashboard and voice parity | **Proposed** | Extend existing dashboard with lifecycle/approval/tool/audit views; keep KokoroTTS `am_liam`; voice uses same permissions and can never approve high-impact actions |
-| S9 Hardening | **Proposed** | Security review, workload limits for the 4 GB VRAM / 16 GB RAM workstation, docs/limitations updates, full regression |
+| S1 Shared lifecycle foundation | **Partly built (0011, 0012)** | Additive migrations, `lifecycle_type`/`project_type`, stage records and gates for the first five software stages, requirements/stories/risks/decisions/milestones/trace links; permission levels 1–11 not mapped to `SafetyClass` |
+| S2 SDLC foundation | **Partly built** | Structured product brief, requirements, stories, acceptance criteria, risks, milestones, software project types and project lifecycle UI; additional SDLC role definitions not built |
+| S3 Development workflow | **Partly built** | Local Git repository copy, change proposals, diffs, change records, sandbox test runs, approve/reject and apply as a new branch; no rollback-as-new-commit workflow or multi-language runners |
+| S4 QA and testing | **Partly built** | Test runs with six honest result states for Python `unittest` in the Docker sandbox, inspections and requirement-test trace links; no generic test-plan/case authoring or dependency/security scanners |
+| S5 CI and release | **Partly built** | Local release folders with version channels and SHA-256 checksums; no CI adapter or build orchestration |
+| S6 Deployment and operations | **Not built** | Environments, deployment plans/history, health checks, staging policy, explicit approval-gated production deployment, rollback plans, basic monitoring/incidents; no automatic production or destructive action |
+| S7 Hybrid lifecycle | **Partly built** | Hybrid project type and shared stage vocabulary exist; full cross-workstream dependency and stale rollup is not built |
+| S8 Dashboard and voice parity | **Partly built** | Lifecycle and repository screens exist; voice cannot approve high-impact actions; full dashboard/voice parity is not built |
+| S9 Hardening | **Partly done** | Multiple security/reliability audits and fixes completed; no external security review or full workload-limit validation |
 
 Rules for every S-phase: keep Core/orchestrator, additive migrations only, tests plus migration checks with each phase, no production deployment or physical operation without explicit clicked human approval, no claim of verification without executed evidence. Baseline test results are recorded in [REPOSITORY_AUDIT.md](research/competitive-analysis/REPOSITORY_AUDIT.md) and [TESTING_AND_VALIDATION_PLAN.md](research/competitive-analysis/TESTING_AND_VALIDATION_PLAN.md).

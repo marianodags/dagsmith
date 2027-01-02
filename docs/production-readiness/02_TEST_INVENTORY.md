@@ -1,5 +1,7 @@
 # Test inventory
 
+> Historical snapshot from 2026-12-31. Counts change as tests are added. See [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md) for the current run.
+
 State on 2026-12-31. What the tests are for. What came out is in [03_TEST_RESULTS.md](03_TEST_RESULTS.md).
 
 | Kind | Tests | Where |

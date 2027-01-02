@@ -1,5 +1,7 @@
 # End to end validation
 
+> Historical snapshot from 2026-12-31. The later personal-use model call check is recorded in [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md).
+
 Done on 2026-12-31 on this PC with throwaway folders. The real `data/` was not used. No board, no real AI provider.
 
 ## Software project, real Git and real Docker

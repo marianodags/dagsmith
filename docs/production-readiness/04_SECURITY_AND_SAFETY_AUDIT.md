@@ -1,5 +1,7 @@
 # Security and safety audit
 
+> Historical snapshot from 2026-12-31. Later fixes are recorded in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md) and summarized in [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md).
+
 **Later on the same day most of these findings were fixed.** This page keeps what was seen at the time. The state of each finding is in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md), the fixes are in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
 
 Date: 2026-12-31. Scope: `backend/dagsmith`, `frontend/src`, `.github/workflows/ci.yml` and the Git history, as they are in the working tree, with the uncommitted lifecycle work. Audit only: no product code was changed.

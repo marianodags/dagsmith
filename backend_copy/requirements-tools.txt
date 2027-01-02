@@ -1,2 +1,0 @@
-platformio==6.2.0
-ziglang==0.17.1

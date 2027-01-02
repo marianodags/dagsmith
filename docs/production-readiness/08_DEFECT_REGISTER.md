@@ -1,6 +1,6 @@
 # Defect register
 
-State on 2026-12-31, after the review of the repository part. One line per finding. The full story of each is in the audit that found it. How each fix was checked is in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
+State on 2026-12-31, after the review of the repository part; item-level statuses reconciled with PR #3 and later fixes. See [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md) for the current personal-use status. One line per finding. The full story of each is in the audit that found it. How each fix was checked is in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
 
 `DR` numbers come from a second audit by another tool and are kept in [docs/audits/DEFECT_REGISTER.md](../audits/DEFECT_REGISTER.md). They are not repeated in full here.
 
@@ -8,7 +8,9 @@ P0: security breach, lost data or a way around an approval. P1: a main workflow 
 
 ## Count
 
-| Level | Found | Fixed | Open | Accepted | Not a defect |
+The original aggregate table is kept for history only; it was never recalculated after PR #3 and the later fixes. Use the item-level states below.
+
+| Level | Found | Historical fixed | Historical open | Historical accepted | Historical not a defect |
 |---|---|---|---|---|---|
 | P0 | 0 | 0 | 0 | 0 | |
 | P1 | 4 | 3 | 0 | 0 | 1 |
@@ -18,16 +20,14 @@ P0: security breach, lost data or a way around an approval. P1: a main workflow 
 | Info | 5 | 1 | 4 | 0 | |
 | **All** | **63** | **46** | **15** | **1** | **1** |
 
-A finding that is fixed only in part counts as open. SEC-04 and DR-09 are the same fault, found by two audits.
-
-**Count caveat:** the totals above are the original audit snapshot and have not been recalculated after PR #3 remediation. The item-level states below are the current record; do not use the aggregate totals as a current readiness count until they are recomputed.
+Current open item groups: SEC-12, SEC-16, DR-02, DR-03, RR-06b, SEC-20, PERF-01 to PERF-03 and DR-04. SEC-11 is accepted. The rest of the listed findings are fixed. A finding fixed only in part counts as open. SEC-04 and DR-09 are the same fault, found by two audits.
 
 ## Open
 
 | ID | Level | Part | Finding | What it means for you |
 |---|---|---|---|---|
-| SEC-12 | P3 | CI | Python packages are installed without hashes, and what they bring along has no fixed version | A bad package version could enter a CI run; owner approval is still required |
-| SEC-16 | Info | Packages | Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9, with no fixed release when it was checked | The affected part is not used; recheck advisory status before release |
+| SEC-12 | P3 | CI | Python packages are installed without hashes, and what they bring along has no fixed version | Low risk for a single-operator local install; pin and hash before publishing or shared release |
+| SEC-16 | Info | Packages | Pillow 13.0.0 (latest release) is affected by GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (`ImageMath` integer division/modulo), with no patched release as of 2027-01-02 | Accepted for single-operator local personal use: Dagsmith does not call `PIL.ImageMath`. Recheck advisory status before any wider release |
 | DR-02 | P3 | Tests | A test that restores Git history fails when the temporary folder has a very long path. Seen once, passes with a short one | Use a short folder for tests until reproduced and resolved |
 | DR-03 | P3 | Tests | Two packages warn that a way of use is old | Tests still count. A later version may break them; owner approval is still required |
 | RR-06b | P3 | Backup restore | Untrusted Git configuration in restored repository copies | Restore does not import Git configuration; retain this safety finding as open |
@@ -70,7 +70,7 @@ The documentation has its own list: [07_DOCUMENTATION_AUDIT.md](07_DOCUMENTATION
 | SEC-08 | P3 | A high risk could be closed without a reason | Fixed | 04 |
 | SEC-09 | P3 | An archived project could still pass a gate | Fixed | 04 |
 | SEC-10 | P3 | Research redirect validation | Fixed in PR #3: each redirect destination is revalidated by the public-document fetcher; regression tests cover the redirect behavior | 04 |
-| SEC-12 | P3 | Unpinned, unhashed CI dependencies | Open; owner approval required before changing dependency policy | 04 |
+| SEC-12 | P3 | Unpinned, unhashed CI dependencies | Open; low risk for local personal use; pin and hash before shared or public release | 04 |
 | SEC-11 | P3 | Start-link token may remain in browser history | Accepted for this single-user localhost installation; see Accepted risks | 04 |
 | REL-F2 | P3 | Lifecycle writes at the same moment failed or counted twice | Fixed | 05 |
 | REL-01 | P3 | A hung Dagsmith looked alive | Fixed | 05 |
@@ -95,7 +95,7 @@ The documentation has its own list: [07_DOCUMENTATION_AUDIT.md](07_DOCUMENTATION
 | REL-09 | P4 | Settings, lifecycle | Fixed in PR #3: lifecycle initialization and settings/model-role access are serialized with locks; regression coverage added | 05 |
 | PERF-01 to 03 | P4 | Speed | Open; intentionally deferred | 06 |
 | SEC-18 | Info | A Windows user name in a document | Fixed | 04 |
-| SEC-16, SEC-20 | Info | See "Open" | Open | 04 |
+| SEC-16, SEC-20 | Info | See "Open" | SEC-16 accepted for local personal use (ImageMath not used); SEC-20 documented limit | 04 |
 | SEC-17 | Info | Secret redaction misses several provider and token formats | Fixed in PR #3: Slack, npm, GitLab, web-token and PEM private-key patterns added to redaction; tests added | 04 |
 | SEC-19 | Info | The host name testserver is accepted outside tests | Fixed in PR #3: allowlist is limited to localhost and 127.0.0.1 | 04 |
 

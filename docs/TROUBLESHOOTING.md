@@ -24,10 +24,10 @@ Open Settings → Providers, add or select a working provider, then configure a 
 
 ## Docker sandbox tests are blocked
 
-- Start Docker Desktop and wait until its engine is ready.
+- Install and start Docker Desktop, then wait until its engine is ready.
 - Check the Docker capability on the Tools page.
 - Confirm that the configured sandbox image is available.
-- A blocked run means the test did not complete; it is not a pass. Do not approve a change on the assumption that a blocked run succeeded.
+- In the automatic local check, Docker sandbox tests skip when Docker or the image is missing. A skipped, blocked or inconclusive run is not a pass. Do not approve a change on the assumption that a blocked run succeeded.
 
 ## Firmware or external-tool checks are unavailable
 

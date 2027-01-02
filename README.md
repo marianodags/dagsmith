@@ -4,7 +4,7 @@ A local-first engineering and software workbench. Describe a project, work with 
 
 Dagsmith is designed for a single operator on a Windows computer. It does not deploy, publish, push code, or operate physical hardware without an explicit approval step.
 
-**Current status:** Engineering workflows and a software/hybrid lifecycle foundation are implemented. The software lifecycle records ten stages, but only the first stage currently has a complete gate. Build, deployment and operations automation are not production capabilities. See the roadmap, limitations and production-readiness notes.
+**Current status:** Supported for single-operator local personal use on this Windows PC. Engineering workflows and the software/hybrid lifecycle are implemented. The lifecycle has gates for INCEPTION, PLANNING, DEVELOPMENT, QA and BUILD_RELEASE; CI/CD, deployment, operations, maintenance and feedback stages are records only and cannot pass a gate. Dagsmith does not deploy, publish, push code, or operate physical hardware. It is not a multi-user or production service. See the roadmap, limitations and production-readiness notes.
 
 > **No physical design has been proven on real hardware yet.** Simulations, generated documents and firmware compilation are computer-based evidence, not proof that a finished machine is safe. Review designs and perform controlled bench validation before building.
 
@@ -78,18 +78,27 @@ Do not enter confidential designs or credentials into a third-party model provid
 
 ## Test and validate
 
-From the repository root:
+From the repository root, after dependencies are installed:
+
+```powershell
+.\check.cmd
+```
+
+This runs the automatic checks that CI runs: Python dependency consistency, Python compile check, migration smoke check in a temporary `DAGSMITH_HOME`, non-live backend tests, frontend dependency audit, type check, tests and production build. To run groups separately:
 
 ```powershell
 cd backend
+..\.venv\Scripts\python.exe -m pip check
+..\.venv\Scripts\python.exe -m compileall -q dagsmith tests
 ..\.venv\Scripts\python.exe -m pytest -q -m "not live"
 cd ..
+npm --prefix frontend audit --omit=dev --audit-level=high
 npm --prefix frontend test
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
 ```
 
-Tests marked live use real programs or services on the computer. Run them only when you intend to exercise those tools. A skipped live test is not a pass. GitHub Actions runs the non-live backend tests, migrations, frontend tests, type checking and production build on Windows. See docs/CI.md.
+Tests marked live use real programs or services on the computer. Run them only when you intend to exercise those tools. A skipped live test is not a pass. GitHub Actions is configured to run these checks on Windows. See docs/CI.md.
 
 ## Back up, update and restore
 

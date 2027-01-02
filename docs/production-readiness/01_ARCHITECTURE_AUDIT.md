@@ -1,5 +1,7 @@
 # Architecture audit
 
+> Historical snapshot from 2026-12-31. Some statements are superseded by later commits, including gates for PLANNING, DEVELOPMENT, QA and BUILD_RELEASE and committed CI. See [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md) for current status.
+
 **Later on the same day most of these findings were fixed.** This page keeps what was seen at the time. The state of each finding is in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md), the fixes are in [10_REMEDIATION_RESULTS.md](10_REMEDIATION_RESULTS.md).
 
 Checked 2026-12-31 on the working tree over `62e3e5e`, with the uncommitted software lifecycle, CI and command palette.

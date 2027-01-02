@@ -1,6 +1,8 @@
 # Remediation results
 
-State on 2026-12-31, on top of commit `4cf8639`. The last fixes are not committed yet. The faults are listed in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md). The numbers of the last full test run are in [03_TEST_RESULTS.md](03_TEST_RESULTS.md).
+> Historical snapshot from 2026-12-31 plus later PR #3 commits. Several "in part" rows below (SEC-10, SEC-15, REL-09) are fixed on the current branch; see [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md) for item-level state and [13_FINAL_READINESS_REPORT.md](13_FINAL_READINESS_REPORT.md) for current status.
+
+State on 2026-12-31, on top of commit `4cf8639`. The faults are listed in [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md). The numbers of that historical run are in [03_TEST_RESULTS.md](03_TEST_RESULTS.md).
 
 "Test" names the regression test that guards the fix. "Read" means the fix was seen in the code and has no test of its own.
 
@@ -48,10 +50,10 @@ State on 2026-12-31, on top of commit `4cf8639`. The last fixes are not committe
 
 | ID | Done | Left |
 |---|---|---|
-| SEC-10 | A step to plain `http` is refused | An `https` address inside your network is still followed |
+| SEC-10 | Fixed in PR #3: research fetches use the checked public-document fetcher and revalidate every redirect | — |
 | SEC-12 | The checkout keeps no login | Hashes for Python packages |
-| SEC-15 | A broken link and an empty token file no longer stop the start | A wrong token still replaces the good one |
-| REL-09 | Two backups in one second get two names | The other small collisions were not looked at again |
+| SEC-15 | Fixed in PR #3: a candidate start token is checked before replacing the saved token | — |
+| REL-09 | Fixed in PR #3: lifecycle initialization, settings and model-role writes are serialized with locks | — |
 
 ## Left on purpose
 

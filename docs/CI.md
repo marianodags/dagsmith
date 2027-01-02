@@ -1,6 +1,6 @@
 # Continuous integration
 
-`.github/workflows/ci.yml` runs the automatic checks on GitHub Actions. It does not deploy, publish, commit, release or touch real hardware.
+`.github/workflows/ci.yml` runs the automatic checks on GitHub Actions. The local `check.cmd` runs the same check steps after dependencies are already installed; CI also runs `pip install` and `npm ci` first. Neither deploys, publishes, commits, releases or touches real hardware.
 
 ## Triggers and permissions
 
@@ -34,28 +34,37 @@ Three jobs side by side: `core`, `firmware` and `rest`. `rest` runs every file t
 
 ## Local equivalents
 
-From the repository root on Windows:
+From the repository root on Windows, after installing dependencies:
 
 ```powershell
-# Everything CI runs for the automatic checks
+# Everything CI checks for the automatic checks
 .\check.cmd
+
+# Clean setup first (same install steps as CI; needs network access)
+cd backend
+..\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd ..
+npm --prefix frontend ci
 
 # Backend, with a clear failure per step
 cd backend
+..\.venv\Scripts\python.exe -m pip check
 ..\.venv\Scripts\python.exe -m compileall -q dagsmith tests
 $env:DAGSMITH_HOME = Join-Path $env:TEMP 'dagsmith-migration-check'
 ..\.venv\Scripts\python.exe -c "from dagsmith import db; db.migrate(); print('migrations applied')"
+$env:PYTHONUTF8 = '1'
 ..\.venv\Scripts\python.exe -m pytest -q -m "not live"
 cd ..
 
 # Frontend
 cd frontend
-npm ci
 npm audit --omit=dev --audit-level=high
 npm run typecheck
 npm test
 npm run build
 ```
+
+`check.cmd` uses the temporary `%TEMP%\dagsmith-migration-check` folder as `DAGSMITH_HOME`, so the smoke migration never touches your real database. It does not install packages and does not run `live` tests. Pytest runs with `-rs`, so skipped tests show their reasons. A skipped test (for example Docker sandbox tests when Docker is missing) is not a pass.
 
 `@pytest.mark.live` tests are excluded in CI because they use real programs and services on the developer machine. Run them on demand with:
 

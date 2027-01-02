@@ -1,5 +1,14 @@
 # Changelog
 
+## Personal-use readiness cleanup, 2 January 2027
+
+- Updated the README, user guide, CI guide and roadmap to match the implemented lifecycle gates (INCEPTION, PLANNING, DEVELOPMENT, QA, BUILD_RELEASE) and the actual local check script.
+- Extended `check.cmd` to run every check step from CI after dependencies are installed: `pip check`, Python compile check, temp-home migration smoke check, non-live backend tests, frontend dependency audit, typecheck, tests and build.
+- Removed the duplicate tracked `backend_copy/` tree, the stale orphaned `dependencies.txt` freeze and the leftover `validation-notes.md` file.
+- Recorded the Pillow advisory status: latest 13.0.0 is affected via `ImageMath` (not used by Dagsmith), with no patched release on 2 January 2027; accepted for single-operator local use.
+- Refreshed production-readiness documents so they no longer describe older commits, old test counts or unfinished fixes as current.
+- Verified Docker Desktop 29.8.2 with the pinned sandbox image: the real Docker sandbox and repository test files passed 81/81 tests with no skips.
+
 ## 0.5.0, not released yet
 
 - Real photos of parts beside the circuit symbols: on the example cards, for the chosen part of a circuit, and for motors and controller boards under Components. All are free of rights, with a list of sources.
