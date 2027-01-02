@@ -93,8 +93,8 @@ function PaperList({ papers, projects }: { papers: ReturnType<typeof useLoad<Pap
     <Page art="academic" title="Academic" about="Capstone, thesis and research papers built from your Dagsmith projects, artifacts and document library. You review every draft and every citation.">
       <Problem retry={() => { void papers.reload(); void projects.reload() }}>{papers.error ?? projects.error}</Problem>
       <Portfolio projects={projects.data} />
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
-        <Panel title="Your papers" action={papers.data && <span className="text-dim">{papers.data.length} {papers.data.length === 1 ? 'paper' : 'papers'}</span>}>
+      <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_24rem]">
+        <Panel title="Your papers" action={papers.data && <span className="font-mono text-xs text-dim">{papers.data.length} {papers.data.length === 1 ? 'paper' : 'papers'}</span>}>
           {!papers.data && !papers.error && <Loading what="Loading papers" />}
           {papers.data?.length === 0 && <Empty>No paper yet. Create one and link it to a Dagsmith project to build chapters from the project's evidence.</Empty>}
           {papers.data && papers.data.length > 0 && (
@@ -102,8 +102,8 @@ function PaperList({ papers, projects }: { papers: ReturnType<typeof useLoad<Pap
               {papers.data.map((p) => (
                 <li key={p.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
                   <div className="min-w-0 space-y-1">
-                    <a href={`#/academic/${p.id}`} className="font-medium text-accent hover:underline">{p.title}</a>
-                    <p className="text-dim">{typeName(p.paper_type)} · {p.citation_style}{p.author && ` · ${p.author}`}{p.project_name && ` · ${p.project_name}`}</p>
+                    <a href={`#/academic/${p.id}`} className="font-medium text-text hover:text-accent hover:underline">{p.title}</a>
+                    <p className="text-sm text-dim">{typeName(p.paper_type)} · {p.citation_style}{p.author && ` · ${p.author}`}{p.project_name && ` · ${p.project_name}`}</p>
                     <div className="flex flex-wrap items-center gap-3 text-xs text-dim">
                       <Badge tone={p.drafted_chapters === p.chapters && p.chapters > 0 ? 'good' : 'warn'} open={p.drafted_chapters < p.chapters}>
                         {p.drafted_chapters} of {p.chapters} chapters with text
@@ -112,13 +112,13 @@ function PaperList({ papers, projects }: { papers: ReturnType<typeof useLoad<Pap
                       <span>Updated {when(p.updated_at)}</span>
                     </div>
                   </div>
-                  <a className="btn shrink-0" href={`#/academic/${p.id}`}>Open paper</a>
+                  <a className="btn min-h-9 shrink-0" href={`#/academic/${p.id}`}>Open paper</a>
                 </li>
               ))}
             </ul>
           )}
         </Panel>
-        <Panel title="Start a paper"><CreatePaper projects={projects.data} changed={papers.reload} /></Panel>
+        <Panel title="Start a paper" action={<span className="text-xs text-dim">Review every draft and citation</span>}><CreatePaper projects={projects.data} changed={papers.reload} /></Panel>
       </div>
     </Page>
   )

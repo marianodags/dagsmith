@@ -165,8 +165,8 @@ test('a broken address opens the command center, and the title names the page', 
 test('the menu reaches every page in order', () => {
   render(<App />)
   expect([...document.querySelectorAll('#nav a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`)).toEqual(['Command center #/', 'Projects #/projects', 'Workspace #/workspace', 'Electronics #/electronics',
-    'Code lab #/code', 'Microfactory #/microfactory', 'Components #/components', 'Simulation and tests #/testing', 'Agents #/agents', 'Knowledge #/knowledge', 'Academic #/academic', 'Talk #/assistant', 'Safety #/safety', 'Settings #/settings'])
-  expect([...document.querySelectorAll('#nav [role="group"]')].map((g) => g.querySelector('p')?.textContent)).toEqual(['Work', 'Build', 'Assist', 'Control'])
+    'Code lab #/code', 'Microfactory #/microfactory', 'Components #/components', 'Simulation and tests #/testing', 'Knowledge #/knowledge', 'Academic #/academic', 'Agents #/agents', 'AI Copilot #/assistant', 'Safety #/safety', 'Settings #/settings'])
+  expect([...document.querySelectorAll('#nav [role="group"]')].map((g) => g.querySelector('p')?.textContent)).toEqual(['Work', 'Engineering', 'Research', 'AI', 'Control'])
 })
 
 test('Escape closes the small-screen menu', () => {

@@ -271,7 +271,7 @@ function ProjectDesk({ project, id }: { project: string; id?: string }) {
   const wide = (side: Side) => (desk[side].open ? `${desk[side].size}px` : '2.5rem')
 
   return (
-    <Page title="Engineering workspace" about={<nav aria-label="Project context" className="flex flex-wrap items-center gap-2 text-sm">
+    <Page title="Engineering workbench" about={<nav aria-label="Project context" className="flex flex-wrap items-center gap-2 text-sm">
       <a className="link" href="#/projects">All projects</a><span aria-hidden>/</span>
       <a className="link" href={`#/projects/${encodeURIComponent(project)}`}>{home?.name ?? 'Project'}</a><span aria-hidden>/</span><span>Workspace</span>
     </nav>} action={<a className="btn" href={`#/projects/${encodeURIComponent(project)}`}>Open the project</a>}>
@@ -320,12 +320,14 @@ function AllResults() {
   const text = search.trim().toLowerCase()
   const shown = all.filter((r) => (!only || r.project.id === only) && (!type || r.type === type)
     && `${r.project.name} ${typeName(r.type)} ${words(r.author)} ${words(r.state)}`.toLowerCase().includes(text))
+  const filtered = Boolean(only || type || search)
+  const clear = () => { setOnly(''); setType(''); setSearch('') }
 
   return (
-    <Page art="workspace" title="Engineering workspace" about="Choose a result to open it with its project, its proof and its history."
+    <Page art="workspace" title="Results" about="Choose a result to open it with its project, its proof and its history."
       action={only && <a className="btn-main" href={`#/workspace/${encodeURIComponent(only)}`}>Open this project here</a>}>
       <section aria-label="Results" className="panel min-w-0 space-y-3">
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div role="search" aria-label="Filter results" className="grid gap-2 rounded-md border border-line bg-ink/30 p-3 sm:grid-cols-3">
           <Field label="Search"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Project, type, agent or state" /></Field>
           <Field label="Project">
             <select value={only} onChange={(e) => setOnly(e.target.value)}><option value="">All projects</option>{projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
@@ -338,15 +340,19 @@ function AllResults() {
           <Empty action={<a className="btn" href="#/projects">Open projects</a>}>No results yet. Plan a project, and what the agents make appears here.</Empty>
         ) : (
           <>
-            <p role="status" className="text-xs text-dim">{shown.length} of {all.length} results from the latest plans</p>
-            <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="status" className="text-xs text-dim">{shown.length} of {all.length} results from the latest plans</p>
+              {filtered && <button type="button" className="btn-quiet text-xs" onClick={clear}>Clear filters</button>}
+            </div>
+            {!shown.length && <Empty action={<button type="button" className="btn" onClick={clear}>Clear search and filters</button>}>No result matches those filters.</Empty>}
+            <ul className="grid gap-2 sm:grid-cols-2">
               {shown.map((r) => (
                 <li key={r.id}>
-                  <a href={link(r.project.id, r.id)} className="card grid h-full grid-cols-[2.5rem_minmax(0,1fr)] gap-x-3">
-                    <span className={`row-span-4 grid size-10 place-items-center rounded-md border border-current/40 bg-current/10 ${r.state === 'problems_found' ? 'text-bad' : r.needs_decision ? 'text-warn' : ''}`} style={r.state === 'problems_found' || r.needs_decision ? undefined : { color: familyColor(r.author) }}><AgentIcon agent={r.author} plain className="size-5" /></span>
-                    <span className="block break-words font-display text-base font-semibold">{typeName(r.type)}</span>
-                    <span className="block truncate text-xs text-dim">{r.project.name}, version {r.version}</span>
-                    <span className="block text-xs text-dim">{words(r.state)}, {ago(r.created_at)}</span>
+                  <a href={link(r.project.id, r.id)} className="card grid min-h-20 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-3">
+                    <span className={`row-span-2 grid size-10 place-items-center rounded-md border border-current/40 bg-current/10 ${r.state === 'problems_found' ? 'text-bad' : r.needs_decision ? 'text-warn' : ''}`} style={r.state === 'problems_found' || r.needs_decision ? undefined : { color: familyColor(r.author) }}><AgentIcon agent={r.author} plain className="size-5" /></span>
+                    <span className="block min-w-0 break-words font-display text-base font-semibold">{typeName(r.type)}</span>
+                    <span className="row-span-2 text-right text-xs text-dim">{ago(r.created_at)}</span>
+                    <span className="block truncate text-xs text-dim">{r.project.name}, version {r.version} · {words(r.state)}</span>
                     {r.needs_decision && <span className="text-xs"><Badge tone="warn" open>Decision waits for you</Badge></span>}
                   </a>
                 </li>

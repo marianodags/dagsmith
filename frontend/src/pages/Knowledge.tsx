@@ -46,7 +46,7 @@ function Scope({ label, all, hint, projects }: { label: string; all: string; hin
 
 export function Quote({ title, page, quote }: { title: string; page: number | null; quote: string }) {
   return (
-    <figure>
+    <figure className="min-w-0 rounded-md border border-line/70 bg-ink/25 p-3">
       <p className="label">Exact words from the document</p>
       <blockquote className="mt-1 whitespace-pre-line break-words border-l-2 border-accent pl-3">“{quote}”</blockquote>
       <figcaption className="mt-1 break-words text-dim">{title}{page && `, page ${page}`}</figcaption>
@@ -82,15 +82,15 @@ function Search({ projects }: { projects?: Project[] }) {
   return (
     <div className="space-y-4">
       <form className="space-y-3" onSubmit={submit(async (f) => { setHits(undefined); setHits(await call(`/knowledge/search?q=${encodeURIComponent(f.q)}${f.project && `&${scope(f.project)}`}`)) })}>
-        <div className="flex gap-2">
-          <input name="q" type="search" required maxLength={1000} aria-label="Search your documents" placeholder="AO3400A gate voltage" />
+        <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+          <input name="q" type="search" required maxLength={1000} aria-label="Search your documents" placeholder="AO3400A gate voltage" className="min-w-0 flex-1" />
           <button className="btn shrink-0" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
         </div>
         <Scope label="Search in" all="The whole library" hint="A project also includes the documents for all projects" projects={projects} />
       </form>
       <Problem>{error}</Problem>
       <div role="status">{hits && <p className="text-dim">{hits.length ? `${hits.length} ${hits.length === 1 ? 'passage' : 'passages'}, the best match first. No model is used.` : 'Nothing found. Try fewer or other words.'}</p>}</div>
-      <ul className="space-y-4">{hits?.map((h) => (
+      <ul className="space-y-3">{hits?.map((h) => (
         <li key={h.chunk_id} className="space-y-1"><Quote {...h} />
           <details><summary className="w-fit text-dim hover:text-text">Show the whole passage</summary><p className="mt-1 whitespace-pre-line break-words">{h.text}</p></details></li>
       ))}</ul>
@@ -134,10 +134,10 @@ function NotesList({ projectId }: { projectId: string }) {
     <Problem retry={reload}>{error}</Problem>
     {!data && !error && <Loading what="Loading research notes" />}
     {data?.length === 0 && <Empty>No research notes for this project yet.</Empty>}
-    {data?.map((n) => <article key={n.id} className="space-y-1 rounded border border-line p-3">
-      <p className="font-medium break-words">{n.title}</p>
+    {data?.map((n) => <article key={n.id} className="space-y-2 rounded-md border border-line bg-ink/20 p-3">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"><p className="font-medium break-words">{n.title}</p>
+        <span className={`text-xs ${n.verification === 'excerpt_matched' ? 'text-good' : 'text-warn'}`}>{n.verification === 'excerpt_matched' ? 'Excerpt matched local document' : 'Source unverified'}</span></div>
       <p className="text-xs text-dim">{n.source_kind} · Retrieved {n.retrieved_on} · {n.confidence} confidence</p>
-      <p className="text-xs text-dim">{n.verification === 'excerpt_matched' ? 'Excerpt matched local document' : 'Source unverified'}</p>
       {n.url && <a className="break-all text-accent underline" href={n.url} target="_blank" rel="noreferrer">{n.url}</a>}
       <p className="break-words">{n.claim}</p><blockquote className="break-words border-l-2 border-accent pl-3 text-sm">{n.excerpt}</blockquote>
     </article>)}
@@ -197,7 +197,7 @@ function Library({ docs, projects, changed }: { docs: Doc[]; projects?: Project[
   if (!docs.length) return <Empty>No documents yet. Add a datasheet, a manual or your own notes. Dagsmith can then search them and quote from them.</Empty>
   return (
     <div className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div role="search" aria-label="Filter documents" className="grid gap-3 rounded-md border border-line bg-panel/50 p-3 sm:grid-cols-3">
         <Field label="Name contains"><input type="search" value={name} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="Belongs to"><select value={project} onChange={(e) => setProject(e.target.value)}>
           <option value="">Any project</option><option value={SHARED}>Shared by all projects</option>
@@ -207,6 +207,7 @@ function Library({ docs, projects, changed }: { docs: Doc[]; projects?: Project[
       </div>
       <Problem>{error}</Problem>
       <p role="status" className="text-xs text-dim">{shown.length} of {docs.length} {docs.length === 1 ? 'document' : 'documents'}</p>
+      {shown.length === 0 && <Empty>Nothing matches these document filters.</Empty>}
       {shown.length > 0 && <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Documents">
         <table className="w-full min-w-[46rem] text-left">
           <thead className="label border-b border-line"><tr>
@@ -239,12 +240,12 @@ export function Knowledge() {
   return (
     <Page art="knowledge" title="Knowledge" about="Your own documents, kept on this computer. Reusable components and lessons learned have no store of their own yet.">
       <Problem retry={() => void projects.reload()}>{projects.error}</Problem>
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        <Panel title="Search"><Search projects={projects.data} /></Panel>
-        <Panel title="Ask your documents"><Ask projects={projects.data} prepare={setDraft} /></Panel>
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        <Panel title="Search documents" action={<span className="text-xs text-dim">Local search · no model</span>}><Search projects={projects.data} /></Panel>
+        <Panel title="Ask your documents" action={<span className="text-xs text-dim">Model assisted · quotes checked</span>}><Ask projects={projects.data} prepare={setDraft} /></Panel>
       </div>
-      <Panel title="Project research notes"><ResearchNotes projects={projects.data} draft={draft} clearDraft={() => setDraft(undefined)} /></Panel>
-      <div className="grid items-start gap-4 min-[1440px]:grid-cols-[minmax(0,1fr)_20rem]">
+      <Panel title="Project research notes" action={<span className="text-xs text-dim">Claim confidence remains your assessment</span>}><ResearchNotes projects={projects.data} draft={draft} clearDraft={() => setDraft(undefined)} /></Panel>
+      <div className="grid items-start gap-3 min-[1440px]:grid-cols-[minmax(0,1fr)_20rem]">
         <Panel title="Your documents">
           <Problem retry={() => void docs.reload()}>{docs.error}</Problem>
           {docs.data ? <Library docs={docs.data} projects={projects.data} changed={docs.reload} /> : !docs.error && <Loading what="Loading documents" />}

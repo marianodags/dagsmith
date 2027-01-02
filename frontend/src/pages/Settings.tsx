@@ -33,12 +33,12 @@ function ProviderRow({ p, changed }: { p: Provider; changed: () => Promise<unkno
       </div>
       {asking && <Confirm title={`Remove ${p.name}?`} yes="Remove provider" danger onNo={() => setAsking(false)}
         onYes={() => { setAsking(false); void run(async () => { await call(`/providers/${p.id}`, 'DELETE'); await changed() }) }}>Its saved key is deleted too. You can add the provider again later.</Confirm>}
-      {p.kind === 'ollama' && <p className={p.key_source === 'none' ? 'text-dim' : 'text-warn'}>
+      {p.kind === 'ollama' && <p className={`rounded-md border border-line/70 bg-ink/20 px-3 py-2 text-sm ${p.key_source === 'none' ? 'text-dim' : 'text-warn'}`}>
         {p.key_source === 'none' ? 'Ollama needs no key.' : 'Ollama needs no key. Leave the box empty and press Save key to remove this one.'}</p>}
-      {(p.kind !== 'ollama' || p.key_source !== 'none') && <form key={`${p.key_source} ${saves}`} onSubmit={saveKey} className="flex gap-2">
-        <input name="api_key" type="password" autoComplete="off" aria-label={`API key for ${p.name}`}
+      {(p.kind !== 'ollama' || p.key_source !== 'none') && <form key={`${p.key_source} ${saves}`} onSubmit={saveKey} className="flex flex-wrap gap-2">
+        <input name="api_key" type="password" autoComplete="off" aria-label={`API key for ${p.name}`} className="min-w-0 flex-1"
           placeholder={p.key_source === 'keychain' ? 'New key, or empty to remove it' : 'API key'} />
-        <button className="btn shrink-0" disabled={busy}>Save key</button>
+        <button className="btn min-h-9 shrink-0" disabled={busy}>Save key</button>
       </form>}
       <Problem>{error}</Problem>
     </li>
@@ -96,9 +96,9 @@ function ModelForm({ role, label, providers, current, changed }: { role: string;
       </div>
       <datalist id={list}>{models.data?.map((m) => <option key={m} value={m} />)}</datalist>
       <Problem>{error}</Problem>
-      <div className="flex gap-2">
-        <button className="btn-main" disabled={busy} aria-label={`Save model${of}`}>Save model</button>
-        <button type="button" className="btn" disabled={busy || !saved} aria-label={busy ? undefined : `Test model${of}`} onClick={() => run(async () => { setResult(undefined); setResult(await call<Completion>(`/models/${role}/test`, 'POST')) })}>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-main min-h-9" disabled={busy} aria-label={`Save model${of}`}>Save model</button>
+        <button type="button" className="btn min-h-9" disabled={busy || !saved} aria-label={busy ? undefined : `Test model${of}`} onClick={() => run(async () => { setResult(undefined); setResult(await call<Completion>(`/models/${role}/test`, 'POST')) })}>
           {busy ? 'Working…' : 'Test model'}</button>
       </div>
       {result?.used_fallback && <p className="text-warn">The model for this role did not answer. Another model answered instead. Model health shows why.</p>}
@@ -122,9 +122,9 @@ function RoleModels({ providers, configs, changed }: { providers: Provider[]; co
         {own.map((m) => (
           <li key={m.role} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div className="min-w-0"><p className="font-medium">{name(m.role)}</p><p className="break-all text-dim"><span className="font-mono text-xs">{m.model}</span> on {providers.find((p) => p.id === m.provider_id)?.name ?? 'an unknown provider'}</p></div>
-            <div className="flex gap-2">
-              <button type="button" className="btn" aria-label={`Change model for ${name(m.role)}`} onClick={() => setRole(m.role)}>Change</button>
-              <button type="button" className="btn" disabled={busy} aria-label={`Use the default model for ${name(m.role)}`}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn min-h-9" aria-label={`Change model for ${name(m.role)}`} onClick={() => setRole(m.role)}>Change</button>
+              <button type="button" className="btn min-h-9" disabled={busy} aria-label={`Use the default model for ${name(m.role)}`}
                 onClick={() => run(async () => { await call(`/models/${m.role}`, 'DELETE'); setRole(''); await changed() })}>Use the default</button>
             </div>
           </li>
@@ -318,11 +318,11 @@ export function Settings() {
   return (
     <Page art="settings" title="Settings">
       <Problem retry={() => { void providers.reload(); void models.reload(); void settings.reload() }}>{providers.error ?? models.error ?? settings.error}</Problem>
-      <div className="grid gap-5 lg:grid-cols-[11rem_minmax(0,1fr)]">
-        <nav aria-label="Settings sections" className="flex flex-wrap gap-1 self-start lg:sticky lg:top-0 lg:flex-col">
-          {sections.map(([title], i) => <button key={title} type="button" className="btn-quiet justify-start" onClick={() => { const to = document.getElementById(`${base}-${i}`); to?.scrollIntoView(); to?.focus({ preventScroll: true }) }}>{title}</button>)}
+      <div className="grid items-start gap-3 lg:grid-cols-[11rem_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto rounded-md border border-line bg-panel/60 p-1 lg:sticky lg:top-3 lg:flex-col lg:overflow-visible">
+          {sections.map(([title], i) => <button key={title} type="button" className="btn-quiet min-h-9 shrink-0 justify-start whitespace-nowrap px-2.5 text-xs lg:w-full lg:whitespace-normal lg:text-left" onClick={() => { const to = document.getElementById(`${base}-${i}`); to?.scrollIntoView(); to?.focus({ preventScroll: true }) }}>{title}</button>)}
         </nav>
-        <div className="min-w-0 max-w-6xl space-y-5">
+        <div className="min-w-0 max-w-6xl space-y-4">
           {sections.map(([title, content], i) => <div key={title} id={`${base}-${i}`} tabIndex={-1} role="group" aria-label={title} className="scroll-mt-4 outline-none">{content}</div>)}
         </div>
       </div>

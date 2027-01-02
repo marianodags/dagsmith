@@ -11,7 +11,7 @@ export function reach(p: Provider): string {
 }
 
 const Item = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="flex min-w-0 items-baseline gap-1.5"><dt className="label">{label}</dt><dd className="min-w-0 truncate">{children}</dd></div>
+  <div className="flex min-w-0 items-baseline gap-2"><dt className="label shrink-0">{label}</dt><dd className="min-w-0 truncate">{children}</dd></div>
 )
 
 /** Settings sends this window event after it changed a provider or a model. */
@@ -40,7 +40,7 @@ export function StatusBar() {
     || p.results.filter((r) => r.type === 'AuditReport').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]?.state === 'problems_found')
 
   return (<>
-    <dl aria-label="System status" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1 text-xs">
+    <dl aria-label="System status" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
       <Item label="System">{!online ? <Badge tone="bad">Not connected</Badge> : error ? <Badge tone="warn">{error}</Badge> : !projects ? <Badge tone="dim" open>Connecting</Badge>
         : waiting ? <Badge tone="accent" live>Working</Badge> : <Badge tone="good">Ready</Badge>}</Item>
       <Item label="Running tasks"><span className="font-mono">{projects ? running : '–'}</span></Item>
@@ -49,7 +49,7 @@ export function StatusBar() {
       <Item label="AI model">{!models.data ? '–' : model ? <span className="font-mono" title={provider && `${provider.name}: ${reach(provider)}`}>{model.model}</span> : <a className="text-warn underline" href="#/settings">Choose a model</a>}</Item>
       {provider && <Item label="Runs">{reach(provider)}</Item>}
     </dl>
-    <button type="button" className="btn-quiet shrink-0 text-xs" aria-pressed={!still} title="Moving pictures and effects" onClick={() => setMotion(still)}>
+    <button type="button" className="btn-quiet min-h-9 shrink-0 gap-1.5 px-2 text-xs" aria-pressed={!still} title="Moving pictures and effects" onClick={() => setMotion(still)}>
       <span aria-hidden className={`size-2 rounded-full border border-current ${still ? '' : 'bg-ember text-ember'}`} />Motion {still ? 'off' : 'on'}</button>
   </>)
 }

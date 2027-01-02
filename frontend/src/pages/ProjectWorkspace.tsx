@@ -219,7 +219,7 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
   const plan = `/projects/${id}/plan`
 
   return (
-    <Page art="projects" title={p.name} about={<><a href="#/projects" className="link">All projects</a> <span aria-hidden>/</span> {[kindOfProject(p), tasks.length > 0 && `${done} of ${tasks.length} tasks done`, p.disciplines.join(', ')].filter(Boolean).join('. ')}</>} action={<>
+    <Page title={p.name} about={<><a href="#/projects" className="link">All projects</a> <span aria-hidden>/</span> {[kindOfProject(p), tasks.length > 0 && `${done} of ${tasks.length} tasks done`, p.disciplines.join(', ')].filter(Boolean).join('. ')}</>} action={<>
       <StatusText status={live?.status ?? p.status} />
       <a className="btn" href={`#/workspace/${id}`}>Open the workspace</a>
       {active
@@ -234,7 +234,9 @@ export function ProjectWorkspace({ id, tab: asked }: { id: string; tab?: string 
           {hardware.map((h) => <Hardware key={h.id} request={h} />)}
         </div>
       )}
-      <Tabs label="Parts of this project" tabs={tabs} value={tab} onChange={open} />
+      <div className="rounded-md border border-line bg-panel/60 p-1">
+        <Tabs label="Parts of this project" tabs={tabs} value={tab} onChange={open} />
+      </div>
       {asking && (
         <Confirm title="Replace the current plan?" yes="Replace the plan" danger onNo={() => ask(false)} onYes={() => { ask(false); void run(() => act(plan)) }}>
           <p>A new plan starts from your description. The current plan with its {tasks.length} tasks is no longer used. Its results stay in the history.</p>

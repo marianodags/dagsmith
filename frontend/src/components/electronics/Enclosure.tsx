@@ -74,8 +74,8 @@ export function EnclosureHandoff({ boardId }: { boardId: string }) {
     a.href = URL.createObjectURL(await r.blob()); a.download = 'enclosure-handoff.zip'; a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
   })
-  return <Panel title="Enclosure handoff">
-    <p className="mb-3 text-dim">Enter dimensions in millimetres. Board outline comes from the saved PCB. Use measured or documented values for the remaining fields.</p>
+  return <Panel title="Enclosure handoff" action={<span className="text-xs text-dim">Dimension-driven preview · mm</span>}>
+    <p className="mb-3 max-w-prose text-sm text-dim">Enter dimensions in millimetres. Board outline comes from the saved PCB. Use measured or documented values for the remaining fields.</p>
     <form onSubmit={prepare} onChange={() => { setPlan(undefined); setSpec(undefined) }} className="space-y-3">
       <fieldset disabled={action.busy} className="grid gap-3 sm:grid-cols-2">
         {fields.map(([key, label]) => <Field key={key} label={label}><input name={key} type="number" step="any" min={key === 'component_height' ? 0 : 0.01} required /></Field>)}
@@ -88,8 +88,8 @@ export function EnclosureHandoff({ boardId }: { boardId: string }) {
       <button className="btn-main" disabled={action.busy}>Preview enclosure</button>
     </form>
     <Problem>{action.error}</Problem>
-    {plan && spec && <div className="mt-4 space-y-3">
-      <p>Outer tray {plan.dimensions_mm.outer_width.toFixed(2)} × {plan.dimensions_mm.outer_height.toFixed(2)} × {plan.dimensions_mm.outer_depth.toFixed(2)} mm. PCB status {plan.board_status}.</p>
+    {plan && spec && <div className="mt-4 space-y-3 border-t border-line pt-4">
+      <p className="font-mono text-sm">Outer tray {plan.dimensions_mm.outer_width.toFixed(2)} × {plan.dimensions_mm.outer_height.toFixed(2)} × {plan.dimensions_mm.outer_depth.toFixed(2)} mm. <span className="font-sans text-dim">PCB status {plan.board_status}.</span></p>
       <TrayPreview plan={plan} />
       <ul className="list-disc pl-5 text-warn">{plan.limitations.map((x) => <li key={x}>{x}</li>)}</ul>
       <details><summary>OpenSCAD source</summary><pre className="code max-h-64">{plan.source}</pre></details>

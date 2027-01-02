@@ -97,9 +97,9 @@ export function CommandPalette({ open, onClose, projects }: { open: boolean; onC
 
   return (
     <dialog ref={box} aria-label="Command palette" onCancel={(e) => { e.preventDefault(); onClose() }} onKeyDown={keys} onClick={(e) => { if (e.target === box.current) onClose() }}
-      className="m-auto mt-[12vh] w-[min(42rem,calc(100vw-2rem))] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl shadow-ink backdrop:bg-ink/75">
+      className="m-auto mt-[8dvh] max-h-[84dvh] w-[min(42rem,calc(100vw-2rem))] rounded-md border border-line bg-panel p-0 text-text shadow-2xl shadow-ink backdrop:bg-ink/75">
       {open && (
-        <div className="flex max-h-[70vh] flex-col">
+        <div className="flex max-h-[84dvh] flex-col">
           <div className="flex items-center gap-2 border-b border-line px-4 focus-within:border-accent">
             <Icon name="search" className="size-4 shrink-0 text-accent" />
             <input ref={input} autoFocus value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search commands, projects and tasks"

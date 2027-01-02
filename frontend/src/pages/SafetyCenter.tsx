@@ -58,14 +58,14 @@ function Bound({ a }: { a: Approval }) {
     ]],
   ]
   return (
-    <div className="grid gap-x-8 gap-y-4 xl:grid-cols-3">
+    <div className="grid gap-3 xl:grid-cols-3">
       {groups.map(([title, rows]) => (
-        <div key={title} className="min-w-0">
+        <section key={title} aria-label={title} className="min-w-0 rounded-md border border-line/70 bg-ink/20 p-3">
           <h4 className="mb-1 font-semibold">{title}</h4>
           <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[9rem_minmax(0,1fr)]">
             {rows.map(([k, v]) => <div key={k} className="contents"><dt className="break-words text-dim">{k}</dt><dd className={/SHA-256$|^Port|^USB/.test(k) ? 'break-all font-mono text-xs leading-5' : 'break-words'}>{v}</dd></div>)}
           </dl>
-        </div>
+        </section>
       ))}
     </div>
   )
@@ -87,7 +87,7 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
   })
   const ready = Object.keys(checklist).every((k) => ticked.includes(k)) && name.trim() === a.project_name
   return (
-    <li className="space-y-4 py-4">
+    <li className="space-y-3 py-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4">
         <h3 className="text-base font-semibold">{JOB[a.kind]}: {a.project_name}</h3>
         <div className="flex flex-wrap items-center gap-4">{isOpen(a) && <Countdown until={a.expires_at} over={changed} />}<Outcome a={a} /></div>
@@ -97,7 +97,7 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
       {isOpen(a) && <Bound a={a} />}
       {isOpen(a) && <List title="The auditor warned about this" tone="text-warn" items={a.concerns} />}
       {a.outcome === 'pending' && (
-        <div className="space-y-3 rounded-md border border-warn/60 bg-warn/10 p-4">
+        <div className="space-y-3 rounded-md border border-warn/60 bg-warn/10 p-3 sm:p-4">
           <fieldset className="space-y-2">
             <legend className="mb-1 font-semibold">Go to the bench and check each item yourself</legend>
             {Object.entries(checklist).map(([k, item]) => (
@@ -110,13 +110,13 @@ function Decide({ a, checklist, changed }: { a: Approval; checklist: Record<stri
           </fieldset>
           <Field label="Type the project's name" hint={`Exactly: ${a.project_name}`}><input value={name} autoComplete="off" maxLength={200} onChange={(e) => setName(e.target.value)} /></Field>
           {a.kind === 'monitor' && <p>Opening the port can restart the board. Its firmware then runs, so this needs the same care as loading.</p>}
-          <button type="button" className="btn-main" disabled={busy || !ready} onClick={() => send('decision', { approve: true, checklist: ticked, project_name: name })}>Approve once</button>
+          <button type="button" className="btn-main min-h-10" disabled={busy || !ready} onClick={() => send('decision', { approve: true, checklist: ticked, project_name: name })}>Approve once</button>
         </div>
       )}
       {a.outcome === 'approved' && (
-        <div className="space-y-3 rounded-md border border-warn/60 bg-warn/10 p-4">
+        <div className="space-y-3 rounded-md border border-warn/60 bg-warn/10 p-3 sm:p-4">
           <p>Nothing has started yet. Look at the bench once more, then start. Do not unplug the board while it works.</p>
-          <button type="button" className="btn-main" disabled={busy} onClick={() => send('run')}>{busy ? 'Working…' : `${JOB[a.kind]} now`}</button>
+          <button type="button" className="btn-main min-h-10" disabled={busy} onClick={() => send('run')}>{busy ? 'Working…' : `${JOB[a.kind]} now`}</button>
         </div>
       )}
       {isOpen(a) && <button type="button" className="btn" disabled={busy} onClick={() => send('decision', { approve: false })}>Reject</button>}
@@ -200,12 +200,12 @@ function Ask({ project, changed }: { project: string; changed: () => Promise<voi
           <p id="seconds-help" role="status" className="mt-1 text-warn">{!fits && 'Type a whole number from 1 to 60 to ask for listening.'}</p></div>
         <ul className="divide-y divide-line">
           {ports.data?.map((p) => (
-            <li key={p.port} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <li key={p.port} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line/70 bg-ink/20 px-3 py-3">
               <div className="min-w-0"><p className="font-medium">{p.port} {p.chip}</p><p className="break-all text-dim">{p.description} {p.vid_pid} {p.serial}</p>{p.problem && <p className="text-warn">{p.problem}</p>}</div>
               {!p.problem && (
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className="btn" disabled={busy || !project} onClick={() => ask({ kind: 'upload' }, p.port)}>Request: load firmware</button>
-                  <button type="button" className="btn" disabled={busy || !project || !fits} onClick={() => ask({ kind: 'monitor', seconds }, p.port)}>Request: listen</button>
+                  <button type="button" className="btn min-h-9" disabled={busy || !project} onClick={() => ask({ kind: 'upload' }, p.port)}>Request: load firmware</button>
+                  <button type="button" className="btn min-h-9" disabled={busy || !project || !fits} onClick={() => ask({ kind: 'monitor', seconds }, p.port)}>Request: listen</button>
                 </div>
               )}
             </li>
@@ -226,18 +226,18 @@ function BenchItem({ test, item, last, save }: { test: { do: string; expect: str
     if (bad) throw new Error('The measured number cannot be read. Correct it or empty the field. Nothing was saved')
     await save({ item, result, note, ...(value && { value: Number(value), unit }) }); setNote(''); setValue('') })
   return (
-    <li className="space-y-2 py-3">
+    <li className="space-y-2 rounded-md border border-line/70 bg-ink/20 p-3">
       <p className="font-medium">{test.do}</p>
       <p className="text-dim">Expect: {test.expect}</p>
       {last ? <Badge tone={last.result === 'passed' ? 'good' : 'bad'}><span className="whitespace-normal break-words">{last.result === 'passed' ? 'Passed' : 'Failed'}, {last.source}, {when(last.at)}. {typeof last.value === 'number' && `Measured ${last.value} ${last.unit}. `}{last.note}</span></Badge> : <Badge tone="warn" open>Not done</Badge>}
-      <div className="grid grid-cols-2 gap-3 sm:max-w-sm">
+      <div className="grid grid-cols-1 gap-3 sm:max-w-lg sm:grid-cols-2">
         <Field label="Measured number (optional)"><input type="number" step="any" value={value} onChange={(e) => { setValue(e.target.value); setBad(e.target.validity.badInput) }} /></Field>
         <Field label="Unit"><input value={unit} maxLength={12} placeholder="V" onChange={(e) => setUnit(e.target.value)} /></Field>
       </div>
       <Field label="What you saw"><input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></Field>
-      <div className="flex gap-2">
-        <button type="button" className="btn" disabled={busy} onClick={() => send('passed')}>It passed</button>
-        <button type="button" className="btn" disabled={busy} onClick={() => send('failed')}>It failed</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn min-h-9" disabled={busy} onClick={() => send('passed')}>It passed</button>
+        <button type="button" className="btn min-h-9" disabled={busy} onClick={() => send('failed')}>It failed</button>
       </div>
       <Problem>{error}</Problem>
     </li>
@@ -291,13 +291,13 @@ export function SafetyCenter() {
   const decisions = work.projects?.flatMap((p) => p.results.filter((r) => r.needs_decision).map((r) => ({ p, r }))) ?? []
   return (
     <Page art="safety" title="Safety center" about="Digital work runs by itself. A physical action needs your approval here, for exact files, one port and one board, for ten minutes, once.">
-      <div className="rounded-md border border-bad/60 bg-bad/10 px-4 py-3">
+      <div role="note" className="rounded-md border border-bad/60 bg-bad/10 px-4 py-3">
         <p className="font-semibold">A software stop does not replace a physical switch.</p>
         <p>Keep a hand switch or plug that cuts the power within reach. Dagsmith can hang, and a board keeps running without it. Dagsmith certifies nothing.</p>
       </div>
       <Problem retry={() => { void projects.reload(); void reload() }}>{projects.error ?? error}</Problem>
-      <Panel title="Waiting for you now" className={open.length ? 'border-warn/60' : ''}>
-        <p className="text-dim">Each approval covers exactly the values shown, works once and ends after 10 minutes. If anything changes, it is void.</p>
+      <Panel title="Waiting for you now" action={<span className="font-mono text-xs text-dim">{open.length} open</span>} className={open.length ? 'border-warn/60' : ''}>
+        <p className="max-w-prose text-sm text-dim">Each approval covers exactly the values shown, works once and ends after 10 minutes. If anything changes, it is void.</p>
         {!data && !error && <div className="mt-3"><Loading what="Loading requests" /></div>}
         {data && !open.length && <p className="mt-3"><Badge tone="good">No physical action waits for you</Badge></p>}
         <ul className="divide-y divide-line">{data && [...open, ...ended].map((a) => <Decide key={a.id} a={a} checklist={data.checklist} changed={changed} />)}</ul>
@@ -308,13 +308,13 @@ export function SafetyCenter() {
           </div>
         )}
       </Panel>
-      <div className="grid items-start gap-5 xl:grid-cols-2">
-        <div className="min-w-0 space-y-5">
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <div className="min-w-0 space-y-4">
           <Field label="Project" hint="For a new request and for the bench tests"><select value={project} onChange={(e) => setChosen(e.target.value)}>{projects.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
           <Ask project={project} changed={changed} />
           {project && <ProjectBench key={project} id={project} />}
         </div>
-        <div className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-4">
           {data && <History approvals={data.approvals} checklist={data.checklist} />}
           <Problem>{events.error}</Problem>
           <Events data={events.data} />

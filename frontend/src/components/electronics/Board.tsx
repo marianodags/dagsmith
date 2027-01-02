@@ -72,11 +72,11 @@ function One({ id }: { id: string }) {
   const { drc, board } = made
   return (
     <Panel title={`${made.project}, ${when(made.created_at)}`} action={<State status={made.status} />}>
-      <div className="space-y-5">
+      <div className="space-y-4">
         <p className="rounded-md border border-warn/50 bg-warn/10 px-3 py-2 font-medium text-warn">Not for ordering before a person checked it.</p>
         {!made.approved && <p className="text-warn">{made.circuit_version === null ? 'This is Dagsmith’s own reference design. Nobody has approved its circuit.' : `The circuit behind this board (version ${made.circuit_version}) was not approved when the board was made.`}</p>}
         <p>{board.width_mm} x {board.height_mm} mm. {made.routed} of {made.nets} nets are routed. {drc.errors.length} errors, {drc.warnings.length} warnings and {drc.unconnected} open connections in the check by {made.version}.</p>
-        <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
           <Picture made={made} />
           <div><h3 className="font-semibold">Files</h3><Files made={made} /></div>
         </div>
@@ -107,8 +107,8 @@ export function Board({ projectId }: { projectId?: string }) {
   const shown = chosen ?? boards?.[0]?.id
   return (
     <div className="space-y-5">
-      <Panel title="Make a board">
-        <p className="mb-3 text-dim">Dagsmith places and routes the newest circuit of a project, or one of its own designs. KiCad checks the result. This takes one to two minutes.</p>
+      <Panel title="Make a board" action={<span className="text-xs text-dim">Generated output · KiCad rule check</span>}>
+        <p className="mb-3 max-w-prose text-sm text-dim">Dagsmith places and routes the newest circuit of a project, or one of its own designs. KiCad checks the result. This takes one to two minutes.</p>
         <form onSubmit={make} className="flex flex-wrap items-end gap-3">
           <Field label="Circuit"><select name="project">{projectId
             ? <option value={projectId}>{projects?.find((p) => p.id === projectId)?.name ?? projectId}</option>
@@ -121,7 +121,7 @@ export function Board({ projectId }: { projectId?: string }) {
       <Problem retry={list.reload}>{list.error}</Problem>
       {shown && <One key={shown} id={shown} />}
       {boards && (!boards.length ? <Empty>No board is made yet.</Empty> : (
-        <Panel title={projectId ? 'Project boards' : 'All boards'}><Table caption="" head={['Made', 'Project', 'State', 'Nets routed', 'Circuit']} rows={boards.map((b) => [
+        <Panel title={projectId ? 'Project boards' : 'All boards'} action={<span className="text-xs text-dim">{boards.length} generated</span>}><Table caption="" head={['Made', 'Project', 'State', 'Nets routed', 'Circuit']} rows={boards.map((b) => [
           <button type="button" className="link text-left" aria-current={b.id === shown || undefined} onClick={() => choose(b.id)}>{when(b.created_at)}</button>, b.project, <State status={b.status} />, `${b.routed} of ${b.nets}`, `${b.circuit_version === null ? 'Reference design' : `Version ${b.circuit_version}`}${b.approved ? '' : ', not approved'}`])} /></Panel>
       ))}
     </div>

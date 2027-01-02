@@ -48,10 +48,9 @@ cd dagsmith
 uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 npm --prefix frontend ci
-npm --prefix frontend run build
 ```
 
-If Python 3.11 is not installed, uv can download it. This requires an internet connection. After installation, run start.cmd from the project folder and keep its terminal window open. The private start link contains an access token; do not share it.
+If Python 3.11 is not installed, uv can download it. This requires an internet connection. After installation, double-click `start.cmd` from the project folder. It builds the frontend, starts the backend, and opens the private local link in your browser. Keep the terminal window open. The private start link contains an access token; do not share it.
 
 ### Optional programs
 

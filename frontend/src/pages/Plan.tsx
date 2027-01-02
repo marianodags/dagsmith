@@ -86,7 +86,7 @@ export function TaskRow({ t, agents, retry }: { t: Task; agents?: Agent[]; retry
   const { busy, error, run } = useAction()
   const needs = t.needs.filter((n) => n !== 'plan' && n !== 'intent')
   return (
-    <div className="space-y-1">
+    <div className="space-y-1 rounded-md border border-line/70 bg-ink/25 p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <p className="min-w-0 break-words font-medium">{/^T\d/.test(t.key) && <span className="text-dim">{t.key} </span>}{t.title}</p>
         <TaskBadge status={t.status} />
@@ -121,11 +121,14 @@ export function PlanTab({ project, tasks, agents, artifacts, selected, select, r
   const old = (a: Artifact) => tasks.length > 0 && !!a.task_id && !tasks.some((t) => t.id === a.task_id)
   const chosen = tasks.find((t) => t.id === selected)
   const result = chosen && artifacts.find((a) => a.task_id === chosen.id)
+  const completed = tasks.filter((t) => t.status === 'succeeded').length
+  const running = tasks.filter((t) => t.status === 'running').length
+  const blocked = tasks.filter((t) => t.status === 'failed' || t.status === 'blocked').length
   if (!tasks.length && !brief && !plan) return <Empty>No plan yet. Dagsmith reads your description and writes requirements, tasks and risks.</Empty>
   return (
     <div className="space-y-5">
       {tasks.length > 0 && (
-        <Panel title="Workflow" action={<span className="text-dim">Choose a task to see its details</span>}>
+        <Panel title="Workflow" action={<span className="text-xs text-dim">{completed} of {tasks.length} done{running ? ` · ${running} running` : ''}{blocked ? ` · ${blocked} need attention` : ''}</span>}>
           <WorkflowGraph tasks={tasks} agents={agents} selected={selected} onSelect={(t) => select(t.id === selected ? undefined : t.id)} />
           <div aria-live="polite">
             {chosen && (
@@ -138,7 +141,7 @@ export function PlanTab({ project, tasks, agents, artifacts, selected, select, r
       )}
       <div className="grid items-start gap-5 xl:grid-cols-2">
         {tasks.length > 0 && (
-          <Panel title="Tasks">
+          <Panel title={`Tasks · ${tasks.length}`}>
             <ul className="divide-y divide-line">{tasks.map((t) => <li key={t.id} className="py-3"><TaskRow t={t} agents={agents} retry={retry} /></li>)}</ul>
           </Panel>
         )}

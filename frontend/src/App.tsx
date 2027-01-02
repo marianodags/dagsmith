@@ -75,7 +75,7 @@ function Shell() {
     addEventListener('keydown', keys)
     return () => removeEventListener('keydown', keys)
   }, [open])
-  useLayoutEffect(() => { document.documentElement.dataset.page = page || 'command' }, [page]) // index.css gives each page its color
+  useLayoutEffect(() => { document.documentElement.dataset.page = page || 'command' }, [page])
   useEffect(() => {
     setOpen(false)
     const main = document.getElementById('main')!
@@ -95,7 +95,7 @@ function Shell() {
   return (
     <div className="flex h-dvh flex-col lg:flex-row">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-raised focus:p-3" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}>Skip to the content</a>
-      <aside className={`flex shrink-0 flex-col border-line bg-side/85 transition-[width] max-lg:border-b lg:border-r ${narrow ? 'lg:w-16' : 'lg:w-56'}`}>
+      <aside className={`flex max-h-[45dvh] shrink-0 flex-col border-line bg-side/95 transition-[width] max-lg:border-b lg:max-h-none lg:border-r ${narrow ? 'lg:w-16' : 'lg:w-56'}`}>
         <div className="flex h-12 items-center justify-between gap-2 px-4">
           <a href="#/" className="flex items-center gap-2.5 font-display text-xl font-semibold tracking-wide" aria-label="Dagsmith, to the command center">
             <svg aria-hidden viewBox="0 0 24 24" className="size-6 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.75"><path d="M12 2l8.700 5v10L12 22l-8.700-5V7z" /><path d="M8.500 7.500H11a4.500 4.500 0 0 1 0 9H8.500z" /></svg>
@@ -103,7 +103,7 @@ function Shell() {
           </a>
           <button type="button" className="btn-quiet lg:hidden" aria-expanded={open} aria-controls="nav" onClick={() => setOpen(!open)}><Icon name={open ? 'close' : 'menu'} />Menu</button>
         </div>
-        <nav id="nav" aria-label="Main" className={`flex-1 space-y-3 overflow-y-auto p-2 ${open ? 'max-lg:block' : 'max-lg:hidden'} lg:block`}>
+        <nav id="nav" aria-label="Main navigation" className={`min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-2 ${open ? 'max-lg:block' : 'max-lg:hidden'} lg:block`}>
           {NAV_GROUPS.map((group) => (
             <div key={group} role="group" aria-labelledby={`nav-group-${group.toLowerCase()}`}>
               <p id={`nav-group-${group.toLowerCase()}`} className={`label mb-1 px-3 text-[0.65rem] tracking-widest uppercase ${narrow ? 'lg:sr-only' : ''}`}>{group}</p>

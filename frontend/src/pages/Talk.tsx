@@ -66,8 +66,8 @@ function Entry({ m, busy, canRead, onConfirm, onRead, onAgain }: {
   const rules = m.source.startsWith('fixed rules')
   const byModel = !mine && !!m.source && !rules
   return (
-    <li className={`grid gap-x-4 gap-y-1 border-l-2 px-3 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] ${m.proposal === 'open' ? 'border-l-warn bg-warn/5' : mine ? 'border-l-line bg-raised/50' : byModel ? 'border-l-teal' : 'border-l-accent'}`}>
-      <div className="text-xs">
+    <li className={`grid gap-x-4 gap-y-2 border-l-2 px-3 py-3 sm:grid-cols-[8.5rem_minmax(0,1fr)] ${m.proposal === 'open' ? 'border-l-warn bg-warn/5' : mine ? 'border-l-line bg-raised/35' : byModel ? 'border-l-teal' : 'border-l-accent'}`}>
+      <div className="space-y-1 text-xs">
         <p className="text-sm font-medium">{mine ? (m.spoken ? 'You, spoken' : 'You') : 'Dagsmith'}</p>
         {byModel && <p className="text-teal">Written by a model</p>}
         {m.proposal === 'open' && <Badge tone="warn" open>Proposal</Badge>}
@@ -191,16 +191,16 @@ export function Talk({ projectId }: { projectId?: string }) {
 
   return (
     // The height is the window without the top bar, the padding and, on a small screen, the menu bar.
-    <div className="flex h-[calc(100dvh-8.5rem)] flex-col gap-3 lg:h-[calc(100dvh-6rem)]">
+    <div className="flex h-[calc(100dvh-8.5rem)] min-h-[30rem] flex-col gap-3 lg:h-[calc(100dvh-6rem)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1>Assistant</h1>
+        <div><h1>AI Copilot</h1><p className="text-xs text-dim">Project-aware engineering assistance</p></div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-quiet" aria-expanded={side.chats} onClick={() => fold('chats')}>Conversations</button>
-          <button type="button" className="btn-quiet" aria-expanded={side.facts} onClick={() => fold('facts')}>Project facts</button>
+          <button type="button" className="btn-quiet min-h-9" aria-expanded={side.chats} onClick={() => fold('chats')}>Conversations</button>
+          <button type="button" className="btn-quiet min-h-9" aria-expanded={side.facts} onClick={() => fold('facts')}>Project facts</button>
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 min-[1440px]:flex-row">
-        {side.chats && <Panel title="Conversations" className="shrink-0 overflow-y-auto max-[1440px]:max-h-56 min-[1440px]:w-56"
+      <div className="flex min-h-0 flex-1 flex-col gap-3 min-[1440px]:flex-row">
+        {side.chats && <Panel title="Conversations" className="min-w-0 shrink-0 overflow-y-auto max-[1440px]:max-h-56 min-[1440px]:w-56"
           action={<button type="button" className="btn" disabled={busy} onClick={() => { speech.cancel(); setStopped(''); keep({ chat: undefined, messages: [] }) }}>New</button>}>
           <Problem retry={() => void chats.reload()}>{chats.error}</Problem>
           {!chats.data && !chats.error && <Loading what="Loading conversations" />}
@@ -213,7 +213,7 @@ export function Talk({ projectId }: { projectId?: string }) {
           </ul>
         </Panel>}
 
-        <Panel title="Conversation" className="flex min-h-96 flex-1 flex-col" action={
+        <Panel title="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col" action={
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span role="status">{speech.state !== 'idle' && <Badge tone="accent" live>{speech.state === 'preparing' ? 'Preparing voice' : 'Speaking'}</Badge>}</span>
             {speech.state === 'preparing' && <span className="text-xs text-dim">The first time can take 10 seconds</span>}
@@ -226,7 +226,7 @@ export function Talk({ projectId }: { projectId?: string }) {
             <button type="button" className="btn" disabled={stopping.busy} title={name ? `Stops the running work on ${name}` : 'Stops all running work'} onClick={stop}><Icon name="stop" />Stop work</button>
           </div>}>
             {projectId && projects.data && !projects.data.some((p) => p.id === projectId) && <p role="status" className="text-warn">This project is unavailable. Choose a project to continue.</p>}
-            <div ref={log} role="log" aria-label="Messages" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
+            <div ref={log} role="log" aria-label="Messages" aria-relevant="additions text" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto rounded-md border border-line/70 bg-ink/25 p-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             {messages.length === 0 && (
               <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 py-2 text-center">
                 <Orb mood={mic.state === 'recording' ? 'listening' : busy || mic.state === 'writing' ? 'thinking' : speech.state !== 'idle' ? 'speaking' : 'ready'} />
@@ -280,7 +280,7 @@ export function Talk({ projectId }: { projectId?: string }) {
           </form>
         </Panel>
 
-        {side.facts && <Panel title="Project facts" className="shrink-0 overflow-y-auto max-[1440px]:max-h-56 min-[1440px]:w-72"><ProjectFacts id={project} /></Panel>}
+        {side.facts && <Panel title="Project facts" className="min-w-0 shrink-0 overflow-y-auto max-[1440px]:max-h-56 min-[1440px]:w-72"><ProjectFacts id={project} /></Panel>}
       </div>
     </div>
   )

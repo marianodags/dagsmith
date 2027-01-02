@@ -133,10 +133,15 @@ export function Testing() {
   return (
     <Page art="testing" title="Simulation and tests" about="What was calculated, simulated, tested and audited in every active project. Only a bench test is done on the real thing, and only you can report it."
       action={<><a className="btn" href="#/safety">Report a bench test</a></>}>
-      {started.length > 1 && <div className="max-w-sm"><Field label="Project"><select value={only} onChange={(e) => setOnly(e.target.value)}><option value="">All projects</option>{started.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field></div>}
+      {started.length > 1 && <section aria-label="Filter validation results" className="flex flex-wrap items-end gap-3 rounded-md border border-line bg-panel/60 p-3">
+        <div className="min-w-48 flex-1 sm:max-w-sm"><Field label="Project"><select value={only} onChange={(e) => setOnly(e.target.value)}><option value="">All projects</option>{started.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field></div>
+        {only && <button type="button" className="btn-quiet min-h-9" onClick={() => setOnly('')}>Clear filter</button>}
+        <p role="status" className="ml-auto text-xs text-dim">Showing {shown.length} of {started.length} projects</p>
+      </section>}
       <Problem retry={() => void reload()}>{error}</Problem>
       {!projects ? !error && <Loading what="Loading projects" /> : !started.length && <Empty action={<a className="btn" href="#/projects">Open projects</a>}>No project has a plan yet. Plan one, and its simulations and tests appear here.</Empty>}
-      <div className="space-y-5">{shown.map((p) => <ProjectTests key={p.id} p={p} />)}</div>
+      {projects && started.length > 0 && shown.length === 0 && <Empty action={<button type="button" className="btn" onClick={() => setOnly('')}>Show all projects</button>}>No project matches this filter.</Empty>}
+      <div className="space-y-4">{shown.map((p) => <ProjectTests key={p.id} p={p} />)}</div>
     </Page>
   )
 }

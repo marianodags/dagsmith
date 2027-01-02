@@ -27,7 +27,7 @@ const limits = (l: Limits = {}) => [l.seconds && `${l.seconds} s`, l.memory_mb &
 const STATUS: Record<Run['status'], [string, Tone]> = {
   ran: ['Ran to the end', 'accent'], failed: ['Failed', 'bad'], timed_out: ['Stopped: it took too long', 'bad'], out_of_memory: ['Stopped: it used too much memory', 'bad'], refused: ['Refused, nothing was run', 'warn'],
 }
-const statusText = (r: Run) => (r.status === 'ran' && r.what === 'tests' ? 'Test run ended, exit code 0' : STATUS[r.status]?.[0] ?? words(String(r.status)))
+const statusText = (r: Run) => (r.status === 'ran' && r.what === 'tests' ? 'Test command finished' : STATUS[r.status]?.[0] ?? words(String(r.status)))
 
 const FIX = '\n\n--- Fix this version ---\n', OUTPUT_LIMIT = 6000
 /** The first request, then this version's code and what its run said. An older fix is cut off, so the text does not grow with every round. */
@@ -50,10 +50,10 @@ function Waiting({ children }: { children: string }) {
 function SandboxLine({ box }: { box: ReturnType<typeof useLoad<Sandbox>> }) {
   const { data, error, reload } = box
   return (
-    <section aria-label="Sandbox" className="panel space-y-2">
+    <section aria-label="Sandbox" className="panel space-y-2 border-accent/40 bg-panel">
       <Problem retry={reload}>{error}</Problem>
       {!data ? !error && <Loading what="Checking the sandbox" lines={1} /> : <>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><Badge tone={data.ready ? 'accent' : 'warn'} open={!data.ready}>{data.ready ? 'Sandbox ready' : 'Sandbox not ready'}</Badge><span className="text-dim">Limits of a run: {limits(data.limits)}</span></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><Badge tone={data.ready ? 'accent' : 'warn'} open={!data.ready}>{data.ready ? 'Sandbox ready' : 'Sandbox not ready'}</Badge><span className="text-dim">Per-run limits: <span className="font-mono text-xs">{limits(data.limits)}</span></span></div>
         {data.detail && <p className="break-words">{data.detail}</p>}
         {!data.ready && <>
           {data.command && <><p>Run this in a terminal on this PC. Dagsmith does not run it for you.</p><div className="code"><Copyable text={data.command} what="command" /></div></>}
@@ -129,7 +129,7 @@ function Programs() {
 function RunCard({ run, fix }: { run: Run; fix?: () => void }) {
   return (
     <li className="card space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line pb-2">
         <p className="flex min-w-0 flex-wrap gap-x-4"><Badge tone={STATUS[run.status]?.[1] ?? 'dim'} open={run.status !== 'ran'}><span className="whitespace-normal">{statusText(run)}</span></Badge>
           <span>{run.what === 'tests' ? 'Tests' : 'Program'}</span><span className="text-dim">{run.exit_code === null ? 'No exit code' : `Exit code ${run.exit_code}`}, {+run.seconds.toFixed(2)} s, {when(run.started_at)}</span></p>
         {fix && <button type="button" className="btn" onClick={fix}>Ask for a fix</button>}
@@ -162,13 +162,15 @@ function One({ id, box }: { id: string; box: ReturnType<typeof useLoad<Sandbox>>
       {form && <ProgramForm start={form} close={() => setForm(undefined)} />}
       <Panel title="Program" action={!form && <button type="button" className="btn" onClick={() => setForm({ parent: p, request: p.request, files: names.map((name) => ({ name, text: p.files[name] })) })}>Change it</button>}>
         <div className="space-y-4">
-          <Facts rows={[['Written by', writer(p.author)], ['When', when(p.created_at)], ...(project ? [['Project', project.name] as [string, string]] : []), ...(p.parent_id ? [['Made from', <a className="link" href={at(p.parent_id)}>The version before</a>] as [string, ReactNode]] : []), ['SHA-256', <Copyable text={p.sha256} what="hash of this version" />]]} />
+        <Facts rows={[['Written by', writer(p.author)], ['When', when(p.created_at)], ...(project ? [['Project', project.name] as [string, string]] : []), ...(p.parent_id ? [['Made from', <a className="link" href={at(p.parent_id)}>The version before</a>] as [string, ReactNode]] : []), ['SHA-256', <Copyable text={p.sha256} what="hash of this version" />]]} />
           <details open={p.request.length < 600}><summary className="font-semibold">What it must do</summary><p className="mt-1 whitespace-pre-wrap break-words">{p.request}</p></details>
           <List title="Notes" items={p.notes} />
-          <Tabs label="Files" value={file} onChange={setFile} tabs={names.map((n) => ({ id: n, label: n, content: <pre className="code max-h-[70vh]" tabIndex={0} role="group" aria-label={`Text of ${n}`}>{p.files[n] ? colored(p.files[n], n) : <span className="text-dim">This file is empty.</span>}</pre> }))} />
+          <div className="overflow-hidden rounded-md border border-line bg-ink/30 p-2">
+            <Tabs label="Program files" value={file} onChange={setFile} tabs={names.map((n) => ({ id: n, label: n, content: <pre className="code max-h-[70vh]" tabIndex={0} role="group" aria-label={`Text of ${n}`}>{p.files[n] ? colored(p.files[n], n) : <span className="text-dim">This file is empty.</span>}</pre> }))} />
+          </div>
         </div>
       </Panel>
-      <Panel title="Run it">
+      <Panel title="Run in sandbox" action={<span className="text-xs text-dim">Locked container · no network</span>}>
         <div className="space-y-3">
           <p className="max-w-prose">Read the files first. This version runs only in the locked container on this PC, without network. Tests that the same model wrote are weak proof: when they pass, the program can still be wrong.</p>
           <div className="flex flex-wrap gap-2">
@@ -180,7 +182,7 @@ function One({ id, box }: { id: string; box: ReturnType<typeof useLoad<Sandbox>>
           <Problem>{action.error}</Problem>
         </div>
       </Panel>
-      <Panel title="Results">
+      <Panel title={`Results · ${p.runs.length}`}>
         {p.runs.length ? <ul aria-label="Results, newest first" className="space-y-3">{p.runs.map((r) => <RunCard key={r.id} run={r} fix={!form && r.status !== 'ran' && r.status !== 'refused' ? () => setForm({ parent: p, request: fixRequest(p, r) }) : undefined} />)}</ul> : <Empty>This version was never run.</Empty>}
         {p.runs.length === 20 && <p className="mt-2 text-dim">Only the newest 20 results are shown.</p>}
       </Panel>

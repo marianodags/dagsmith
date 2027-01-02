@@ -42,7 +42,7 @@ function Chart({ s }: { s: Scenario }) {
   const x = (t: number) => (t / end) * W
   const width = Math.max(W / s.series.length, 2)
   return (
-    <figure>
+    <figure className="min-w-0 rounded-md border border-line bg-ink/25 p-2 sm:p-3">
       <svg viewBox={`0 0 ${W} 170`} className="w-full max-w-4xl rounded border border-line bg-ink" role="img"
         aria-label={`${s.title}: invented soil moisture over ${span(end)}. The pump ran ${s.runs} times, ${s.pump_s} seconds in all, and it ended ${s.end.toLowerCase()}.`}>
         {[0, 50, 100].map((v) => <line key={v} x1={0} x2={W} y1={110 - v} y2={110 - v} className="stroke-line" strokeWidth={1} />)}
@@ -63,7 +63,7 @@ function Chart({ s }: { s: Scenario }) {
 }
 
 const Assumptions = ({ items }: { items: Assumption[] }) => (
-  <details>
+    <details className="rounded-md border border-line/70 px-3 py-2">
     <summary className="cursor-pointer font-semibold">Assumptions, all invented ({items.length})</summary>
     <Table caption="" head={['Assumption', 'Value', 'Unit']} rows={items.map((a) => [<span className="font-normal">{a.meaning ?? a.name}</span>, a.value, a.unit])} />
   </details>
@@ -73,21 +73,21 @@ const Help = ({ children }: { children: string }) => (children ? <p className="t
 
 function EdaView({ c }: { c: Eda }) {
   return (
-    <div className="space-y-2">
+    <section aria-label="KiCad design rule check" className="min-w-0 space-y-2 rounded-md border border-line bg-panel/60 p-3">
       <h3 className="font-semibold">KiCad files</h3>
       <p className={c.status === 'checked' ? '' : 'text-warn'}>{c.summary}</p>
       <Help>{c.help}</Help>
       <List title="Files in the project folder" items={c.files.map((f) => <Copyable text={f} what="file path" />)} />
       <List title={`What ${c.tool} says`} tone="text-warn" items={c.violations.map((v) => <><b>{v.severity}</b> {v.text}. <span className="text-dim">{v.where.join(', ')}</span></>)} />
       <List title="Limits" items={c.limits} />
-    </div>
+    </section>
   )
 }
 
 export const SorterSimulationView = ({ c }: { c: SorterSimulation }) => (
-  <div className="space-y-5">
+  <div className="space-y-4">
     <h3 className="font-semibold">Firmware logic in the digital twin</h3>
-    <p className="rounded border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
+    <p className="rounded-md border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
     <List title="Result" items={c.findings} />
     <Table caption="All situations, simulated" head={['Situation', 'Expected', 'Checks', 'Fault codes', 'Noticed after']} rows={c.scenarios.map((s) => [
       s.name, s.expect,
@@ -105,10 +105,10 @@ export function SimulationView({ c }: { c: Simulation }) {
   const [id, setId] = useState(c.scenarios[0].id)
   const s = c.scenarios.find((x) => x.id === id) ?? c.scenarios[0]
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="space-y-4">
         <h3 className="font-semibold">Firmware logic with invented soil</h3>
-        <p className="rounded border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
+        <p className="rounded-md border border-warn/60 bg-warn/10 p-3">{c.simulated_logic}</p>
         <List title="Look at this" tone="text-warn" items={c.findings} />
         <Table caption="All situations" head={['Situation', 'Runs', 'Longest run', 'Pump time', 'Water', 'Rules', 'It ended']} rows={c.scenarios.map((x) => {
           const broken = x.properties.filter((p) => !p.passed).length
@@ -126,14 +126,14 @@ export function SimulationView({ c }: { c: Simulation }) {
         <Assumptions items={c.assumptions} />
         <List title="Not simulated" tone="text-warn" items={c.not_simulated} />
       </div>
-      <div className="space-y-2">
+      <section aria-label="Pump switch circuit" className="min-w-0 space-y-2 rounded-md border border-line bg-panel/60 p-3">
         <h3 className="font-semibold">Pump switch circuit</h3>
         <p className={c.circuit.status === 'ran' ? '' : 'text-warn'}>{c.circuit.summary}</p>
         <Help>{c.circuit.help}</Help>
         <Checks title={`Checks by ${c.circuit.tool}`} checks={c.circuit.checks} />
         <Assumptions items={c.circuit.assumptions} />
         <List title="Not in this model" items={c.circuit.not_modelled} />
-      </div>
+      </section>
       <EdaView c={c.kicad} />
     </div>
   )

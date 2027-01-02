@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { call, TOKEN, useLoad, type Project } from '../../api'
-import { Badge, Empty, Loading, Panel, Problem, useAction, useNotify } from '../../ui'
+import { Badge, Empty, Field, Loading, Panel, Problem, useAction, useNotify } from '../../ui'
 import { Table } from '../Table'
 import { Inputs, RunView } from './RunView'
 import type { Analysis, Measure, Run } from './types'
@@ -79,37 +79,37 @@ function ProjectStudio({ id, profiles, designId }: { id: string; profiles: Recor
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
   })
   const profile = profiles[spec.board]
-  return <div className="space-y-4">
-    <Panel title="Button and LED reference">
-      <fieldset disabled={action.busy} className="space-y-3">
-        <label className="block">Board
-          <select className="block" value={spec.board} onChange={(e) => {
+  return <div className="space-y-3">
+    <Panel title="Button and LED reference" action={<span className="text-xs text-dim">Digital checks · no compiler run</span>}>
+      <fieldset disabled={action.busy} className="grid gap-3 sm:grid-cols-2">
+        <Field label="Board profile">
+          <select value={spec.board} onChange={(e) => {
             const p = profiles[e.target.value]
             change({ ...spec, board: e.target.value, led_pin: p.default_led, button_pin: p.default_button })
           }}>{Object.entries(profiles).map(([key, p]) => <option key={key} value={key}>{p.name}</option>)}</select>
-        </label>
-        <p className="text-dim">{profile.limits} <a className="link" href={profile.source}>Board documentation</a></p>
-        {(['led_pin', 'button_pin'] as const).map((field) => <label key={field} className="block">{field === 'led_pin' ? 'LED pin' : 'Button pin'}
-          <select className="block" value={spec[field]} onChange={(e) => change({ ...spec, [field]: e.target.value })}>
+        </Field>
+        <p className="self-end text-sm text-dim">{profile.limits} <a className="link" href={profile.source}>Board documentation</a></p>
+        {(['led_pin', 'button_pin'] as const).map((field) => <Field key={field} label={field === 'led_pin' ? 'LED pin' : 'Button pin'}>
+          <select value={spec[field]} onChange={(e) => change({ ...spec, [field]: e.target.value })}>
             {Object.keys(profile.pins).map((pin) => <option key={pin} value={pin}>{pin}</option>)}
           </select>
-        </label>)}
-        <label className="block">Series resistor (ohms)
-          <input className="block" type="number" min={100} max={10000} value={spec.resistor_ohms}
+        </Field>)}
+        <Field label="Series resistor (ohms)">
+          <input type="number" min={100} max={10000} value={spec.resistor_ohms}
             onChange={(e) => change({ ...spec, resistor_ohms: Number(e.target.value) })} />
-        </label>
-        <button type="button" className="btn" onClick={preview}>Check design</button>
+        </Field>
+        <div className="flex items-end"><button type="button" className="btn-main" disabled={action.busy} onClick={preview}>{action.busy ? 'Checking…' : 'Check design'}</button></div>
       </fieldset>
-      {result && <div className="mt-4 space-y-3"><Result result={result} />
+      {result && <div className="mt-4 space-y-3 border-t border-line pt-4"><Result result={result} />
         {result.passed && <button type="button" className="btn-main" disabled={action.busy} onClick={save}>Save project version</button>}
       </div>}
       <Problem>{action.error}</Problem>
     </Panel>
-    <Panel title="Saved versions">
+    <Panel title="Saved versions" action={<span className="text-xs text-dim">Generated references</span>}>
       <Problem retry={() => void list.reload()}>{list.error}</Problem>
       {!list.data && !list.error && <Loading what="Loading versions" />}
       {list.data?.length === 0 && <Empty>No studio designs saved for this project.</Empty>}
-      {list.data?.map((d) => <details key={d.id} open={d.id === designId || undefined} className="border-t border-line py-2">
+      {list.data?.map((d) => <details key={d.id} open={d.id === designId || undefined} className="border-t border-line py-2.5">
         <summary>Version {d.version} · {profiles[d.snapshot.spec.board]?.name ?? d.snapshot.spec.board}</summary>
         <Result result={d.snapshot} />
         <button type="button" className="btn mt-2" disabled={action.busy} onClick={() => download(d)}>Download project pack</button>
@@ -123,9 +123,9 @@ function StudioHome({ initialProject = '', designId }: { initialProject?: string
   const profiles = useLoad<Record<string, Profile>>('/studio/profiles')
   const projects = useLoad<Project[]>('/projects?archived=false')
   const [id, setId] = useState(initialProject)
-  return <div className="space-y-4">
+  return <div className="space-y-3">
     <Panel title="Embedded studio">
-      <p className="text-dim">Create a versioned digital reference design in an existing project.</p>
+      <p className="mb-3 text-sm text-dim">Create a versioned digital reference design in an existing project. It is a starting point for review, not a validated physical design.</p>
       <Problem retry={() => { void profiles.reload(); void projects.reload() }}>{profiles.error ?? projects.error}</Problem>
       {projects.data && !projects.data.length && <Empty>Create a project first.</Empty>}
       {projects.data && !!projects.data.length && <label className="block">Project

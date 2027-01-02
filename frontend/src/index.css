@@ -1,8 +1,6 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/inter/wght.css';
 @import '@fontsource-variable/jetbrains-mono/wght.css';
-@import '@fontsource/chakra-petch/500.css';
-@import '@fontsource/chakra-petch/600.css';
 
 /* Every color, font and radius of Dagsmith is here. Components use the names, never a hex value. */
 @theme {
@@ -21,14 +19,14 @@
   --color-warn: #f5b84b;
   --color-bad: #f16d75;
   --font-sans: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
-  --font-display: 'Chakra Petch', 'Inter Variable', 'Segoe UI', sans-serif;
+  --font-display: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'Cascadia Code', Consolas, monospace;
   --animate-pulse-slow: pulse 2s ease-in-out infinite;
-  --animate-rise: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  --animate-rise: rise 0.16s ease-out backwards;
   --animate-sweep: sweep 2.2s linear infinite;
   --animate-flow: flow 6s linear infinite;
   @keyframes flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes rise { from { opacity: 0; } }
   @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
 }
 
@@ -37,31 +35,9 @@
   --hue-command: #20c8e8; --hue-projects: #9aaeff; --hue-workspace: #20c8e8; --hue-electronics: #60d2e6; --hue-testing: #86a8ff;
   --hue-microfactory: #83b8e8; --hue-components: #71d4d0; --hue-agents: #a7aafa; --hue-knowledge: #7fe3ff; --hue-assistant: #9faaff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc; --hue-academic: #9bbce8;
 }
-:root[data-page='projects'] { --color-accent: var(--hue-projects); }
-:root[data-page='electronics'] { --color-accent: var(--hue-electronics); }
-:root[data-page='microfactory'] { --color-accent: var(--hue-microfactory); }
-:root[data-page='components'] { --color-accent: var(--hue-components); }
-:root[data-page='testing'] { --color-accent: var(--hue-testing); }
-:root[data-page='agents'] { --color-accent: var(--hue-agents); }
-:root[data-page='knowledge'] { --color-accent: var(--hue-knowledge); }
-:root[data-page='assistant'] { --color-accent: var(--hue-assistant); }
-:root[data-page='safety'] { --color-accent: var(--hue-safety); }
-:root[data-page='settings'] { --color-accent: var(--hue-settings); }
-:root[data-page='academic'] { --color-accent: var(--hue-academic); }
-
 @layer base {
   html { color-scheme: dark; scrollbar-color: var(--color-line) transparent; }
   body { @apply bg-ink text-text font-sans text-sm leading-relaxed break-words; }
-  /* Blueprint paper: a fine and a coarse grid, lit from the top. */
-  body {
-    background-image:
-      radial-gradient(60rem 32rem at 78% -8%, color-mix(in srgb, var(--color-accent) 14%, transparent), transparent 70%),
-      radial-gradient(40rem 26rem at 8% 108%, color-mix(in srgb, var(--color-violet) 10%, transparent), transparent 70%),
-      linear-gradient(color-mix(in srgb, var(--color-line) 26%, transparent) 1px, transparent 1px),
-      linear-gradient(90deg, color-mix(in srgb, var(--color-line) 26%, transparent) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 2.5rem 2.5rem, 2.5rem 2.5rem;
-    background-attachment: fixed;
-  }
   h1 { @apply font-display text-3xl font-semibold; }
   h2 { @apply font-display text-base font-semibold; }
   button, select, summary { @apply cursor-pointer; }
@@ -75,9 +51,9 @@
   .btn { @apply inline-flex items-center justify-center gap-2 rounded-md border border-line bg-raised px-3 py-1.5 font-medium transition-colors hover:border-accent; }
   .btn-main { @apply inline-flex items-center justify-center gap-2 rounded-md bg-accent px-4 py-1.5 font-semibold text-ink transition hover:brightness-110; }
   .btn-quiet { @apply inline-flex items-center justify-center gap-2 rounded-md px-2 py-1.5 text-dim transition-colors hover:bg-raised hover:text-text; }
-  .panel { @apply relative rounded-lg border border-line bg-panel/95 p-4; }
-  .card { @apply rounded-lg border border-line bg-ink/50 p-3.5 transition; }
-  a.card { @apply hover:-translate-y-0.5 hover:border-accent/60 hover:bg-raised/60; }
+  .panel { @apply relative rounded-md border border-line bg-panel/95 p-4; }
+  .card { @apply rounded-md border border-line bg-ink/50 p-3.5 transition-colors; }
+  a.card { @apply hover:border-accent/60 hover:bg-raised/60; }
   .link { @apply text-accent hover:underline; }
   p .link { @apply underline underline-offset-2; } /* inside a sentence, color alone is not enough */
   .label { @apply text-xs font-medium text-dim; }

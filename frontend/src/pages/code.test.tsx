@@ -116,7 +116,7 @@ test('every status in plain words, and output is text, never HTML', async () => 
     { ...run, id: 'c', status: 'out_of_memory', exit_code: 137 }, { ...run, id: 'd', status: 'failed', exit_code: 1, output: html }, { ...run, id: 'e', what: 'tests' }] }
   const { container } = render(<CodeLab id="p1" />)
   const cards = within(await screen.findByRole('list', { name: 'Results, newest first' })).getAllByRole('listitem')
-  const said = ['Refused, nothing was run', 'Stopped: it took too long', 'Stopped: it used too much memory', 'Failed', 'Test run ended, exit code 0']
+  const said = ['Refused, nothing was run', 'Stopped: it took too long', 'Stopped: it used too much memory', 'Failed', 'Test command finished']
   said.forEach((text, i) => expect(cards[i].textContent).toContain(text))
   expect(cards.map((c) => !!within(c).queryByRole('button', { name: 'Ask for a fix' }))).toEqual([false, true, true, true, false])
   expect(within(cards[3]).getByLabelText('Output').textContent).toBe(html)

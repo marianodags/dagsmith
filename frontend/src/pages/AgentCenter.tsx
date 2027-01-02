@@ -72,9 +72,9 @@ function Card({ a, projects, open, toggle, disciplines }: { a: Agent; projects?:
   const { state, now, last, newest } = activity(a.id, projects ?? [])
   const color = familyColor(a.id)
   return (
-    <li className={`card flex flex-col gap-2 hover:bg-raised/40 ${open ? 'col-span-full' : ''}`} style={state === 'working' ? { boxShadow: '0 0 1.5rem -0.5rem var(--color-ember)', borderColor: 'var(--color-ember)' } : undefined}>
+    <li className={`card flex min-w-0 flex-col gap-2.5 ${open ? 'col-span-full' : ''}`} style={state === 'working' ? { borderColor: 'var(--color-ember)' } : undefined}>
       <div className="flex items-start gap-3">
-        <span className="grid size-11 shrink-0 place-items-center rounded-lg border" style={{ borderColor: `color-mix(in srgb, ${color} 45%, transparent)`, background: `color-mix(in srgb, ${color} 12%, transparent)` }}><AgentIcon agent={a.id} className="size-6" /></span>
+        <span className="grid size-10 shrink-0 place-items-center rounded-md border" style={{ borderColor: `color-mix(in srgb, ${color} 45%, transparent)`, background: `color-mix(in srgb, ${color} 12%, transparent)` }}><AgentIcon agent={a.id} className="size-5" /></span>
         <div className="min-w-0 flex-1"><h3 className="font-display text-base leading-snug font-semibold">{a.name}</h3><p className="text-xs" style={{ color }}>{a.discipline}</p></div>
         {projects ? <Badge tone={STATE[state].tone} live={state === 'working'} open={state === 'idle' || state === 'waiting'}>{STATE[state].label}</Badge> : <span className="text-dim">Not known</span>}
       </div>
@@ -106,10 +106,10 @@ export function AgentCenter() {
       <Problem retry={reload}>{error}</Problem>
       <Problem retry={work.reload}>{work.error}</Problem>
       <WorkflowPanel agents={data} />
-      <Panel title="Ready to work" action={
-        <div className="flex flex-wrap items-center gap-2">
-          <input type="search" aria-label="Search agents" placeholder="Name, discipline or role" className="w-56 py-1" value={text} onChange={(e) => setText(e.target.value)} />
-          <select aria-label="State" className="w-auto py-1" value={state} disabled={!work.projects} onChange={(e) => setState(e.target.value)}>
+      <Panel title={`Ready to work · ${shown.length} of ${ready?.length ?? 0}`} action={
+        <div role="search" aria-label="Filter agents" className="flex min-w-0 flex-wrap items-center gap-2">
+          <input type="search" aria-label="Search agents" placeholder="Name, discipline or role" className="w-full py-1 sm:w-56" value={text} onChange={(e) => setText(e.target.value)} />
+          <select aria-label="State" className="w-full py-1 sm:w-auto" value={state} disabled={!work.projects} onChange={(e) => setState(e.target.value)}>
             <option value="">Every state ({ready?.length ?? 0})</option>
             {Object.entries(STATE).map(([k, s]) => <option key={k} value={k}>{s.label} ({[...states.values()].filter((x) => x === k).length})</option>)}
           </select>

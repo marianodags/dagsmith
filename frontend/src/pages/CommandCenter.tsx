@@ -146,26 +146,26 @@ export function CommandCenter() {
 
   return (
     <div className="animate-rise space-y-5">
-      <section aria-label="Dagsmith now" className="relative grid overflow-hidden rounded-xl border border-line bg-ink/60 lg:min-h-[27rem] lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
-        <div className="relative z-10 flex flex-col justify-center gap-5 p-6 lg:p-8">
+      <Problem retry={() => { void reload(); void overview.reload(); void events.reload(); void agents.reload(); void tools.reload(); void models.reload(); void providers.reload() }}>{problem}</Problem>
+      {(waiting.length > 0 || (projects && o && !problem)) && <Attention items={waiting} />}
+      <section aria-label="Dagsmith now" className="relative grid overflow-hidden rounded-md border border-line bg-ink/60 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+        <div className="relative z-10 flex min-w-0 flex-col justify-center gap-4 p-5 lg:p-6">
           <div>
-            <h1 className="!text-base !font-medium text-dim">Command center</h1>
-            <p className="font-display text-4xl leading-tight font-semibold text-balance xl:text-5xl">{headline}</p>
-            <p className="mt-3 max-w-prose text-dim">{settings.data?.operator_name && `Welcome back, ${settings.data.operator_name}. `}{active && (working.length ? `Working on: ${stage(active)}` : `${active.name}: ${stage(active)}`)}</p>
+            <h1 className="label mb-1">Command center</h1>
+            <p className="font-display text-3xl leading-tight font-semibold text-balance">{headline}</p>
+            <p className="mt-2 max-w-prose text-sm text-dim">{settings.data?.operator_name && `Welcome back, ${settings.data.operator_name}. `}{active && (working.length ? `Working on: ${stage(active)}` : `${active.name}: ${stage(active)}`)}</p>
           </div>
           <details className="group" open={projects?.length === 0}>
-            <summary className="btn-main list-none text-base group-open:mb-4 [&::-webkit-details-marker]:hidden">Start an invention</summary>
+            <summary className="btn-main list-none group-open:mb-3 [&::-webkit-details-marker]:hidden">Start an invention</summary>
             <NewProjectForm />
           </details>
           <a className="link w-fit" href="#/assistant">Open engineering assistant</a>
         </div>
-        <div className="relative h-72 lg:h-auto">
+        <div className="relative h-48 min-w-0 lg:h-64">
           {ready && projects && <Suspense fallback={null}><CoreHologram links={links}
             nodes={ready.map((a) => ({ id: a.id, name: a.name, inner: a.discipline === 'Dagsmith Core', state: activity(a.id, projects).state }))} /></Suspense>}
         </div>
       </section>
-      <Problem retry={() => { void reload(); void overview.reload(); void events.reload(); void agents.reload(); void tools.reload(); void models.reload(); void providers.reload() }}>{problem}</Problem>
-      {(waiting.length > 0 || (projects && o && !problem)) && <Attention items={waiting} />}
       {!projects && !error && <Panel title="Active project"><Loading what="Loading projects" /></Panel>}
       {active && <ActiveProject project={active} agents={agents.data} />}
       <div className="grid items-start gap-4 xl:grid-cols-3">
