@@ -1,5 +1,7 @@
 # Final readiness report
 
+> Historical snapshot at commit `717b3c1`. Test counts and real-data observations below predate the current `main` baseline and the academic-paper work in the working tree. For current verification see [system-capability-audit.md](../architecture/system-capability-audit.md).
+
 2 January 2027. Branch `software-lifecycle-readiness`, HEAD `717b3c1`, plus the working-tree personal-use cleanup described in [14_OPEN_FIXES.md](14_OPEN_FIXES.md). Nothing in this cleanup is committed yet.
 
 ## Verdict: READY FOR SINGLE-OPERATOR LOCAL PERSONAL USE ON THIS PC

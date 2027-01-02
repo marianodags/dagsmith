@@ -22,7 +22,7 @@ test('the palette lists pages, projects and only active, failed or blocked tasks
     { title: 'Finished task', status: 'succeeded' },
   ])])
   expect(commands.filter((c) => c.group === 'Tasks').map((c) => c.label)).toEqual(['Running task', 'Failed task', 'Blocked task'])
-  expect(commands.filter((c) => c.group === 'Navigate').length).toBe(13)
+  expect(commands.filter((c) => c.group === 'Navigate').length).toBe(14)
   expect(new Set(commands.map((c) => c.group))).toEqual(new Set(['Navigate', 'Projects', 'Tasks']))
 })
 

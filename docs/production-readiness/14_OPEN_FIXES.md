@@ -1,5 +1,7 @@
 # What still needs to be fixed
 
+> Historical baseline at commit `717b3c1`. Newer working-tree changes and checks are recorded in [system-capability-audit.md](../architecture/system-capability-audit.md).
+
 State: 2 January 2027, branch `software-lifecycle-readiness`, HEAD `717b3c1` plus working-tree personal-use cleanup. **No P0, P1 or P2 finding is open.** This file lists what remains open or accepted for single-operator local personal use.
 
 The 2026-12-31 version of this file described commit `40fcae2` and said none of its fixes were made. That is out of date. The fixes from PR #3 and later commits are present on this branch (including SEC-10, SEC-15, SEC-17, SEC-19, hidden-character checks, REL-09, interrupted apply/release recovery, stable-channel prerelease rejection, RR-06a backup bundles, documentation/install notes, test-link UI, JUnit download and file picker). See [08_DEFECT_REGISTER.md](08_DEFECT_REGISTER.md) for item-level state.

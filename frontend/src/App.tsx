@@ -3,6 +3,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { Icon } from './components/Icon'
 import { StatusBar } from './components/StatusBar'
 import { NAV, NAV_GROUPS } from './navigation'
+import { Academic } from './pages/Academic'
 import { AgentCenter } from './pages/AgentCenter'
 import { CodeLab } from './pages/CodeLab'
 import { CommandCenter } from './pages/CommandCenter'
@@ -50,6 +51,7 @@ const Content = memo(({ route: [page, id, part] }: { route: string[] }) => {
     case 'components': return <Components tab={id} item={part} />
     case 'testing': return <Testing />
     case 'knowledge': return <Knowledge />
+    case 'academic': return <Academic id={id} />
     case 'safety': return <SafetyCenter />
     case 'settings': return <Settings />
     default: return <CommandCenter />

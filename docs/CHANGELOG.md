@@ -1,5 +1,13 @@
 # Changelog
 
+## Academic stabilization (working tree), 2 January 2027
+
+- Hardened academic validation: changing a reference page now re-verifies its existing quote, and chapter text rejects secrets and invisible characters like paper metadata.
+- Cleaned invalid XML and PDF control characters during export and expanded escape/control-character tests.
+- Added a temporary-database migration test for `0013` upgrade/downgrade with existing project data preserved.
+- Added `Academic` page tests for paper creation, tabs, chapter drafting, library references, delete confirmation and error reload.
+- Aligned active architecture, database, frontend, roadmap and limitations docs with the academic module. The real database stays at `0012` until owner approval.
+
 ## Personal-use readiness cleanup, 2 January 2027
 
 - Updated the README, user guide, CI guide and roadmap to match the implemented lifecycle gates (INCEPTION, PLANNING, DEVELOPMENT, QA, BUILD_RELEASE) and the actual local check script.

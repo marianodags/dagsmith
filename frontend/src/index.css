@@ -35,7 +35,7 @@
 /* Each page has its own accent. App.tsx names the page on <html>, and every link, tab and glow follows. */
 :root {
   --hue-command: #20c8e8; --hue-projects: #8b7cff; --hue-workspace: #20c8e8; --hue-electronics: #c3e94f; --hue-testing: #86a8ff;
-  --hue-microfactory: #ff9e64; --hue-components: #6fe0b0; --hue-agents: #b79bff; --hue-knowledge: #7fe3ff; --hue-assistant: #8b7cff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc;
+  --hue-microfactory: #ff9e64; --hue-components: #6fe0b0; --hue-agents: #b79bff; --hue-knowledge: #7fe3ff; --hue-assistant: #8b7cff; --hue-safety: #a8d8f0; --hue-settings: #b5c4dc; --hue-academic: #e8c47f;
 }
 :root[data-page='projects'] { --color-accent: var(--hue-projects); }
 :root[data-page='electronics'] { --color-accent: var(--hue-electronics); }
@@ -47,6 +47,7 @@
 :root[data-page='assistant'] { --color-accent: var(--hue-assistant); }
 :root[data-page='safety'] { --color-accent: var(--hue-safety); }
 :root[data-page='settings'] { --color-accent: var(--hue-settings); }
+:root[data-page='academic'] { --color-accent: var(--hue-academic); }
 
 @layer base {
   html { color-scheme: dark; scrollbar-color: var(--color-line) transparent; }

@@ -46,6 +46,7 @@ backend/dagsmith/
   assistant.py     conversation, a closed list of intents
   voice.py         speech to text, reading aloud
   knowledge.py     documents, search, quoted answers
+  academic.py      papers, ordered chapters, references, controlled citations, local exports
   approvals.py     one-time approvals for physical work
   hardware.py      boards, loading firmware, listening, bench results
   providers.py     AI providers, keys, retries, waiting, fallback, usage
@@ -93,3 +94,7 @@ The existing Engineering Project Lifecycle and Dagsmith Core stay as they are. A
 | Voice | KokoroTTS `am_liam`, optional local faster-whisper STT; assistant cannot approve | Same Core and same authorization rules; voice can query and propose, never approve physical, production, destructive or other high-impact actions |
 
 Design decisions D12–D25 in [ARCHITECTURE_DECISION_RECORDS.md](research/competitive-analysis/ARCHITECTURE_DECISION_RECORDS.md) extend D1–D11. The [SDLC roadmap](research/competitive-analysis/IMPLEMENTATION_ROADMAP.md) records the proposed phases. Use the implementation and migrations to determine which parts have shipped.
+
+## Academic extension
+
+The working tree includes an academic-paper module. `academic.py` and migration `0013_academic_papers.py` add papers, ordered chapters and references linked to projects, artifacts and the knowledge library. Models draft outlines and chapters with the `academic_writer` role; code strips model-supplied citation markers and adds numbers only for references already in the paper. Library reference quotes are checked word-for-word against stored document chunks on the selected page. Local exports are Markdown, HTML, DOCX and PDF. The frontend page is `frontend/src/pages/Academic.tsx`. Online citation lookup, plagiarism checks, institution templates and submission are out of scope. Migration `0013` is uncommitted and the real local database remains at `0012` until owner approval.

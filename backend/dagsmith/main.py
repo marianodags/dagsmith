@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, projects, providers, registry, reference, repositories, sdlc, sdlc_domain, toolcheck, voice
+from . import academic, assistant, backup, camera, capabilities, code_lab, components, config, core, eda_registry, electronics, hardware, knowledge, maturity, microfactory, model_health, parts, pcb, projects, providers, registry, reference, repositories, sdlc, sdlc_domain, toolcheck, voice
 from .db import (AICall, AIProvider, Artifact, AuditLog, Decision, EngineeringTask, ModelConfiguration, Project, ProjectStatus, ProviderKind,
                  Setting, TaskDependency, migrate, session)
 from .safety import SafetyClass, audit, without_key
@@ -709,7 +709,7 @@ def make_backup(db: DB) -> BackupOut:
     return backup_out(made)
 
 
-for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components, sdlc, repositories):
+for part in (assistant, voice, knowledge, hardware, toolcheck, electronics, eda_registry, pcb, parts, reference, code_lab, microfactory, camera, components, sdlc, repositories, academic):
     api.include_router(part.router)
 app.include_router(api)
 

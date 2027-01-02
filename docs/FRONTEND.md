@@ -37,6 +37,8 @@ Addresses live after the `#`, so a page can be linked and the back button works.
 | `#/electronics/<tab>` | Electronics lab: simulate, results, compare, tools, choose a tool | `Electronics.tsx`, `components/electronics/` |
 | `#/testing` | Simulation and tests of every active project, each labelled by its kind | `Testing.tsx` |
 | `#/knowledge` | Documents, search, questions | `Knowledge.tsx` |
+| `#/academic` | Academic papers list and create form | `Academic.tsx` |
+| `#/academic/<id>` | One paper: details, chapters, references, preview and export | `Academic.tsx` |
 | `#/safety` | Boards, physical approvals, bench tests, history | `SafetyCenter.tsx` |
 | `#/settings` | Providers, models, voice, tools and their tests, backups, diagnostics | `Settings.tsx` |
 
@@ -95,6 +97,7 @@ The schematic is drawn from the joints in the netlist, so it is not the original
 | Software lifecycle | Under `/projects/{id}`: `/sdlc`, `/requirements`, `/repositories`, `/changes`, `/test-runs`, `/inspections`, `/releases` |
 | Assistant | `/assistant`, `/assistant/conversations`, `/assistant/messages/{id}/confirm`, `/voice/status`, `/voice/transcribe`, `/voice/speak` |
 | Knowledge | `/knowledge/documents`, `/knowledge/search`, `/knowledge/ask` |
+| Academic | `/academic/papers`, `/academic/papers/{id}`, `/academic/papers/{id}/outline`, `/academic/papers/{id}/chapters`, `/academic/chapters/{id}`, `/academic/chapters/{id}/move`, `/academic/chapters/{id}/draft`, `/academic/papers/{id}/references`, `/academic/papers/{id}/references/from-project`, `/academic/references/{id}`, `/academic/papers/{id}/export` |
 | Safety center | `/hardware/ports`, `/projects/{id}/hardware/approvals`, `/hardware/approvals/{id}/...`, `/artifacts/{id}/bench-results`, `/events` |
 | Electronics | `/electronics/examples`, `/parse`, `/runs`, `/compare`, `/export`, `/tools`, `/recommend`, `/projects/{id}/pump-switch` |
 | Agents | `/agents`, `/registry`, `/disciplines`, `/capabilities`, `/models` |

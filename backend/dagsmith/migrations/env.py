@@ -1,6 +1,6 @@
 from alembic import context
 
-from dagsmith import assistant, hardware, knowledge  # noqa: F401 (their tables)
+from dagsmith import academic, assistant, hardware, knowledge  # noqa: F401 (their tables)
 from dagsmith.db import Base, engine
 
 connection = context.config.attributes.get("connection")

@@ -112,7 +112,7 @@ function RoleModels({ providers, configs, changed }: { providers: Provider[]; co
   const [role, setRole] = useState('')
   const { busy, error, run } = useAction()
   const own = configs.filter((m) => m.role !== 'default')
-  const names = new Map([['assistant', 'Assistant'], ['knowledge', 'Knowledge answers'], ...(agents.data ?? []).filter((a) => a.ready).map((a): [string, string] => [a.id, a.name])])
+  const names = new Map([['assistant', 'Assistant'], ['knowledge', 'Knowledge answers'], ['academic_writer', 'Academic writer'], ...(agents.data ?? []).filter((a) => a.ready).map((a): [string, string] => [a.id, a.name])])
   const name = (id: string) => names.get(id) ?? words(id)
   return (
     <div className="space-y-3">

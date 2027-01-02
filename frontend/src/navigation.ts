@@ -14,6 +14,7 @@ export const NAV: [string, string, IconName, NavGroup][] = [
   ['testing', 'Simulation and tests', 'testing', 'Build'],
   ['agents', 'Agents', 'agents', 'Assist'],
   ['knowledge', 'Knowledge', 'knowledge', 'Assist'],
+  ['academic', 'Academic', 'academic', 'Assist'],
   ['assistant', 'Talk', 'assistant', 'Assist'],
   ['safety', 'Safety', 'safety', 'Control'],
   ['settings', 'Settings', 'settings', 'Control'],
