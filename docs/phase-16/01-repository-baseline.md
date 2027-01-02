@@ -9,21 +9,21 @@
 |---|---|
 | Repository root | `C:\Users\MARIANO\Desktop\AI Embedded Engineering Assistant` |
 | Branch | `main` |
-| HEAD | `b593113b3c3d50ad4826f0044efd814dd3726ac7` |
-| Expected Phase 1–15 commit | Exact match |
+| HEAD | `a98d6dee18ea1149fd7a3e514fcf3e1b8784a210` (`big ui/ux update`) |
+| Expected Phase 1–15 commit | `b593113b3c3d50ad4826f0044efd814dd3726ac7` is an ancestor; current HEAD is one commit later |
 | Pre-report working tree | Clean; no modified or untracked files |
-| Local `origin/main` tracking ref | `b593113b3c3d50ad4826f0044efd814dd3726ac7` |
+| Local `origin/main` tracking ref | Matches HEAD at `a98d6dee18ea1149fd7a3e514fcf3e1b8784a210` |
 | Live GitHub branch state | Not queried. No fetch or pull was performed. |
 
-The expected commit object is present locally and is contained by `main`. The local tracking ref matches HEAD. That establishes local consistency with the cached tracking ref, not current synchronization with GitHub.
+The expected commit object is present locally and is contained by `main`. The one later commit is the UI/UX update, including `DESIGN.md`, frontend styling and page changes, the `start.cmd` frontend build step, and committed `.agents` skill material. The local tracking ref matches HEAD. This establishes local consistency with the cached tracking ref, not current synchronization with GitHub. No synchronization was attempted.
 
 ## Repository structure and stack
 
-The checkout contains `backend/`, `frontend/`, `docs/`, `.github/`, `projects/`, `data/`, `backups/`, and `marketing/`.
+The checkout contains `backend/`, `frontend/`, `docs/`, `.github/`, `.agents/`, `projects/`, `data/`, `backups/`, and `marketing/`.
 
 - Backend: Python 3.11, FastAPI, SQLAlchemy, SQLite, Alembic, and pytest.
 - Frontend: React 19, TypeScript, Vite, and Vitest; npm lockfile is present.
-- Startup: `start.cmd` launches `python -m dagsmith` through the project `.venv`.
+- Startup: `start.cmd` builds the frontend, then launches `python -m dagsmith` through the project `.venv`; the backend serves `frontend/dist` and opens its private local link.
 - Verification: `check.cmd` runs Python dependency/compile checks, a migration smoke step, non-live backend tests, npm audit, frontend typecheck, tests, and build.
 - Database schema history: migrations `0001` through `0015` are present.
 
@@ -74,8 +74,8 @@ No environment variable values or credentials were reported. The Ollama model in
 
 ## Phase 16A conclusion
 
-The local repository is at the exact expected Phase 1–15 commit, on `main`, with a clean pre-report working tree. Its cached `origin/main` ref matches. There is no Phase 16A discrepancy that requires stopping for repository synchronization. The workstation has the documented Python/Node toolchain paths, but live services and optional engineering tools are not established as ready.
+The local repository is on `main`, clean, and at `a98d6dee18ea1149fd7a3e514fcf3e1b8784a210`. The expected `b593113b3c3d50ad4826f0044efd814dd3726ac7` commit is an ancestor, with one later UI/UX update commit. The cached `origin/main` ref matches HEAD; live GitHub state has not been checked. This discrepancy is recorded and no synchronization was attempted. The workstation has Python 3.11.9, Node 26.15.0 and npm 12.2.0; live services and optional engineering tools are not established as ready.
 
 ## Proposed next verification steps
 
-After approval to continue, independently check the read-only GitHub Actions state, then inspect the existing test configuration and design an isolated test home. Do not run `check.cmd` until its fixed temporary deletion target is confirmed safe or replaced by a user-approved safe procedure. Keep the real database and project data untouched. Continue with later Windows, data, AI, engineering, security, and UI phases only with evidence recorded separately.
+For the approved continuation, independently check the read-only GitHub Actions state, then inspect the existing test configuration and use an isolated test home. Do not run `check.cmd` until its fixed temporary deletion target is confirmed safe or replaced by a safe procedure. Keep the real database and project data untouched. Record Windows, data, AI, engineering, security, and UI findings separately.
